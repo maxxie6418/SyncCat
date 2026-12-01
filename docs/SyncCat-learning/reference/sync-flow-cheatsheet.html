@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>同步流程速查表 | SyncCat 同步原理</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display&family=Outfit:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="masthead">
+  <div class="wrap">
+    <a class="wordmark" href="../index.html">Sync<span>Cat</span> · 同步原理课</a>
+    <nav class="mast-nav">
+      <a href="../index.html">课程目录</a>
+      <a href="../reference/glossary.html">术语表</a>
+      <a href="../reference/paths-cheatsheet.html">路径速查</a>
+      <a href="../reference/sync-flow-cheatsheet.html">流程速查</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap wide">
+  <div class="hero">
+    <div class="eyebrow">速查表 · 同步链路</div>
+    <h1>一次同步的 10 个环节 · 流程速查</h1>
+    <p class="lede">一页纸回答四个问题：这一步是谁在做、用的是什么数据形式、通常要等多久、坏了会看到什么症状。
+    配合第 2 课《一次同步的完整时间线》使用。</p>
+    <p class="meta">依据 Syncthing 官方文档与 BEP v1 规范 · 同步引擎底座为官方 Syncthing v2.0+（不 Fork）</p>
+  </div>
+
+  <section>
+    <h2>三阶段速览</h2>
+    <figure class="figure">
+      <svg viewBox="0 0 1000 290" role="img" aria-label="三阶段速览：本地感知、双方协商、搬运与落地，各自包含的环节编号与主要等待">
+        <defs>
+          <marker id="arCh1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M 0 0 L 10 5 L 0 10 z" fill="#2f6f5e"/>
+          </marker>
+        </defs>
+
+        <rect x="20" y="40" width="300" height="134" rx="10" class="svg-accent"/>
+        <text x="42" y="74" class="svg-label" font-size="16" font-weight="600">阶段一 · 本地感知</text>
+        <text x="42" y="102" class="svg-sub" font-size="13">环节 ① ② ③ ④</text>
+        <text x="42" y="128" class="svg-sub" font-size="13">入队 → 累积 → 扫描重算哈希 → 写索引</text>
+        <text x="42" y="156" class="svg-sub" font-size="13">主要等待：watcher 累积约 10 秒</text>
+
+        <rect x="350" y="40" width="300" height="134" rx="10" class="svg-accent"/>
+        <text x="372" y="74" class="svg-label" font-size="16" font-weight="600">阶段二 · 双方协商</text>
+        <text x="372" y="102" class="svg-sub" font-size="13">环节 ⑤ ⑥</text>
+        <text x="372" y="128" class="svg-sub" font-size="13">连接与保活 → 交换索引（全量或增量）</text>
+        <text x="372" y="156" class="svg-sub" font-size="13">主要等待：建连与认证握手</text>
+
+        <rect x="680" y="40" width="300" height="134" rx="10" class="svg-accent"/>
+        <text x="702" y="74" class="svg-label" font-size="16" font-weight="600">阶段三 · 搬运与落地</text>
+        <text x="702" y="102" class="svg-sub" font-size="13">环节 ⑦ ⑧ ⑨ ⑩</text>
+        <text x="702" y="128" class="svg-sub" font-size="13">裁决 → 按块请求 → 响应校验 → 原子替换</text>
+        <text x="702" y="156" class="svg-sub" font-size="13">主要等待：逐块请求—响应往返</text>
+
+        <path d="M 324 107 L 346 107" class="svg-flow" marker-end="url(#arCh1)"/>
+        <path d="M 654 107 L 676 107" class="svg-flow" marker-end="url(#arCh1)"/>
+
+        <rect x="20" y="196" width="960" height="74" rx="10" class="svg-node"/>
+        <text x="44" y="226" class="svg-label" font-size="14">三个阶段串起 10 个环节，横跨本地文件系统 → Syncthing 引擎 → 网络层 → 对端引擎与磁盘。</text>
+        <text x="44" y="252" class="svg-sub" font-size="13">SyncCat 的 Go Agent 不在数据链路上：它通过 Events API 旁路观察，按模块写入 AI 诊断层（syncthing_engine / tsnet_net / agent_lifecycle / speed_probe）。</text>
+      </svg>
+      <figcaption>三个阶段与各自的主要等待。等待集中在两端：阶段一是「发现变化」，阶段三是「逐块往返」。</figcaption>
+    </figure>
+  </section>
+
+  <section>
+    <h2>10 环节速查表</h2>
+    <p>「典型延迟量级」一栏给的是定性量级，不是实测值——SyncCat 尚无三网实测数据，跨路径的具体数字待 TP04 实测后再填。</p>
+    <div class="figure">
+      <table>
+        <thead>
+          <tr>
+            <th>环节</th>
+            <th>名称</th>
+            <th>负责组件</th>
+            <th>数据形式</th>
+            <th>典型延迟量级</th>
+            <th>失败时的表现</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>①</td>
+            <td>变更入队</td>
+            <td>本地文件系统（watcher）</td>
+            <td>操作系统的文件系统通知</td>
+            <td>通知近乎即时，但引擎会先攒一会儿</td>
+            <td>监听器失效或目录不被支持时，改动只能等下一次全量扫描才被发现</td>
+          </tr>
+          <tr>
+            <td>②</td>
+            <td>变更累积</td>
+            <td>Syncthing 引擎</td>
+            <td>内部事件队列（<code>fsWatcherDelayS</code>）</td>
+            <td>约 10 秒；删除再额外延后约 1 分钟</td>
+            <td>看起来「没反应」，其实还在等待窗口内</td>
+          </tr>
+          <tr>
+            <td>③</td>
+            <td>扫描判定与重算哈希</td>
+            <td>Syncthing 引擎</td>
+            <td>修改时间 / 大小 / 权限位比对，命中后重算 SHA256</td>
+            <td>全量扫描默认每小时一次；单文件重算取决于文件大小与磁盘速度</td>
+            <td>时间戳或权限位被外部工具抹平时变化可能被漏判；海量小文件目录下扫描占用磁盘 IO</td>
+          </tr>
+          <tr>
+            <td>④</td>
+            <td>写入本地索引</td>
+            <td>Syncthing 引擎</td>
+            <td>索引库文件（<code>index-*</code>），条目带本地递增序号</td>
+            <td>写库很快</td>
+            <td>索引库异常时引擎可能反复重启，需要重建索引</td>
+          </tr>
+          <tr>
+            <td>⑤</td>
+            <td>连接与保活</td>
+            <td>网络层 + 双方引擎</td>
+            <td>Hello → <code>CLUSTER_CONFIG</code> → <code>PING</code>（90 秒无消息则发）</td>
+            <td>取决于路径类型与 NAT 映射（待 TP04 实测）</td>
+            <td>建连失败或频繁重连，表现为设备长期「离线」</td>
+          </tr>
+          <tr>
+            <td>⑥</td>
+            <td>交换索引</td>
+            <td>网络层</td>
+            <td><code>CLUSTER_CONFIG</code> / <code>INDEX</code> / <code>INDEX_UPDATE</code></td>
+            <td>重连走增量索引时很快；首次同步需交换全量</td>
+            <td>索引交换失败时双方账本对不上，文件就不会来</td>
+          </tr>
+          <tr>
+            <td>⑦</td>
+            <td>全局模型与冲突裁决</td>
+            <td>双方 Syncthing 引擎</td>
+            <td>版本向量 → 修改时间 → 设备 ID</td>
+            <td>比对本身很快</td>
+            <td>产生 <code>.sync-conflict-…</code> 副本，并被当作普通文件继续传播</td>
+          </tr>
+          <tr>
+            <td>⑧</td>
+            <td>按块请求</td>
+            <td>网络层（由对端发起）</td>
+            <td><code>REQUEST</code>：folder / name / offset / size / hash</td>
+            <td>每块一次往返，取决于块大小与路径质量</td>
+            <td>请求发不出去时传输停在中途，文件迟迟不落盘</td>
+          </tr>
+          <tr>
+            <td>⑨</td>
+            <td>响应与哈希校验</td>
+            <td>网络层 + 对端引擎</td>
+            <td><code>RESPONSE</code>：块数据或错误码</td>
+            <td>校验耗时取决于数据量</td>
+            <td>哈希对不上会重传；反复失败说明链路不稳</td>
+          </tr>
+          <tr>
+            <td>⑩</td>
+            <td>原子替换落盘</td>
+            <td>对端引擎与磁盘</td>
+            <td>先写 <code>.syncthing.&lt;file&gt;.tmp</code>（Windows 为 <code>~syncthing~&lt;file&gt;.tmp</code>），再改名覆盖</td>
+            <td>改名本身很快；临时文件最多保留约一天</td>
+            <td>临时文件残留说明上次写入没走完，引擎会在约一天内清理</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="meta">补充事实：<code>.syncthing.</code> 与 <code>~syncthing~</code> 前缀属于 Syncthing 命名空间，会被自动忽略，因此临时文件不会被同步出去；
+      删除会同步（删除也是一种状态）；同步永远不直接写目标文件，只写临时文件再改名覆盖。</p>
+  </section>
+
+  <section>
+    <h2>两层日志分别看什么</h2>
+    <div class="card">
+      <h3>用户阅读层（SQLite）</h3>
+      <p>数据来自引擎的 Events API。回答的是「什么时间、哪台设备、做了什么操作、文件从哪来去了哪里」。
+        设计上还会把同一目录短时间内的批量变动聚合折叠，避免海量小文件刷爆数据库与界面（产品化设计，尚未实现）。</p>
+    </div>
+    <div class="card">
+      <h3>AI 诊断层（脱敏 JSONL）</h3>
+      <p>记录引擎状态机、组网穿透与中继切换、进程生命周期。按模块分类：
+        <code>syncthing_engine</code>（引擎内部：扫描、索引、块请求、落盘）、
+        <code>tsnet_net</code>（组网与路径类型）、
+        <code>agent_lifecycle</code>（进程与版本生命周期）、
+        <code>speed_probe</code>（测速）。严禁记录 OAuth Token、API Key、私钥与文件内容。</p>
+    </div>
+  </section>
+
+  <section>
+    <h2>故障排查对照表</h2>
+    <div class="figure">
+      <table>
+        <thead>
+          <tr>
+            <th>用户看到的症状</th>
+            <th>可能出问题的环节</th>
+            <th>该看哪一层日志</th>
+            <th>具体入口</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>改了文件，另一台没变</td>
+            <td>② 变更累积 / ③ 扫描判定 / ⑤ 连接与保活</td>
+            <td>用户阅读层 + AI 诊断层</td>
+            <td>用户阅读层：看有没有本地变更事件与文件夹完成事件；AI 诊断层 <code>syncthing_engine</code>：看扫描与索引是否推进</td>
+          </tr>
+          <tr>
+            <td>对端一直显示离线、连不上</td>
+            <td>⑤ 连接与保活</td>
+            <td>AI 诊断层</td>
+            <td><code>tsnet_net</code>：看路径类型（物理直连 / Relay / DERP）与建连过程；<code>agent_lifecycle</code>：看引擎进程是否在跑</td>
+          </tr>
+          <tr>
+            <td>出现了 sync-conflict 副本</td>
+            <td>⑦ 全局模型与冲突裁决</td>
+            <td>用户阅读层</td>
+            <td>流水里会记成一次普通文件改名。命名规则：<code>&lt;文件名&gt;.sync-conflict-&lt;日期&gt;-&lt;时间&gt;-&lt;修改者&gt;.&lt;扩展名&gt;</code>；副本会作为普通文件继续传播</td>
+          </tr>
+          <tr>
+            <td>同步目录里残留临时文件</td>
+            <td>⑩ 原子替换落盘</td>
+            <td>AI 诊断层</td>
+            <td><code>syncthing_engine</code>：看落盘阶段是否被打断；临时文件属 Syncthing 命名空间，不会被同步，最多保留约一天</td>
+          </tr>
+          <tr>
+            <td>一直显示扫描中、扫描很慢</td>
+            <td>③ 扫描判定与重算哈希</td>
+            <td>AI 诊断层</td>
+            <td><code>syncthing_engine</code>：海量小文件目录的扫描与重算会占用磁盘 IO</td>
+          </tr>
+          <tr>
+            <td>重连后很快就把缺的文件补齐了</td>
+            <td>⑥ 交换索引（走了增量）</td>
+            <td>AI 诊断层</td>
+            <td><code>syncthing_engine</code>：确认走的是 <code>INDEX_UPDATE</code> 而不是全量 <code>INDEX</code></td>
+          </tr>
+          <tr>
+            <td>文件内容对不上、反复重传</td>
+            <td>⑨ 响应与哈希校验</td>
+            <td>AI 诊断层</td>
+            <td><code>syncthing_engine</code>：看哈希校验与重传次数；链路本身不稳时先看 <code>tsnet_net</code> 的路径类型</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="callout">
+      <span class="callout-label">查之前先分清</span>
+      「扫描与重算哈希」「增量索引」「临时文件与改名覆盖」「冲突副本命名」是官方引擎的既有行为；
+      「用户阅读层流水」「切换设备前核验同步完成」是 SyncCat 的产品化设计，目前尚未实现。
+    </div>
+  </section>
+
+  <section>
+    <h2>配套课程</h2>
+    <ul class="refs">
+      <li>第 2 课：<a href="../lessons/0002-sync-timeline.html">一次同步的完整时间线：从扫描到落盘的 10 个环节</a>
+        —— 每个环节的展开讲解与两张全景图。</li>
+      <li>第 1 课：<a href="../lessons/0001-sync-in-blocks.html">同步传的不是文件，是块</a>
+        —— 块、哈希、索引与增量同步的原理。</li>
+      <li>官方一手文档：<a href="https://docs.syncthing.net/users/syncing.html" target="_blank" rel="noopener">Syncthing · Understanding Synchronization</a>
+        与 <a href="https://docs.syncthing.net/specs/bep-v1.html" target="_blank" rel="noopener">Block Exchange Protocol v1</a>。</li>
+      <li>项目内部文档：<a href="file:///F:/Git/SyncCat/wiki/%E6%8A%80%E6%9C%AF%E6%9E%B6%E6%9E%84%E6%96%B9%E6%A1%88v2.md">wiki/技术架构方案v2.md</a>。</li>
+    </ul>
+    <p style="margin-top:18px"><a href="../index.html">← 回到课程目录</a></p>
+  </section>
+</main>
+
+<footer class="footer">
+  <div class="wrap">
+    <p>SyncCat 同步原理课 · 教学材料独立于产品仓库维护，随 SyncCat 架构演进更新。</p>
+    <p>事实依据：Syncthing 官方文档与 BEP v1 规范、SyncCat <code>wiki/技术架构方案v2.md</code>。</p>
+  </div>
+</footer>
+</body>
+</html>

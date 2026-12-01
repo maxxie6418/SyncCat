@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SyncCat 同步原理课 · 课程目录</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display&family=Outfit:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<header class="masthead">
+  <div class="wrap">
+    <a class="wordmark" href="index.html">Sync<span>Cat</span> · 同步原理课</a>
+    <nav class="mast-nav">
+      <a href="index.html" class="active">课程目录</a>
+      <a href="reference/glossary.html">术语表</a>
+      <a href="reference/paths-cheatsheet.html">路径速查</a>
+      <a href="reference/sync-flow-cheatsheet.html">流程速查</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="hero">
+    <div class="eyebrow">课程目录</div>
+    <h1>把"文件怎么在两台机器之间跑起来"讲透</h1>
+    <p class="lede">这套材料不讲泛泛的互联网科普，而是沿着 SyncCat 的真实设计，
+    把同步引擎内部、组网层、传输路径三件事一层层拆开。目标是：看完之后，
+    你能自己判断 SyncCat 的网络策略该怎么定，也能看懂官方文档与 issue。</p>
+    <p class="meta">共 5 课 · 3 张速查表 · 面向零网络基础的项目决策者</p>
+  </div>
+
+  <section>
+    <h2>怎么用这套材料</h2>
+    <div class="card">
+      <p>每课只解决一个小问题，12–20 分钟能读完；每课末尾有一份<strong>「本课要点回顾」</strong>，
+      把核心结论压成几条，方便回头快速捡起来。</p>
+      <p>整套材料是纯讲解，<strong>不设测验、不打分</strong>——你可以按自己的节奏读，
+      也可以直接跳到当下要用的那一节。任何一段读着卡住、或者想拿某个结论去官方文档里核实原文，
+      直接回来问我，我会给你原文出处，而不是二手转述。</p>
+    </div>
+  </section>
+
+  <section>
+    <h2>课程</h2>
+
+    <div class="card">
+      <div class="eyebrow" style="margin-bottom:6px">第 1 课 · 同步引擎内部</div>
+      <h3 style="margin-top:0"><a href="lessons/0001-sync-in-blocks.html">同步传的不是文件，是"块"</a></h3>
+      <p style="margin-bottom:0">文件被切成带 SHA256 指纹的块，索引是"目录 + 指纹"，
+      两台机器只搬运彼此缺的块。这一课是后面所有增量的前提：
+      改 1 秒视频为什么不用重传整文件、冲突副本是怎么冒出来的。</p>
+    </div>
+
+    <div class="card">
+      <div class="eyebrow" style="margin-bottom:6px">第 2 课 · 端到端时序</div>
+      <h3 style="margin-top:0"><a href="lessons/0002-sync-timeline.html">一次同步的完整时间线</a></h3>
+      <p style="margin-bottom:0">从 watcher 感知变化、到索引交换、到按块请求、到临时文件原子替换，
+      10 个环节横跨四类组件；顺便回答"为什么我改了文件对方还没看到"——延迟到底出在哪一步。</p>
+    </div>
+
+    <div class="card">
+      <div class="eyebrow" style="margin-bottom:6px">第 3 课 · 网络可达性</div>
+      <h3 style="margin-top:0"><a href="lessons/0003-finding-peers.html">设备如何找到彼此：发现、穿透、中继</a></h3>
+      <p style="margin-bottom:0">NAT 是什么、为什么打洞有时失败、发现服务器知道你的什么、
+      中继的隐私代价，以及"物理直连"到底直连到什么程度。读完能分清"慢"和"连不上"。</p>
+    </div>
+
+    <div class="card">
+      <div class="eyebrow" style="margin-bottom:6px">第 4 课 · 组网层</div>
+      <h3 style="margin-top:0"><a href="lessons/0004-tailscale-layer.html">Tailscale 与 tsnet</a></h3>
+      <p style="margin-bottom:0">WireGuard 隧道、100.x 私网地址、控制面与数据面分离、DERP 兜底；
+      以及 <span class="mono">tsnet</span> 为什么能让 SyncCat 不装系统级客户端、不抢虚拟网卡、
+      还支持单应用内一次 OAuth 登录。</p>
+    </div>
+
+    <div class="card">
+      <div class="eyebrow" style="margin-bottom:6px">第 5 课 · 回到 SyncCat</div>
+      <h3 style="margin-top:0"><a href="lessons/0005-synccat-network-strategy.html">分层职责、路径徽章与手动网络策略</a></h3>
+      <p style="margin-bottom:0">把前四课的东西落回项目：谁负责发现、谁负责搬运、谁负责呈现；
+      四类路径徽章分别在什么情形出现、用户该做什么；以及 M0 技术探路该测哪些指标。</p>
+    </div>
+  </section>
+
+  <section>
+    <h2>速查表</h2>
+    <table>
+      <thead><tr><th style="width:28%">文档</th><th>什么时候翻它</th></tr></thead>
+      <tbody>
+        <tr><td><a href="reference/sync-flow-cheatsheet.html">同步流程速查表</a></td>
+          <td>排查"文件没同步 / 出现冲突副本 / 一直扫描中"——按环节定位问题出在哪一步。</td></tr>
+        <tr><td><a href="reference/paths-cheatsheet.html">路径速查表</a></td>
+          <td>看到设备与网络面板的路径徽章，想知道它意味着什么、代价是什么、该换路径还是换网络。</td></tr>
+        <tr><td><a href="reference/glossary.html">术语表</a></td>
+          <td>任何缩写名词的可搜索对照（本课程统一口径，附在 SyncCat 中的落点）。</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>这份材料的事实来源</h2>
+    <ul class="refs">
+      <li>Syncthing 官方文档：<a href="https://docs.syncthing.net/users/syncing.html" target="_blank" rel="noopener">同步机制</a>、
+        <a href="https://docs.syncthing.net/specs/bep-v1.html" target="_blank" rel="noopener">BEP v1 协议规范</a>、
+        <a href="https://docs.syncthing.net/users/relaying.html" target="_blank" rel="noopener">中继</a>、
+        <a href="https://docs.syncthing.net/users/stdiscosrv.html" target="_blank" rel="noopener">发现服务器</a></li>
+      <li>Tailscale 官方文档：<a href="https://tailscale.com/docs/concepts/what-is-tailscale" target="_blank" rel="noopener">原理</a>、
+        <a href="https://tailscale.com/docs/features/tsnet" target="_blank" rel="noopener">tsnet</a></li>
+      <li>SyncCat 自身：<a href="file:///F:/Git/SyncCat/wiki/%E6%8A%80%E6%9C%AF%E6%9E%B6%E6%9E%84%E6%96%B9%E6%A1%88v2.md">wiki/技术架构方案v2.md</a>、
+        <a href="file:///F:/Git/SyncCat/docs/%E8%AE%A8%E8%AE%BA%E6%96%B9%E6%A1%88/p2p-sync-architecture-discussion.md">docs/讨论方案/p2p-sync-architecture-discussion.md</a></li>
+    </ul>
+    <div class="callout warm">
+      <span class="callout-label">一条纪律</span>
+      课程里区分「官方文档的事实」与「SyncCat 的产品化设想」。官方没做的能力不会被说成已有；
+      项目尚无三网实测数据的地方，一律标注"待实测"，不编数字。
+    </div>
+  </section>
+
+  <section>
+    <div class="ask-ai">
+      <strong>随时追问。</strong>我是你的老师。哪一段卡住了、某个结论想让我去官方文档核实原文、
+      或者想把某一课的知识用到你正在做的具体决策上，直接在对话里说。
+    </div>
+  </section>
+</main>
+
+<footer class="footer">
+  <div class="wrap">
+    <p>SyncCat 同步原理课 · 教学材料独立于产品仓库维护，随 SyncCat 架构演进更新。</p>
+    <p>工作区：<code>F:\Git\SyncCat-learning</code> · 学习记录与任务目标见 <code>MISSION.md</code>、<code>learning-records/</code></p>
+  </div>
+</footer>
+</body>
+</html>

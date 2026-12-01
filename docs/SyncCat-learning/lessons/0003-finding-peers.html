@@ -1,0 +1,464 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>第 3 课 · 设备如何找到彼此：发现、穿透、中继 | SyncCat 同步原理</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display&family=Outfit:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="masthead">
+  <div class="wrap">
+    <a class="wordmark" href="../index.html">Sync<span>Cat</span> · 同步原理课</a>
+    <nav class="mast-nav">
+      <a href="../index.html">课程目录</a>
+      <a href="../reference/glossary.html">术语表</a>
+      <a href="../reference/paths-cheatsheet.html">路径速查</a>
+      <a href="../reference/sync-flow-cheatsheet.html">流程速查</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="hero">
+    <div class="eyebrow">第 3 课 · 网络与传输</div>
+    <h1>设备如何找到彼此：发现、穿透、中继</h1>
+    <p class="lede">「发现」（知道对方地址）、「连通」（真的把连接建起来）、「传输」（在连接上搬数据）
+    是三件不同的事，各由不同组件负责。把它们混为一谈，就分不清「慢」和「连不上」——
+    而这两种故障需要完全不同的处置方式。</p>
+    <p class="meta">阅读时长约 16 分钟 · 依据 Syncthing 官方文档（发现与中继）、Tailscale 官方文档与 SyncCat wiki/技术架构方案v2.md</p>
+  </div>
+
+  <section>
+    <h2>先看全景：三道关，三套机制</h2>
+    <p>两台机器要同步文件，逻辑上要连过三道关：</p>
+    <ol>
+      <li><strong>我在哪里能找到对方？</strong>对方此刻能被访问到的地址是什么。</li>
+      <li><strong>我怎么才能真的连上它？</strong>对方在路由器后面，防火墙还挡着。</li>
+      <li><strong>连上之后数据怎么跑？</strong>跑在 TCP 上、QUIC 上，还是一条加密隧道里。</li>
+    </ol>
+    <p>这三点在官方文档里是分开描述的：发现服务器（stdiscosrv）有自己的文档，中继（relay）有自己的文档，
+    Tailscale 又是一套独立的组网方案。它们常常同时出现在一次同步里，但各自解决的是不同环节的问题。</p>
+
+    <figure class="figure">
+      <svg viewBox="0 0 720 470" role="img" aria-label="发现、连通、传输三层结构图：发现层负责知道对方地址，连通层负责把连接建立起来，传输层负责在连接上搬数据，文件数据只在最下面一层流动">
+        <defs>
+          <marker id="m3n" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M 0 0 L 10 5 L 0 10 z" fill="#b0aca2"/>
+          </marker>
+        </defs>
+
+        <!-- ① 发现层 -->
+        <rect x="24" y="34" width="476" height="100" rx="12" fill="#ffffff" stroke="#e9e3d6" stroke-width="1.5"/>
+        <text x="42" y="58" class="svg-label" font-size="13" font-weight="600">① 发现层</text>
+        <text x="42" y="76" class="svg-sub" font-size="11.5">知道对方此刻可以被找到的地址</text>
+        <rect x="42" y="88" width="196" height="32" rx="7" fill="#f0f4f2" stroke="#2f6f5e" stroke-width="1.5"/>
+        <text x="140" y="108" class="svg-label" font-size="11.5" text-anchor="middle">局域网发现（LAN 广播）</text>
+        <rect x="250" y="88" width="230" height="32" rx="7" fill="#f0f4f2" stroke="#2f6f5e" stroke-width="1.5"/>
+        <text x="365" y="108" class="svg-label" font-size="11.5" text-anchor="middle">全局发现服务器 stdiscosrv</text>
+        <text x="516" y="58" class="svg-sub" font-size="11.5">回答：对方地址</text>
+        <text x="516" y="76" class="svg-sub" font-size="11.5">不承载文件数据</text>
+
+        <path d="M 262 138 L 262 156" class="svg-line" marker-end="url(#m3n)"/>
+
+        <!-- ② 连通层 -->
+        <rect x="24" y="160" width="476" height="100" rx="12" fill="#ffffff" stroke="#e9e3d6" stroke-width="1.5"/>
+        <text x="42" y="184" class="svg-label" font-size="13" font-weight="600">② 连通层</text>
+        <text x="42" y="202" class="svg-sub" font-size="11.5">把连接真的建立起来</text>
+        <rect x="42" y="214" width="107" height="32" rx="7" fill="#f7f5f0" stroke="#e9e3d6" stroke-width="1.5"/>
+        <text x="95" y="234" class="svg-label" font-size="11.5" text-anchor="middle">NAT 穿透打洞</text>
+        <rect x="157" y="214" width="107" height="32" rx="7" fill="#f7f5f0" stroke="#e9e3d6" stroke-width="1.5"/>
+        <text x="210" y="234" class="svg-label" font-size="11.5" text-anchor="middle">端口转发</text>
+        <rect x="272" y="214" width="107" height="32" rx="7" fill="#f7f5f0" stroke="#e9e3d6" stroke-width="1.5"/>
+        <text x="325" y="234" class="svg-label" font-size="11.5" text-anchor="middle">中继兜底</text>
+        <rect x="387" y="214" width="107" height="32" rx="7" fill="#f7f5f0" stroke="#e9e3d6" stroke-width="1.5"/>
+        <text x="440" y="234" class="svg-label" font-size="11.5" text-anchor="middle">Tailscale 打洞</text>
+        <text x="516" y="184" class="svg-sub" font-size="11.5">回答：连上了吗</text>
+        <text x="516" y="202" class="svg-sub" font-size="11.5">NAT 是主要障碍</text>
+
+        <path d="M 262 264 L 262 282" class="svg-line" marker-end="url(#m3n)"/>
+
+        <!-- ③ 传输层 -->
+        <rect x="24" y="286" width="476" height="100" rx="12" fill="#ffffff" stroke="#e9e3d6" stroke-width="1.5"/>
+        <text x="42" y="310" class="svg-label" font-size="13" font-weight="600">③ 传输层</text>
+        <text x="42" y="328" class="svg-sub" font-size="11.5">数据跑在什么样的连接上</text>
+        <rect x="42" y="340" width="107" height="32" rx="7" fill="#f0f4f2" stroke="#2f6f5e" stroke-width="1.5"/>
+        <text x="95" y="360" class="svg-label" font-size="11.5" text-anchor="middle">TCP</text>
+        <rect x="157" y="340" width="107" height="32" rx="7" fill="#f0f4f2" stroke="#2f6f5e" stroke-width="1.5"/>
+        <text x="210" y="360" class="svg-label" font-size="11.5" text-anchor="middle">QUIC</text>
+        <rect x="272" y="340" width="107" height="32" rx="7" fill="#f7f5f0" stroke="#8a8a80" stroke-width="1.5"/>
+        <text x="325" y="360" class="svg-label" font-size="11" text-anchor="middle">Syncthing Relay</text>
+        <rect x="387" y="340" width="107" height="32" rx="7" fill="#eef2f7" stroke="#3b6ea5" stroke-width="1.5"/>
+        <text x="440" y="360" class="svg-label" font-size="11.5" text-anchor="middle">Tailscale 隧道</text>
+        <text x="516" y="310" class="svg-sub" font-size="11.5">回答：跑在什么上</text>
+        <text x="516" y="328" class="svg-sub" font-size="11.5">决定实际速度</text>
+
+        <!-- 两端设备 -->
+        <path d="M 139 386 L 139 404" class="svg-line svg-dash"/>
+        <path d="M 581 386 L 581 404" class="svg-line svg-dash"/>
+        <rect x="44" y="406" width="190" height="50" rx="8" fill="#ffffff" stroke="#e9e3d6" stroke-width="1.5"/>
+        <text x="139" y="437" class="svg-label" font-size="12.5" font-weight="600" text-anchor="middle">设备 A · 你的 PC</text>
+        <rect x="486" y="406" width="190" height="50" rx="8" fill="#ffffff" stroke="#e9e3d6" stroke-width="1.5"/>
+        <text x="581" y="437" class="svg-label" font-size="12.5" font-weight="600" text-anchor="middle">设备 B · HomeLab</text>
+        <path d="M 234 431 L 486 431" class="svg-line svg-dash"/>
+        <text x="360" y="464" class="svg-sub" font-size="11.5" text-anchor="middle">文件数据只在最下面那层双向流动</text>
+      </svg>
+      <figcaption>三层是串联的，但卡点各不相同：地址错了连不上，连接建不起来传不动，路径绕远就传得慢。发现问题出在哪一层，比笼统地说「同步有问题」有用得多。</figcaption>
+    </figure>
+
+    <div class="callout">
+      <span class="callout-label">一句话记住</span>
+      发现回答「在哪」，连通回答「通不通」，传输回答「跑多快」。用户抱怨「慢」的时候，你要问的是「它连上了吗，走的是哪条路」。
+    </div>
+  </section>
+
+  <section>
+    <h2>NAT：为什么你的电脑没有公网地址</h2>
+    <p><strong>NAT</strong>（Network Address Translation，网络地址转换）是家用和办公路由器的默认行为。
+    白话讲：家里几十台设备共用同一个公网 IP 出门。公网上只认这一个地址，路由器自己维护一张
+    「内网哪个端口对应公网哪个端口」的表，把回来的包交给对的人。</p>
+    <p>NAT 本身不是防火墙，但结果是：<strong>公网上没有人能主动找到你内网里的机器</strong>，
+    除非你事先在路由器上开了门。这就是「穿透」要解决的问题。</p>
+
+    <figure class="figure">
+      <svg viewBox="0 0 720 340" role="img" aria-label="打洞三步流程图，以及打洞失败的原因：锥形 NAT 端口可预测所以能打洞成功，对称 NAT 每个目标换端口所以打洞失败只能走中继">
+        <defs>
+          <marker id="m3g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M 0 0 L 10 5 L 0 10 z" fill="#2f6f5e"/>
+          </marker>
+        </defs>
+
+        <rect x="16" y="40" width="210" height="80" rx="8" fill="#ffffff" stroke="#e9e3d6" stroke-width="1.5"/>
+        <text x="32" y="62" class="svg-label" font-size="12.5" font-weight="600">① 交换地址</text>
+        <text x="32" y="84" class="svg-sub" font-size="11">A、B 各自把当前的公网</text>
+        <text x="32" y="102" class="svg-sub" font-size="11">地址与端口告诉发现服务器</text>
+
+        <path d="M 230 80 L 244 80" class="svg-flow" marker-end="url(#m3g)"/>
+
+        <rect x="248" y="40" width="210" height="80" rx="8" fill="#ffffff" stroke="#e9e3d6" stroke-width="1.5"/>
+        <text x="264" y="62" class="svg-label" font-size="12.5" font-weight="600">② 同步发包（打洞）</text>
+        <text x="264" y="84" class="svg-sub" font-size="11">双方几乎同时向对方地址</text>
+        <text x="264" y="102" class="svg-sub" font-size="11">各发一个包，逼 NAT 建映射</text>
+
+        <path d="M 462 80 L 476 80" class="svg-flow" marker-end="url(#m3g)"/>
+
+        <rect x="480" y="40" width="210" height="80" rx="8" fill="#f0f4f2" stroke="#2f6f5e" stroke-width="1.5"/>
+        <text x="496" y="62" class="svg-label" font-size="12.5" font-weight="600">③ 映射已在</text>
+        <text x="496" y="84" class="svg-sub" font-size="11">NAT 里已经开好了洞，</text>
+        <text x="496" y="102" class="svg-sub" font-size="11">后续数据在公网直接往返</text>
+
+        <rect x="16" y="152" width="674" height="96" rx="12" fill="#f7f5f0" stroke="#e9e3d6" stroke-width="1.5" stroke-dasharray="5 4"/>
+        <text x="34" y="174" class="svg-label" font-size="12.5" font-weight="600">打洞为什么会失败</text>
+
+        <rect x="34" y="186" width="310" height="48" rx="8" fill="#f0f4f2" stroke="#2f6f5e" stroke-width="1.5"/>
+        <text x="50" y="205" class="svg-label" font-size="11.5" font-weight="600">锥形 NAT（端口保持）</text>
+        <text x="50" y="223" class="svg-sub" font-size="11">外端口基本可预测，猜得到，打洞成功</text>
+
+        <rect x="376" y="186" width="310" height="48" rx="8" fill="#fdf3ea" stroke="#c97b3f" stroke-width="1.5"/>
+        <text x="392" y="205" class="svg-label" font-size="11.5" font-weight="600">对称 NAT</text>
+        <text x="392" y="223" class="svg-sub" font-size="11">每换一个目标就换端口，猜不到，只能走中继</text>
+
+        <rect x="16" y="264" width="674" height="56" rx="8" fill="#ffffff" stroke="#e9e3d6" stroke-width="1.5"/>
+        <text x="34" y="286" class="svg-label" font-size="11.5">端口映射（port forwarding）：在路由器上手动把内网某个端口固定绑到公网端口。</text>
+        <text x="34" y="307" class="svg-sub" font-size="11.5">它能绕开 NAT，但要用户改路由器配置，公网 IP 变化后还常常失效。</text>
+      </svg>
+      <figcaption>打洞不是「破解」NAT，而是让双方各自的 NAT 都先建立一个指向对方的出站映射；一旦映射建立，后续流量就直接穿过。</figcaption>
+    </figure>
+
+    <dl class="kv">
+      <dt>端口映射 port mapping</dt>
+      <dd>在路由器上手动指定「公网某个端口 → 内网某台机器的某个端口」。外界可以据此直接找上门。
+        代价是要用户动路由器配置，且家宽公网 IP 变化后经常失效。</dd>
+      <dt>端口预测 port prediction</dt>
+      <dd>双方通过第三方（发现服务器）交换各自的公网地址，并尝试猜测对方这次会使用的源端口。
+        猜对了，就能直接打洞。Tailscale 官方博客把这个做法称为 port prediction。</dd>
+      <dt>对称 NAT symmetric NAT</dt>
+      <dd>大多数家用路由器属于「锥形 NAT」：从同一个内网端口出去的所有连接，在公网侧看起来都来自同一个端口（端口保持）。
+        对称 NAT 则对每个不同的目标分配不同的公网端口，于是对方猜到的端口往往对不上。</dd>
+      <dt>保活 keepalive</dt>
+      <dd>引擎会定期发心跳，让 NAT 里的映射不要因为闲置而过期。
+        但保活只能维持「已经建立」的映射，帮不了你穿过对称 NAT。</dd>
+    </dl>
+
+    <div class="callout warm">
+      <span class="callout-label">为什么对称 NAT 最难打洞</span>
+      打洞成立的前提是双方都能预判对方从哪个口出来。对称 NAT 恰恰让这个前提失效：
+      除非双方能事先从第三方拿到对方这一次连接的真实端口，否则连接根本建不起来，只能退回中继。
+      这也是「两台设备都关在对称 NAT 后面」在实践中最难缠的组合。
+    </div>
+  </section>
+
+  <section>
+    <h2>发现层：全局发现服务器与局域网发现</h2>
+    <p><strong>发现服务器（discovery server）</strong>解决的问题只有一个：把「设备 A 的地址」告诉「设备 B」。
+    Syncthing 官方实现的发现服务器叫 <span class="mono">stdiscosrv</span>。</p>
+    <ul>
+      <li><strong>默认用官方公共集群。</strong>Syncthing 的全局发现服务器列表里有一项特殊条目叫 <span class="mono">default</span>，
+        指的就是官方维护的公共集群。想完全用自己的，就把这个 <span class="mono">default</span> 从列表里删掉。</li>
+      <li><strong>可以自建。</strong>任何人都可以自己跑一个 <span class="mono">stdiscosrv</span>，默认监听 <span class="mono">8443</span> 端口，
+        地址形如 <span class="mono">https://disco.example.com:8443/</span>。家里有公网 IP 的话，
+        再配一个动态域名解析就能让地址长期有效。</li>
+      <li><strong>局域网发现（local discovery）是另一条路。</strong>同一局域网内的设备会通过广播互相宣告，
+        不需要任何外部服务器，也不产生公网流量。</li>
+    </ul>
+
+    <div class="callout">
+      <span class="callout-label">发现服务器的职责边界</span>
+      它只负责「帮忙找到对方的地址」，<strong>不承载文件数据</strong>。
+      但它确实能看到你的 IP 与设备 ID——因为你的设备必须先向它登记，才能被别人找到。
+      所以发现服务器是一条「元数据暴露面」，不是一条文件泄露面。
+    </div>
+    <p>把这一层和传输层分开，有直接的工程价值：只要发现服务器活着、两端都能注册，
+    Syncthing 就会不断尝试各种地址组合。此时如果同步仍然不通，那问题一定不在「发现」这一层，
+    而在连通或传输层。这个判断能把排障范围直接砍掉一大半。</p>
+  </section>
+
+  <section>
+    <h2>连通层：中继是兜底，不是常态</h2>
+    <p>当 NAT 穿透和端口转发都不奏效时，剩下的一条路是<strong>中继（relay）</strong>：
+    让一台第三方服务器替两边转发数据包。Syncthing 自带一套公共中继池，也可以自建私有中继，
+    配置形如 <span class="mono">relay://&lt;host&gt;[:port]/?id=&lt;relay device ID&gt;</span>。</p>
+    <p>官方对中继的语义很明确，值得逐条记住：</p>
+    <ul>
+      <li>中继<strong>默认启用</strong>，但<strong>只在两台设备无法直接通信时才会被使用</strong>。</li>
+      <li>通过中继连接期间，Syncthing 会<strong>周期性地重试直连</strong>；一旦直连建立，就停止走中继。</li>
+      <li>官方文档直说：通过中继时的传输速率<strong>远低于</strong>直连能有的水平。</li>
+    </ul>
+
+    <div class="callout warm">
+      <span class="callout-label">中继的隐私代价</span>
+      走中继<strong>不会破坏端到端加密</strong>：两端之间仍然是端到端加密的，中继只是像路由器一样转发加密后的数据。
+      但中继方知道你的 IP 与设备 ID（你必须先注册才能被中继找到），并且能看到流量体积。
+      所以中继不是安全漏洞，而是<strong>隐私暴露面</strong>：它不会让你泄密，但会让第三方知道你和谁在通信、大概传了多少。
+    </div>
+    <p>这也解释了为什么 SyncCat 的界面要区分「直连」和「中继」两种状态，而不是笼统显示「已连接」。
+    同样是「连上了」，一个是最快档，另一个是降级档——用户据此才能判断值不值得换个网络环境。</p>
+  </section>
+
+  <section>
+    <h2>传输层：TCP、QUIC，以及「物理直连」到底指什么</h2>
+    <p>连接建立之后，数据跑在什么上面？Syncthing 原生支持 <strong>TCP</strong> 与 <strong>QUIC</strong> 两条路。
+    两者对用户来说都表现为「一条连接」，但机制差别不小。</p>
+    <table>
+      <thead><tr><th>维度</th><th>TCP</th><th>QUIC</th></tr></thead>
+      <tbody>
+        <tr>
+          <td>跑在什么之上</td>
+          <td>直接跑在 IP 之上</td>
+          <td>跑在 UDP 之上，自带加密（TLS 1.3）与多路复用</td>
+        </tr>
+        <tr>
+          <td>建立连接</td>
+          <td>三次握手：客户端请求、服务器应答、客户端确认</td>
+          <td>把 TLS 握手合并进协议，一个来回即可开始传数据</td>
+        </tr>
+        <tr>
+          <td>连接状态放在哪</td>
+          <td>在内核里：缓冲区、拥塞控制、重传都由操作系统维护</td>
+          <td>在用户态：应用自己处理丢包恢复与拥塞控制</td>
+        </tr>
+        <tr>
+          <td>换一个端口会怎样</td>
+          <td>连接由四元组标识，端口一变立即失效，必须重新连接</td>
+          <td>用连接 ID（Connection ID）标识，端口变化可以迁移</td>
+        </tr>
+        <tr>
+          <td>丢包时的表现</td>
+          <td>丢一个包，整条连接的数据都得等</td>
+          <td>各条流互不牵连，丢包影响面更小</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>官方文档描述了两种协议的能力，但没有给出跨运营商的公开实测对比。
+    在中国三网环境下 TCP 与 QUIC 各自表现如何，仍属 SyncCat <strong>TP04 实测</strong>的范围，本课不给结论。</p>
+
+    <h3>「物理直连」是一个关于路径的事实陈述</h3>
+    <p>物理直连指的是：<strong>两台机器的数据包在公网上直接往返，中间不经过任何第三方中继</strong>。
+    它描述的是包走了哪条路，不是速度承诺，也不是「一定比别的路径快」的排序。</p>
+    <div class="callout">
+      <span class="callout-label">最容易搞混的一处</span>
+      <strong>虚拟网络里的 TCP 连接，不等于物理直连。</strong>
+      走 Tailscale 时，Syncthing 看到的是「一条连到 <span class="mono">100.x.x.x</span> 的 TCP 连接」——
+      这个地址是 Tailnet 虚拟网卡地址，隧道外面包着 WireGuard。
+      而同一时刻，隧道底下的 UDP 可能是设备之间点对点直连（Tailnet Direct），
+      也可能绕到 DERP 中继节点（Tailnet DERP）。
+      <strong>从 Syncthing 那一侧看，这两种情况的连接信息几乎一模一样。</strong>
+      这正是 SyncCat 必须让「路径类型」成为一等公民、而不是靠地址猜的原因。
+    </div>
+
+    <figure class="figure">
+      <svg viewBox="0 0 720 348" role="img" aria-label="路径决策树：同一局域网走物理直连 TCP；跨网走原生通道时，打洞成功走物理直连 TCP 或 QUIC，打洞失败退回 Syncthing Relay；跨网走 Tailscale 通道时，Direct 成功走 Tailnet Direct，否则走 DERP；对端离线则没有路径">
+        <defs>
+          <marker id="m3gg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M 0 0 L 10 5 L 0 10 z" fill="#2f6f5e"/>
+          </marker>
+          <marker id="m3bb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M 0 0 L 10 5 L 0 10 z" fill="#3b6ea5"/>
+          </marker>
+          <marker id="m3aa" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M 0 0 L 10 5 L 0 10 z" fill="#c97b3f"/>
+          </marker>
+          <marker id="m3yy" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M 0 0 L 10 5 L 0 10 z" fill="#8a8a80"/>
+          </marker>
+          <marker id="m3nn" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M 0 0 L 10 5 L 0 10 z" fill="#b0aca2"/>
+          </marker>
+        </defs>
+
+        <rect x="250" y="6" width="220" height="40" rx="8" fill="#f7f5f0" stroke="#e9e3d6" stroke-width="1.5"/>
+        <text x="360" y="31" class="svg-label" font-size="13" font-weight="600" text-anchor="middle">两台设备要同步</text>
+
+        <path d="M 360 46 L 360 58" class="svg-line"/>
+        <path d="M 120 58 L 620 58" class="svg-line"/>
+        <path d="M 120 58 L 120 70" class="svg-line" marker-end="url(#m3nn)"/>
+        <path d="M 370 58 L 370 70" class="svg-line" marker-end="url(#m3nn)"/>
+        <path d="M 620 58 L 620 70" class="svg-line" marker-end="url(#m3nn)"/>
+        <text x="120" y="52" class="svg-sub" font-size="11" text-anchor="middle">局域网内</text>
+        <text x="495" y="52" class="svg-sub" font-size="11" text-anchor="middle">跨网</text>
+
+        <rect x="20" y="72" width="200" height="34" rx="8" fill="#ffffff" stroke="#e9e3d6" stroke-width="1.5"/>
+        <text x="120" y="94" class="svg-label" font-size="12.5" font-weight="600" text-anchor="middle">局域网</text>
+        <path d="M 120 106 L 120 124" class="svg-flow" marker-end="url(#m3gg)"/>
+        <rect x="30" y="126" width="180" height="58" rx="8" fill="#f0f4f2" stroke="#2f6f5e" stroke-width="1.5"/>
+        <text x="120" y="152" class="svg-label" font-size="12.5" font-weight="600" text-anchor="middle">物理直连 TCP</text>
+        <text x="120" y="172" class="svg-sub" font-size="11" text-anchor="middle">不经过路由器</text>
+
+        <rect x="270" y="72" width="200" height="34" rx="8" fill="#ffffff" stroke="#e9e3d6" stroke-width="1.5"/>
+        <text x="370" y="94" class="svg-label" font-size="12.5" font-weight="600" text-anchor="middle">原生 Syncthing 通道</text>
+        <path d="M 370 106 L 370 124" class="svg-line" marker-end="url(#m3nn)"/>
+        <rect x="280" y="126" width="180" height="38" rx="8" fill="#ffffff" stroke="#e9e3d6" stroke-width="1.5"/>
+        <text x="370" y="150" class="svg-label" font-size="12" text-anchor="middle">NAT 打洞成功？</text>
+        <path d="M 370 164 L 370 182 L 320 182 L 320 188" class="svg-flow" marker-end="url(#m3gg)"/>
+        <path d="M 370 164 L 370 182 L 420 182 L 420 188" class="svg-line" marker-end="url(#m3yy)"/>
+        <text x="338" y="177" class="svg-sub" font-size="11" text-anchor="middle">是</text>
+        <text x="402" y="177" class="svg-sub" font-size="11" text-anchor="middle">否</text>
+        <rect x="252" y="190" width="108" height="58" rx="8" fill="#f0f4f2" stroke="#2f6f5e" stroke-width="1.5"/>
+        <text x="306" y="212" class="svg-label" font-size="11.5" font-weight="600" text-anchor="middle">物理直连</text>
+        <text x="306" y="231" class="svg-sub" font-size="11" text-anchor="middle">TCP / QUIC</text>
+        <rect x="370" y="190" width="108" height="58" rx="8" fill="#f2f2ef" stroke="#8a8a80" stroke-width="1.5"/>
+        <text x="424" y="212" class="svg-label" font-size="11.5" font-weight="600" text-anchor="middle">ST Relay</text>
+        <text x="424" y="231" class="svg-sub" font-size="11" text-anchor="middle">中继兜底</text>
+
+        <rect x="520" y="72" width="180" height="34" rx="8" fill="#ffffff" stroke="#e9e3d6" stroke-width="1.5"/>
+        <text x="610" y="94" class="svg-label" font-size="12.5" font-weight="600" text-anchor="middle">Tailscale 通道</text>
+        <path d="M 610 106 L 610 124" class="svg-line" marker-end="url(#m3nn)"/>
+        <rect x="520" y="126" width="180" height="38" rx="8" fill="#ffffff" stroke="#e9e3d6" stroke-width="1.5"/>
+        <text x="610" y="150" class="svg-label" font-size="12" text-anchor="middle">Tailscale 能 Direct？</text>
+        <path d="M 610 164 L 610 182 L 560 182 L 560 188" class="svg-flow" marker-end="url(#m3bb)"/>
+        <path d="M 610 164 L 610 182 L 660 182 L 660 188" class="svg-line" marker-end="url(#m3aa)"/>
+        <text x="578" y="177" class="svg-sub" font-size="11" text-anchor="middle">是</text>
+        <text x="642" y="177" class="svg-sub" font-size="11" text-anchor="middle">否</text>
+        <rect x="492" y="190" width="108" height="58" rx="8" fill="#eef2f7" stroke="#3b6ea5" stroke-width="1.5"/>
+        <text x="546" y="212" class="svg-label" font-size="11.5" font-weight="600" text-anchor="middle">Tailnet</text>
+        <text x="546" y="231" class="svg-sub" font-size="11" text-anchor="middle">Direct 直连</text>
+        <rect x="610" y="190" width="108" height="58" rx="8" fill="#fdf3ea" stroke="#c97b3f" stroke-width="1.5"/>
+        <text x="664" y="212" class="svg-label" font-size="11.5" font-weight="600" text-anchor="middle">DERP</text>
+        <text x="664" y="231" class="svg-sub" font-size="11" text-anchor="middle">中继转发</text>
+
+        <rect x="120" y="272" width="480" height="56" rx="8" fill="#f7f5f0" stroke="#e9e3d6" stroke-width="1.5" stroke-dasharray="5 4"/>
+        <text x="360" y="294" class="svg-sub" font-size="11.5" text-anchor="middle">对端不在线：没有路径可走，徽章显示「离线」</text>
+        <text x="360" y="314" class="svg-sub" font-size="11.5" text-anchor="middle">同一节点在网络切换后可能从直连退回中继，这正是要手动切策略的原因</text>
+      </svg>
+      <figcaption>每条分支都对应一个界面上的路径徽章：绿=物理直连、蓝=Tailnet、琥珀=DERP、灰=ST Relay 或离线。徽章不是装饰，它是「现在该换路径还是换网络」的依据。</figcaption>
+    </figure>
+  </section>
+
+  <section>
+    <h2>落到 SyncCat：路径类型必须是一等公民</h2>
+    <p>SyncCat 的 <span class="mono">wiki/技术架构方案v2.md</span> 第 6.3 节把 Go 后端的网络能力抽象成独立的
+    <strong>网络传输适配器接口（<span class="mono">NetworkProvider</span>）</strong>，统一暴露四项标准能力：
+    节点发现、建连代理（Listen/Dial）、<strong>连接路径类型上报（直连 / Relay / DERP）</strong>、延迟与速度采样。</p>
+    <p>路径类型之所以要和「发现」「建连」并列成一项独立能力，而不是塞进日志里当个字段，有四个具体理由：</p>
+    <ol>
+      <li><strong>界面徽章直接来自它。</strong>绿=物理直连、蓝=Tailnet、琥珀=DERP、灰=ST Relay 与离线。
+        用户不需要读日志就知道当前是「最好的一档」还是「兜底的一档」。</li>
+      <li><strong>速度档案必须按路径归档。</strong>速度记录按「目标节点 × 当前实际路径」保存。
+        换了路径之后，之前那条路径上的速度数字不能拿来代表现在这条路。</li>
+      <li><strong>「慢」和「连不上」必须能分开。</strong>建连耗时、往返延迟、吞吐是三个不同的采样口径，
+        合成一个「速度」指标就没法定位问题。</li>
+      <li><strong>隐私提示要单独标出。</strong>走中继意味着第三方知道你的 IP、设备 ID 与流量体积，
+        这件事值得在界面上单独讲，而不是混在「已连接」里。</li>
+    </ol>
+
+    <h3>为什么坚持不做黑盒自动热切换</h3>
+    <p>架构方案里明确写着：不做黑盒传输中自动热切换，策略切换由用户结合路径与速度数据手动决策。
+    理由不是技术上做不到，而是自动换路会在用户不知情的情况下改变三件事：
+    <strong>带宽占用</strong>（中继与直连消耗的不是同一份资源）、<strong>延迟特征</strong>、
+    以及<strong>隐私暴露面</strong>（直连不经过第三方，中继经过）。</p>
+    <p>更实际的问题是归因：自动切换之后用户再问「昨天那次为什么慢」，没有任何一份日志能解释清楚
+    当时走的是哪条路。手动切换把每一次换路变成一个用户知情、可复述的决定——这也是架构上留了三种手动模式的原因：</p>
+    <dl class="kv">
+      <dt>原生优先</dt>
+      <dd>默认走 Syncthing 原生 TCP/QUIC 直连；不可达时再尝试 Tailnet 或原生中继。</dd>
+      <dt>Tailscale 优先</dt>
+      <dd>优先走 Tailnet 虚拟通道，异常时回退到原生网络。</dd>
+      <dt>仅 Tailscale</dt>
+      <dd>强制同步流量只经 Tailnet 传输，避免意外走上公网原生中继。</dd>
+    </dl>
+    <div class="callout">
+      <span class="callout-label">一个不能省的约束</span>
+      主动测速必须在两端 Go 服务之间走<strong>内存字节流</strong>，严禁往同步目录写入测试文件——
+      写进去会触发扫描、索引、版本留存，并把这堆垃圾同步到全网。
+      原生 ST 节点没有这个接口，只能展示被动记录下来的历史速度。
+    </div>
+  </section>
+
+  <section>
+    <h2>本课要点回顾</h2>
+    <ul>
+      <li><strong>发现、连通、传输是三件事。</strong>发现回答「对方在哪」，连通回答「连不连得上」，
+        传输回答「跑多快」。混为一谈的直接后果是分不清「慢」和「连不上」。</li>
+      <li><strong>发现服务器不传文件数据。</strong>它只负责帮忙找到对方的地址，因此能看到你的 IP 与设备 ID；
+        但文件数据始终只在两台设备之间流动。</li>
+      <li><strong>NAT 是连通层的主要障碍。</strong>对称 NAT 每换一个目标就换一个公网端口，最难打洞；
+        打不通就只能退回中继。</li>
+      <li><strong>中继是兜底，不是常态。</strong>只在直连失败时启用，转发的是已加密数据、端到端加密不被破坏；
+        代价是中继方能看到你的 IP、设备 ID 与流量体积。</li>
+      <li><strong>虚拟网络里的 TCP 连接不等于物理直连。</strong>Tailscale 的虚拟地址掩盖了隧道底下是 Direct 还是 DERP，
+        所以路径类型必须由 <span class="mono">NetworkProvider</span> 上报，而不是靠地址去猜。</li>
+      <li><strong>换路这件事交给用户。</strong>SyncCat 负责把路径与速度摊开给用户看，不做黑盒自动热切换。</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>延伸阅读</h2>
+    <ul class="refs">
+      <li>首选：<a href="https://docs.syncthing.net/users/stdiscosrv.html" target="_blank" rel="noopener">Syncthing · Discovery Server</a>
+        —— 本课「发现层」那节的官方依据：发现服务器的职责边界、默认公共集群 <span class="mono">default</span>、自建时默认端口 8443。</li>
+      <li>配套：<a href="https://docs.syncthing.net/users/relaying.html" target="_blank" rel="noopener">Syncthing · Relaying</a>
+        —— 中继的官方语义：仅在直连失败时启用、只转发加密数据、会周期性重试直连、速率远低于直连。</li>
+      <li>进阶：<a href="https://tailscale.com/docs/concepts/what-is-tailscale" target="_blank" rel="noopener">Tailscale · What is Tailscale?</a>
+        —— WireGuard 点对点连接、tailnet 网状结构、跨 NAT 免端口映射、去中心化带来的吞吐与延迟优势。</li>
+      <li>对照本项目：<a href="file:///F:/Git/SyncCat/wiki/%E6%8A%80%E6%9C%AF%E6%9E%B6%E6%9E%84%E6%96%B9%E6%A1%88v2.md">wiki/技术架构方案v2.md</a> 第 6 节
+        —— <span class="mono">NetworkProvider</span> 的四项标准能力、路径类型上报、三种手动网络模式，以及「不做黑盒自动热切换」的理由。</li>
+    </ul>
+    <div class="ask-ai">
+      <strong>随时追问。</strong>我是你的老师。哪一段读着卡住、哪个术语想看更细的例子、
+      某个结论想让我去官方文档里核实原文，直接在对话里问就行。
+    </div>
+  </section>
+
+  <nav class="nextprev">
+    <a href="0002-sync-timeline.html">
+      <span class="dir">上一课</span>
+      <span class="ttl">一次同步的完整时间线：从扫描到落盘的 10 个环节</span>
+    </a>
+    <a href="0004-tailscale-layer.html">
+      <span class="dir">下一课</span>
+      <span class="ttl">Tailscale 层：tsnet 怎么把虚拟网卡塞进你的应用里</span>
+    </a>
+  </nav>
+</main>
+
+<footer class="footer">
+  <div class="wrap">
+    <p>SyncCat 同步原理课 · 教学材料独立于产品仓库维护，随 SyncCat 架构演进更新。</p>
+    <p>事实依据：Syncthing 官方文档（stdiscosrv、relaying）、Tailscale 官方文档、SyncCat <code>wiki/技术架构方案v2.md</code>。文中不给出实测速度数字，相关结论待 TP04 三网实测产出。</p>
+  </div>
+</footer>
+</body>
+</html>

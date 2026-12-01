@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>第 1 课 · 同步传的不是文件，是块 | SyncCat 同步原理</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display&family=Outfit:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="masthead">
+  <div class="wrap">
+    <a class="wordmark" href="../index.html">Sync<span>Cat</span> · 同步原理课</a>
+    <nav class="mast-nav">
+      <a href="../index.html">课程目录</a>
+      <a href="../reference/glossary.html">术语表</a>
+      <a href="../reference/paths-cheatsheet.html">路径速查</a>
+      <a href="../reference/sync-flow-cheatsheet.html">流程速查</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="hero">
+    <div class="eyebrow">第 1 课 · 同步引擎内部</div>
+    <h1>同步传的不是文件，是"块"</h1>
+    <p class="lede">Syncthing 从不搬运"一个文件"这样的大件。它把文件切成带指纹的小块，
+    两台机器各自算一遍账，只把<strong>你缺的块</strong>搬过去。这一课看懂这件事，
+    后面的增量同步、冲突副本、断点续传就都是它的推论。</p>
+    <p class="meta">阅读时长约 12 分钟 · 依据 Syncthing 官方文档与 BEP v1 规范</p>
+  </div>
+
+  <section>
+    <h2>先看一遍整体画面</h2>
+    <figure class="figure">
+      <svg viewBox="0 0 720 250" role="img" aria-label="文件被切分成带哈希的块，两台设备比对索引后只传缺失的块">
+        <defs>
+          <marker id="ar1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M 0 0 L 10 5 L 0 10 z" fill="#2f6f5e"/>
+          </marker>
+        </defs>
+
+        <text x="10" y="26" class="svg-sub" font-size="13">① 文件被切成块，每块算一个 SHA256 指纹</text>
+        <rect x="10" y="40" width="96" height="54" rx="8" class="svg-node"/>
+        <text x="58" y="64" class="svg-label" font-size="13" text-anchor="middle">photo.jpg</text>
+        <text x="58" y="82" class="svg-sub" font-size="11.5" text-anchor="middle">8 MB</text>
+        <path d="M 112 67 L 148 67" class="svg-flow" marker-end="url(#ar1)"/>
+
+        <rect x="156" y="40" width="118" height="54" rx="8" class="svg-accent"/>
+        <text x="215" y="63" class="svg-label" font-size="12.5" text-anchor="middle">块 1</text>
+        <text x="215" y="81" class="svg-sub" font-size="11" text-anchor="middle">a3f9…</text>
+
+        <rect x="282" y="40" width="118" height="54" rx="8" class="svg-accent"/>
+        <text x="341" y="63" class="svg-label" font-size="12.5" text-anchor="middle">块 2</text>
+        <text x="341" y="81" class="svg-sub" font-size="11" text-anchor="middle">7c12…</text>
+
+        <rect x="408" y="40" width="118" height="54" rx="8" class="svg-accent"/>
+        <text x="467" y="63" class="svg-label" font-size="12.5" text-anchor="middle">块 3</text>
+        <text x="467" y="81" class="svg-sub" font-size="11" text-anchor="middle">5b8e…</text>
+
+        <rect x="534" y="40" width="86" height="54" rx="8" class="svg-warm"/>
+        <text x="577" y="63" class="svg-label" font-size="12.5" text-anchor="middle">末块</text>
+        <text x="577" y="81" class="svg-sub" font-size="11" text-anchor="middle">1d04…</text>
+
+        <text x="10" y="128" class="svg-sub" font-size="13">② 两台设备各自维护"索引"：文件名 → 大小 + 块指纹表</text>
+
+        <rect x="10" y="142" width="240" height="82" rx="10" class="svg-node"/>
+        <text x="26" y="164" class="svg-label" font-size="13" font-weight="600">办公 PC 的索引</text>
+        <text x="26" y="186" class="svg-sub" font-size="12">photo.jpg · 8 MB</text>
+        <text x="26" y="207" class="svg-sub" font-size="12" font-family="JetBrains Mono, monospace">a3f9… 7c12… 5b8e… 1d04…</text>
+
+        <rect x="270" y="142" width="240" height="82" rx="10" class="svg-node"/>
+        <text x="286" y="164" class="svg-label" font-size="13" font-weight="600">HomeLab 的索引</text>
+        <text x="286" y="186" class="svg-sub" font-size="12">photo.jpg · 8 MB</text>
+        <text x="286" y="207" class="svg-sub" font-size="12" font-family="JetBrains Mono, monospace">a3f9… 7c12… 5b8e… 1d04…</text>
+
+        <path d="M 250 183 L 268 183" class="svg-flow" marker-end="url(#ar1)"/>
+        <path d="M 268 196 L 250 196" class="svg-flow" marker-end="url(#ar1)"/>
+
+        <rect x="530" y="142" width="180" height="82" rx="10" class="svg-accent"/>
+        <text x="546" y="166" class="svg-label" font-size="13" font-weight="600">结果</text>
+        <text x="546" y="188" class="svg-sub" font-size="12">指纹全部相同</text>
+        <text x="546" y="208" class="svg-sub" font-size="12">一个字节都不用传</text>
+      </svg>
+      <figcaption>两块文件内容完全一致时，指纹逐块相同，传输量为 0。差异只出现在"改动的块"上。</figcaption>
+    </figure>
+  </section>
+
+  <section>
+    <h2>四个必须记住的名词</h2>
+    <dl class="kv">
+      <dt>块 Block</dt>
+      <dd>文件被切分后的片段，大小在 <span class="mono">128 KiB</span> 到 <span class="mono">16 MiB</span> 之间按 2 的幂递增；
+        同一文件内块大小相同，只有最后一块可能更小。</dd>
+      <dt>哈希 Hash</dt>
+      <dd>每块内容的 SHA256 摘要，一串固定长度的十六进制字符。内容相同 → 哈希必然相同；
+        哈希相同 → 内容几乎必然相同（这就是"内容指纹"。</dd>
+      <dt>索引 Index</dt>
+      <dd>每个同步文件夹的"总账本"：文件名、大小、修改时间，以及该文件由哪些块组成。
+        它让设备知道"对方有什么"，但<strong>不包含文件内容</strong>。</dd>
+      <dt>全局模型 Global Model</dt>
+      <dd>所有设备索引取并集、按版本向量挑出的"最新状态"。每台设备都努力把自己的文件夹变成全局模型的样子。</dd>
+    </dl>
+
+    <div class="callout">
+      <span class="callout-label">一句话记住</span>
+      索引是"目录 + 指纹"，全局模型是"大家应该长成的样子"。传输的最小单位是块，永远按块对齐、按块校验。
+    </div>
+  </section>
+
+  <section>
+    <h2>为什么这决定了增量同步</h2>
+    <p>设想你改了 <span class="mono">video.mp4</span> 的第 3 分钟。文件系统只会告诉你"大小或修改时间变了"，
+    引擎并不知道到底改了哪几个字节——只有把文件重新读一遍、重新算块哈希才知道。
+    所以 Syncthing 的做法是：<strong>重算块指纹表，和旧表逐块比对</strong>。</p>
+    <figure class="figure">
+      <svg viewBox="0 0 720 150" role="img" aria-label="修改文件后只有被改动的块需要重新传输">
+        <text x="10" y="22" class="svg-sub" font-size="13">旧版本 8 块 → 改写其中 1 块 → 只有这 1 块需要走网络</text>
+        <g>
+          <rect x="10" y="38" width="76" height="42" rx="7" class="svg-node"/>
+          <rect x="92" y="38" width="76" height="42" rx="7" class="svg-node"/>
+          <rect x="174" y="38" width="76" height="42" rx="7" class="svg-warm"/>
+          <rect x="256" y="38" width="76" height="42" rx="7" class="svg-node"/>
+          <rect x="338" y="38" width="76" height="42" rx="7" class="svg-node"/>
+          <rect x="420" y="38" width="76" height="42" rx="7" class="svg-node"/>
+          <rect x="502" y="38" width="76" height="42" rx="7" class="svg-node"/>
+          <rect x="584" y="38" width="76" height="42" rx="7" class="svg-node"/>
+          <text x="48" y="64" class="svg-label" font-size="12" text-anchor="middle">1</text>
+          <text x="130" y="64" class="svg-label" font-size="12" text-anchor="middle">2</text>
+          <text x="212" y="64" class="svg-label" font-size="12" text-anchor="middle">3</text>
+          <text x="294" y="64" class="svg-label" font-size="12" text-anchor="middle">4</text>
+          <text x="376" y="64" class="svg-label" font-size="12" text-anchor="middle">5</text>
+          <text x="458" y="64" class="svg-label" font-size="12" text-anchor="middle">6</text>
+          <text x="540" y="64" class="svg-label" font-size="12" text-anchor="middle">7</text>
+          <text x="622" y="64" class="svg-label" font-size="12" text-anchor="middle">8</text>
+        </g>
+        <text x="212" y="98" class="svg-label" font-size="12" text-anchor="middle" fill="#c97b3f">↑ 只有这一块变了</text>
+        <path d="M 212 104 L 212 122" class="svg-flow" marker-end="url(#ar1)"/>
+        <text x="212" y="140" class="svg-sub" font-size="12" text-anchor="middle">网络实际传输 ≈ 1 × 块大小，而不是整个文件</text>
+      </svg>
+      <figcaption>块边界固定，所以"改 1 秒视频"通常也只需传一两个块；这就是断点续传与秒级同步的基础。</figcaption>
+    </figure>
+  </section>
+
+  <section>
+    <h2>一个真实的索引条目长什么样</h2>
+    <p>BEP 规范里，每个文件在索引中是一条 <span class="mono">FileInfo</span>。下面是它的关键字段（协议用 Protocol Buffers 编码）：</p>
+    <table>
+      <thead><tr><th>字段</th><th>含义</th><th>为什么重要</th></tr></thead>
+      <tbody>
+        <tr><td class="mono">name</td><td>相对同步根目录的路径</td><td>两台设备用"文件夹 ID + 路径"唯一定位一个文件</td></tr>
+        <tr><td class="mono">size</td><td>文件字节数</td><td>校验用</td></tr>
+        <tr><td class="mono">modified_s / modified_ns</td><td>修改时间（秒 + 纳秒）</td><td>冲突裁决要比较新旧</td></tr>
+        <tr><td class="mono">deleted</td><td>是否已删除</td><td>删除也是一种状态，会同步到别的设备</td></tr>
+        <tr><td class="mono">version</td><td>版本向量</td><td>记录"谁在第几次修改了这个文件"，是判断新旧的依据</td></tr>
+        <tr><td class="mono">sequence</td><td>本地递增序号</td><td>增量索引：重连时只补传序号更大的条目</td></tr>
+        <tr><td class="mono">blocks[]</td><td>每块的 offset / size / hash</td><td>差异比对的依据</td></tr>
+      </tbody>
+    </table>
+    <div class="callout warm">
+      <span class="callout-label">为什么 SyncCat 要盯 Events API</span>
+      索引与全局模型是引擎内部状态，外部拿不到细节；用户能感知到的"哪个文件变了、从哪来、到哪去"，
+      要靠引擎发出的事件流（<span class="mono">LocalChangeDetected</span>、<span class="mono">ItemFinished</span>、
+      <span class="mono">FolderCompletion</span> 等）。这正是 SyncCat 双层日志里"用户阅读层"的数据来源。
+    </div>
+  </section>
+
+  <section>
+    <h2>动手看一遍</h2>
+    <p>假设 HomeLab 上已经有 <span class="mono">Eagle库/images/01.jpg</span>（2 MB），
+    办公 PC 上是同一张图。现在你在 PC 上用修图工具重新导出了一遍，图片内容变了但文件名没变。</p>
+    <ol class="steps">
+      <li><span class="step-title">PC 侧扫描</span><span class="step-where">Syncthing</span>
+        <p>PC 发现 <span class="mono">01.jpg</span> 的大小或修改时间变了，重新读取并重算块指纹，得到新的块表。</p></li>
+      <li><span class="step-title">索引交换</span><span class="step-where">BEP Index / IndexUpdate</span>
+        <p>PC 把"这个文件现在由这些块组成"告诉 HomeLab。HomeLab 用自己的旧块表一比，立刻知道哪些块是新的。</p></li>
+      <li><span class="step-title">按需请求</span><span class="step-where">BEP Request</span>
+        <p>HomeLab 明确地说："我需要第 3、7 两个块的字节。"而不是"把整个文件重发一遍"。</p></li>
+      <li><span class="step-title">校验落盘</span><span class="step-where">BEP Response</span>
+        <p>收到字节后重新算哈希，和期望值一致才写入；先写临时文件，全部就绪后再原子替换正式文件。</p></li>
+    </ol>
+    <div class="callout">
+      <span class="callout-label">注意最后一步</span>
+      Syncthing 从不直接写目标文件。先写 <span class="mono">.syncthing.&lt;文件名&gt;.tmp</span> 这样的临时文件，
+      完整后再改名覆盖。这样中途中断也不会留下"半个文件"。
+    </div>
+  </section>
+
+  
+
+  <section>
+    <h2>本课要点回顾</h2>
+    <ul>
+      <li>同步的最小单位是<strong>块</strong>（128 KiB–16 MiB），不是文件；每块带一个 SHA256 指纹。</li>
+      <li><strong>索引</strong>是"目录 + 指纹"，<strong>全局模型</strong>是"所有设备应该长成的样子"；两者都不携带文件内容。</li>
+      <li>因为按块对齐、按块校验，一处改动通常只影响个别块——这就是增量同步与断点续传的来源。</li>
+      <li>判定"是否真的变了"看<strong>内容哈希</strong>，不看时间戳；时间戳只是触发重算哈希的线索。</li>
+      <li>引擎从不直接写目标文件：先写临时文件，内容齐了再原子替换，中断不会留下"半个文件"。</li>
+      <li>SyncCat 的用户阅读层流水来自引擎<strong>事件流</strong>，不是来自索引——索引属于引擎内部状态，外部拿不到文件级细节。</li>
+    </ul>
+  </section>
+<section>
+    <h2>延伸阅读</h2>
+    <ul class="refs">
+      <li>首选：<a href="https://docs.syncthing.net/users/syncing.html" target="_blank" rel="noopener">Syncthing · Understanding Synchronization</a>
+        —— 本课"块的大小""扫描与重算哈希""临时文件"的官方依据。</li>
+      <li>进阶：<a href="https://docs.syncthing.net/specs/bep-v1.html" target="_blank" rel="noopener">Block Exchange Protocol v1</a>
+        —— 想看 <span class="mono">FileInfo</span>、<span class="mono">Request/Response</span>、版本向量的原始定义时读它。</li>
+      <li>对照本项目：<a href="file:///F:/Git/SyncCat/wiki/%E6%8A%80%E6%9C%AF%E6%9E%B6%E6%9E%84%E6%96%B9%E6%A1%88v2.md">wiki/技术架构方案v2.md</a> 第 8.1 节
+        —— "用户阅读层"如何从 Events API 抽取文件去向流水。</li>
+    </ul>
+    <div class="ask-ai">
+      <strong>随时追问。</strong>我是你的老师。哪一段读着卡住、哪个术语想看更细的例子、
+      某个结论想让我去官方文档里核实原文，直接在对话里问就行。
+    </div>
+  </section>
+
+  <nav class="nextprev">
+    <a class="empty"></a>
+    <a href="0002-sync-timeline.html">
+      <span class="dir">下一课</span>
+      <span class="ttl">一次同步的完整时间线：从扫描到落盘的 10 个环节</span>
+    </a>
+  </nav>
+</main>
+
+<footer class="footer">
+  <div class="wrap">
+    <p>SyncCat 同步原理课 · 教学材料独立于产品仓库维护，随 SyncCat 架构演进更新。</p>
+    <p>事实依据：Syncthing 官方文档与 BEP v1 规范、Tailscale 官方文档、SyncCat <code>wiki/技术架构方案v2.md</code>。</p>
+  </div>
+</footer>
+</body>
+</html>

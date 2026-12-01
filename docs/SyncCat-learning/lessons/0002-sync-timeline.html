@@ -1,0 +1,416 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>第 2 课 · 一次同步的完整时间线 | SyncCat 同步原理</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display&family=Outfit:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="masthead">
+  <div class="wrap">
+    <a class="wordmark" href="../index.html">Sync<span>Cat</span> · 同步原理课</a>
+    <nav class="mast-nav">
+      <a href="../index.html">课程目录</a>
+      <a href="../reference/glossary.html">术语表</a>
+      <a href="../reference/paths-cheatsheet.html">路径速查</a>
+      <a href="../reference/sync-flow-cheatsheet.html">流程速查</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="hero">
+    <div class="eyebrow">第 2 课 · 同步链路</div>
+    <h1>一次同步的完整时间线：从扫描到落盘的 10 个环节</h1>
+    <p class="lede">一次同步就是三个阶段——本地感知、双方协商、搬运与落地——串起 10 个环节，
+    横跨本机文件系统、Syncthing 引擎、网络层，以及 SyncCat 的 Go Agent 四类组件。
+    看懂这 10 步，你就知道出问题时该去哪一个环节找原因。</p>
+    <p class="meta">阅读时长约 16 分钟 · 依据 Syncthing 官方文档与 BEP v1 规范</p>
+  </div>
+
+  <section>
+    <h2>先看一遍完整链路</h2>
+    <p>下面这张图是本课的地图。读法有三层：</p>
+    <ul>
+      <li><strong>纵向是时间</strong>：越往下越晚发生。</li>
+      <li><strong>横向是组件</strong>：从左到右依次是本机文件系统 → Syncthing 引擎 → 网络层 → 对端引擎与磁盘。
+        同一条链路在对端是对称的镜像。</li>
+      <li><strong>圆圈里的 ① 到 ⑩ 是环节顺序</strong>：连接它们的折线箭头表示「先做这个、再做那个」，
+        不代表数据流向；真正的数据方向写在每个环节的说明里。</li>
+    </ul>
+    <figure class="figure">
+      <svg viewBox="0 0 1000 680" role="img" aria-label="四道泳道全景图：本地文件系统、Syncthing 引擎、网络层、对端引擎与磁盘；10 个环节按时间自上而下排列，左右箭头表示数据在组件之间双向流动">
+        <defs>
+          <marker id="arL2a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M 0 0 L 10 5 L 0 10 z" fill="#2f6f5e"/>
+          </marker>
+        </defs>
+
+        <!-- 组件列标题 -->
+        <rect x="88" y="24" width="208" height="36" rx="8" class="svg-node"/>
+        <text x="192" y="48" class="svg-label" font-size="18" font-weight="600" text-anchor="middle">本地文件系统</text>
+        <rect x="316" y="24" width="208" height="36" rx="8" class="svg-node"/>
+        <text x="420" y="48" class="svg-label" font-size="18" font-weight="600" text-anchor="middle">Syncthing 引擎</text>
+        <rect x="545" y="24" width="208" height="36" rx="8" class="svg-node"/>
+        <text x="649" y="48" class="svg-label" font-size="18" font-weight="600" text-anchor="middle">网络层</text>
+        <rect x="773" y="24" width="208" height="36" rx="8" class="svg-node"/>
+        <text x="877" y="48" class="svg-label" font-size="18" font-weight="600" text-anchor="middle">对端引擎与磁盘</text>
+
+        <path d="M 298 42 L 314 42" class="svg-flow" marker-start="url(#arL2a)" marker-end="url(#arL2a)"/>
+        <path d="M 526 42 L 543 42" class="svg-flow" marker-start="url(#arL2a)" marker-end="url(#arL2a)"/>
+        <path d="M 755 42 L 771 42" class="svg-flow" marker-start="url(#arL2a)" marker-end="url(#arL2a)"/>
+
+        <!-- 时间指示 -->
+        <text x="8" y="46" class="svg-sub" font-size="15">时间</text>
+        <path d="M 52 28 L 52 56" class="svg-flow" marker-end="url(#arL2a)"/>
+
+        <!-- 阶段分隔与标注 -->
+        <rect x="0" y="68" width="4" height="240" rx="2" class="svg-accent"/>
+        <rect x="0" y="308" width="4" height="120" rx="2" class="svg-accent"/>
+        <rect x="0" y="428" width="4" height="240" rx="2" class="svg-accent"/>
+        <path d="M 4 308 L 992 308" class="svg-flow svg-dash" stroke-opacity="0.4"/>
+        <path d="M 4 428 L 992 428" class="svg-flow svg-dash" stroke-opacity="0.4"/>
+
+        <text x="12" y="182" class="svg-label" font-size="16" font-weight="600">阶段一</text>
+        <text x="12" y="203" class="svg-sub" font-size="15">本地感知</text>
+        <text x="12" y="362" class="svg-label" font-size="16" font-weight="600">阶段二</text>
+        <text x="12" y="383" class="svg-sub" font-size="15">双方协商</text>
+        <text x="12" y="542" class="svg-label" font-size="16" font-weight="600">阶段三</text>
+        <text x="12" y="563" class="svg-sub" font-size="15">搬运与落地</text>
+
+        <!-- ① 变更入队 -->
+        <circle cx="98" cy="84" r="12" class="svg-accent"/>
+        <text x="98" y="90" class="svg-label" font-size="15" font-weight="600" text-anchor="middle">1</text>
+        <text x="118" y="82" class="svg-label" font-size="17" font-weight="600">变更入队</text>
+        <text x="118" y="98" class="svg-sub" font-size="16">watcher 捕获文件变更</text>
+        <path d="M 98 96 L 98 110 L 326 110 L 326 116" class="svg-flow" marker-end="url(#arL2a)"/>
+
+        <!-- ② 变更累积 -->
+        <circle cx="326" cy="144" r="12" class="svg-accent"/>
+        <text x="326" y="150" class="svg-label" font-size="15" font-weight="600" text-anchor="middle">2</text>
+        <text x="346" y="142" class="svg-label" font-size="17" font-weight="600">变更累积</text>
+        <text x="346" y="158" class="svg-sub" font-size="16">约 10 秒，删除另计</text>
+        <path d="M 326 156 L 326 170 L 326 176" class="svg-flow" marker-end="url(#arL2a)"/>
+
+        <!-- ③ 扫描判定与重算哈希 -->
+        <circle cx="326" cy="204" r="12" class="svg-accent"/>
+        <text x="326" y="210" class="svg-label" font-size="15" font-weight="600" text-anchor="middle">3</text>
+        <text x="346" y="202" class="svg-label" font-size="17" font-weight="600">扫描判定与重算哈希</text>
+        <text x="346" y="218" class="svg-sub" font-size="16">时间·大小·权限位命中</text>
+        <path d="M 326 216 L 326 230 L 326 236" class="svg-flow" marker-end="url(#arL2a)"/>
+
+        <!-- ④ 写入本地索引 -->
+        <circle cx="326" cy="264" r="12" class="svg-accent"/>
+        <text x="326" y="270" class="svg-label" font-size="15" font-weight="600" text-anchor="middle">4</text>
+        <text x="346" y="262" class="svg-label" font-size="17" font-weight="600">写入本地索引</text>
+        <text x="346" y="278" class="svg-sub" font-size="16">索引库 index-*，条目带序号</text>
+        <path d="M 326 276 L 326 290 L 555 290 L 555 296" class="svg-flow" marker-end="url(#arL2a)"/>
+
+        <!-- ⑤ 连接与保活 -->
+        <circle cx="555" cy="324" r="12" class="svg-accent"/>
+        <text x="555" y="330" class="svg-label" font-size="15" font-weight="600" text-anchor="middle">5</text>
+        <text x="575" y="322" class="svg-label" font-size="17" font-weight="600">连接与保活</text>
+        <text x="575" y="338" class="svg-sub" font-size="16">Hello → ClusterConfig</text>
+        <path d="M 555 336 L 555 350 L 555 356" class="svg-flow" marker-end="url(#arL2a)"/>
+
+        <!-- ⑥ 交换索引 -->
+        <circle cx="555" cy="384" r="12" class="svg-accent"/>
+        <text x="555" y="390" class="svg-label" font-size="15" font-weight="600" text-anchor="middle">6</text>
+        <text x="575" y="382" class="svg-label" font-size="17" font-weight="600">交换索引</text>
+        <text x="575" y="398" class="svg-sub" font-size="16">INDEX 与 INDEX_UPDATE</text>
+        <path d="M 555 396 L 555 410 L 326 410 L 326 416" class="svg-flow" marker-end="url(#arL2a)"/>
+
+        <!-- ⑦ 裁决与冲突 -->
+        <circle cx="326" cy="444" r="12" class="svg-accent"/>
+        <text x="326" y="450" class="svg-label" font-size="15" font-weight="600" text-anchor="middle">7</text>
+        <text x="346" y="442" class="svg-label" font-size="17" font-weight="600">裁决与冲突</text>
+        <text x="346" y="458" class="svg-sub" font-size="16">版本向量 → 时间 → 设备</text>
+        <path d="M 326 456 L 326 470 L 555 470 L 555 476" class="svg-flow" marker-end="url(#arL2a)"/>
+
+        <!-- ⑧ 按块请求 -->
+        <circle cx="555" cy="504" r="12" class="svg-accent"/>
+        <text x="555" y="510" class="svg-label" font-size="15" font-weight="600" text-anchor="middle">8</text>
+        <text x="575" y="502" class="svg-label" font-size="17" font-weight="600">按块请求</text>
+        <text x="575" y="518" class="svg-sub" font-size="16">REQUEST · 对端发起</text>
+        <path d="M 555 516 L 555 530 L 555 536" class="svg-flow" marker-end="url(#arL2a)"/>
+
+        <!-- ⑨ 响应与校验 -->
+        <circle cx="555" cy="564" r="12" class="svg-accent"/>
+        <text x="555" y="570" class="svg-label" font-size="15" font-weight="600" text-anchor="middle">9</text>
+        <text x="575" y="562" class="svg-label" font-size="17" font-weight="600">响应与校验</text>
+        <text x="575" y="578" class="svg-sub" font-size="16">RESPONSE · 重算哈希</text>
+        <path d="M 555 576 L 555 590 L 783 590 L 783 596" class="svg-flow" marker-end="url(#arL2a)"/>
+
+        <!-- ⑩ 原子替换落盘 -->
+        <circle cx="783" cy="624" r="12" class="svg-warm"/>
+        <text x="783" y="630" class="svg-label" font-size="15" font-weight="600" text-anchor="middle">10</text>
+        <text x="803" y="622" class="svg-label" font-size="17" font-weight="600">原子替换落盘</text>
+        <text x="803" y="638" class="svg-sub" font-size="16">临时文件 → 改名覆盖</text>
+      </svg>
+      <figcaption>一次同步的 10 个环节与它们各自所属的组件。顶部的双向箭头表示数据在这些组件之间流动；
+      左侧竖条把 10 个环节切成三个阶段。</figcaption>
+    </figure>
+
+    <p>把同一件事按时间摊平，就是三个阶段。每个阶段下方暖色框里写的，是这个阶段<strong>等出来</strong>的时间。</p>
+    <figure class="figure">
+      <svg viewBox="0 0 1000 400" role="img" aria-label="三阶段时间轴：扫描与重算哈希、索引交换、按块请求与落盘；每阶段下方标出该阶段的延迟来源">
+        <defs>
+          <marker id="arL2b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M 0 0 L 10 5 L 0 10 z" fill="#2f6f5e"/>
+          </marker>
+        </defs>
+
+        <text x="20" y="30" class="svg-sub" font-size="16">时间</text>
+        <path d="M 56 40 L 968 40" class="svg-flow" marker-end="url(#arL2b)"/>
+
+        <rect x="20" y="64" width="302" height="104" rx="10" class="svg-accent"/>
+        <text x="44" y="98" class="svg-label" font-size="19" font-weight="600">阶段一 · 本地感知</text>
+        <text x="44" y="128" class="svg-sub" font-size="17">扫描与重算哈希</text>
+        <text x="44" y="154" class="svg-sub" font-size="16">环节 ① → ② → ③ → ④</text>
+
+        <rect x="340" y="64" width="302" height="104" rx="10" class="svg-accent"/>
+        <text x="364" y="98" class="svg-label" font-size="19" font-weight="600">阶段二 · 双方协商</text>
+        <text x="364" y="128" class="svg-sub" font-size="17">索引交换</text>
+        <text x="364" y="154" class="svg-sub" font-size="16">环节 ⑤ → ⑥</text>
+
+        <rect x="660" y="64" width="320" height="104" rx="10" class="svg-accent"/>
+        <text x="684" y="98" class="svg-label" font-size="19" font-weight="600">阶段三 · 搬运与落地</text>
+        <text x="684" y="128" class="svg-sub" font-size="17">按块请求与落盘</text>
+        <text x="684" y="154" class="svg-sub" font-size="16">环节 ⑦ → ⑧ → ⑨ → ⑩</text>
+
+        <path d="M 326 116 L 336 116" class="svg-flow" marker-end="url(#arL2b)"/>
+        <path d="M 646 116 L 656 116" class="svg-flow" marker-end="url(#arL2b)"/>
+
+        <path d="M 171 168 L 171 188" class="svg-flow svg-dash" stroke-opacity="0.5"/>
+        <path d="M 491 168 L 491 188" class="svg-flow svg-dash" stroke-opacity="0.5"/>
+        <path d="M 820 168 L 820 188" class="svg-flow svg-dash" stroke-opacity="0.5"/>
+
+        <rect x="20" y="188" width="302" height="148" rx="10" class="svg-warm"/>
+        <text x="40" y="214" class="svg-label" font-size="17" font-weight="600">延迟来自哪里</text>
+        <circle cx="44" cy="240" r="3.5" class="svg-warm"/>
+        <text x="58" y="246" class="svg-sub" font-size="16">watcher 变更累积约 10 秒</text>
+        <circle cx="44" cy="266" r="3.5" class="svg-warm"/>
+        <text x="58" y="272" class="svg-sub" font-size="16">删除再额外延后约 1 分钟</text>
+        <circle cx="44" cy="292" r="3.5" class="svg-warm"/>
+        <text x="58" y="298" class="svg-sub" font-size="16">每小时一次全量扫描兜底</text>
+        <circle cx="44" cy="318" r="3.5" class="svg-warm"/>
+        <text x="58" y="324" class="svg-sub" font-size="16">命中后才重算哈希（读盘）</text>
+
+        <rect x="340" y="188" width="302" height="148" rx="10" class="svg-warm"/>
+        <text x="360" y="214" class="svg-label" font-size="17" font-weight="600">延迟来自哪里</text>
+        <circle cx="364" cy="240" r="3.5" class="svg-warm"/>
+        <text x="378" y="246" class="svg-sub" font-size="16">连接建立与认证握手</text>
+        <circle cx="364" cy="266" r="3.5" class="svg-warm"/>
+        <text x="378" y="272" class="svg-sub" font-size="16">首次同步需交换全量索引</text>
+        <circle cx="364" cy="292" r="3.5" class="svg-warm"/>
+        <text x="378" y="298" class="svg-sub" font-size="16">重连时只补增量索引</text>
+
+        <rect x="660" y="188" width="320" height="148" rx="10" class="svg-warm"/>
+        <text x="680" y="214" class="svg-label" font-size="17" font-weight="600">延迟来自哪里</text>
+        <circle cx="684" cy="240" r="3.5" class="svg-warm"/>
+        <text x="698" y="246" class="svg-sub" font-size="16">逐块请求—响应往返</text>
+        <circle cx="684" cy="266" r="3.5" class="svg-warm"/>
+        <text x="698" y="272" class="svg-sub" font-size="16">哈希校验与落盘写入</text>
+        <circle cx="684" cy="292" r="3.5" class="svg-warm"/>
+        <text x="698" y="298" class="svg-sub" font-size="16">大文件需要多轮往返</text>
+
+        <rect x="20" y="352" width="960" height="40" rx="8" class="svg-node"/>
+        <text x="500" y="378" class="svg-label" font-size="17" text-anchor="middle">同步慢，通常不是带宽不够，而是卡在「发现变化」与「逐块往返」这两处。</text>
+      </svg>
+      <figcaption>三个阶段各自贡献的等待。阶段一由引擎的监听与扫描策略决定，阶段三由块大小与路径质量决定。</figcaption>
+    </figure>
+
+    <div class="callout warm">
+      <span class="callout-label">一句话记住</span>
+      同步的等待主要来自「发现变化」和「逐块往返」两处：前者是本地策略决定的，后者是网络往返决定的。
+      中间的索引交换几乎不占时间——传的是元信息，不是内容。
+    </div>
+  </section>
+
+  <section>
+    <h2>阶段一 · 本地感知：变化是怎么被发现的</h2>
+    <p>Syncthing 有两条路发现「本地有变化」，它们是分工关系，不是二选一：</p>
+    <dl class="kv">
+      <dt>文件系统监听器（watcher）</dt>
+      <dd>操作系统在文件被写入、重命名、删除时通知引擎。官方默认开启，属于「快车道」。</dd>
+      <dt>定期全量扫描（scan）</dt>
+      <dd>默认每小时一次，属于「兜底车道」：哪怕监听器完全不响，也能保证一天内发现一次变化。</dd>
+    </dl>
+    <p>但引擎不会一收到通知就动作。官方文档写明：watcher 会把变更<strong>累积约 10 秒</strong>（配置项
+      <code>fsWatcherDelayS</code>）再触发一次扫描；而<strong>删除操作在此基础上还要再额外延后约 1 分钟</strong>。
+      累积的意义是把一连串碎片操作合并成一次扫描，避免每写一个字就重算一次哈希。</p>
+    <p>扫描本身也不是「把所有文件的哈希重算一遍」。全量扫描先按<strong>修改时间、大小、权限位</strong>判断文件是否变化，
+      只有命中的文件才重新计算哈希（rehash）。这是引擎性能的关键：绝大多数没动过的文件，扫描时只花一次读取属性的开销。</p>
+    <p>扫描结果写进本地索引。索引数据库放在配置/数据目录，文件名形如 <code>index-*</code>；
+      每个条目带一个本地递增序号（sequence），这是下一阶段增量索引的坐标。</p>
+    <div class="callout">
+      <span class="callout-label">为什么 SyncCat 不去改这一段</span>
+      资源库保护沿用原生监听与扫描时机，SyncCat 只在切换设备前做手动核验，不改造引擎的触发策略。
+      代价是延迟由官方默认值决定；收益是行为可预期，也不会与官方引擎升级脱节。
+    </div>
+  </section>
+
+  <section>
+    <h2>阶段二 · 双方协商：索引是怎么交换的</h2>
+    <p>索引交换的前提是连上了对方。BEP v1 规定：协议跑在 TLS 1.3（或更高）之上，
+      设备身份用预共享证书指纹（SHA-256），也就是设备 ID（Device ID）。连接的先后顺序是固定的：</p>
+    <ol class="steps">
+      <li><span class="step-title">Hello</span><span class="step-where">认证之前</span>
+        <p>连接建立后、认证之前，双方必须先交换 Hello（magic <code>0x2EA7D90B</code>），
+          里面带设备名、客户端名与客户端版本；认证不通过就直接断开。</p></li>
+      <li><span class="step-title">ClusterConfig</span><span class="step-where">认证后第一条</span>
+        <p>必须包含文件夹列表、设备列表、地址列表，以及 <code>index_id</code> 与 <code>max_sequence</code>。</p></li>
+      <li><span class="step-title">Index / IndexUpdate</span><span class="step-where">索引正文</span>
+        <p>Index 表示某个文件夹的完整内容；IndexUpdate 是在既有索引上的增量补充。</p></li>
+      <li><span class="step-title">Ping</span><span class="step-where">保活</span>
+        <p>如果 90 秒内没有其他消息，就发一个 Ping，用来保住 NAT 映射，别让连接被中间的路由器悄悄掐掉。</p></li>
+    </ol>
+    <p>增量索引靠 <strong>{index ID, 最大 sequence}</strong> 定位「上次同步到哪」，只补传序号更大的条目。
+      所以重连时不需要重传整份索引——这正是离线一天再上线，依然能很快补齐的原因。</p>
+    <table>
+      <thead><tr><th>消息</th><th>什么时候出现</th><th>携带什么</th></tr></thead>
+      <tbody>
+        <tr><td><code>CLUSTER_CONFIG</code></td><td>认证后的第一条消息</td><td>文件夹列表、设备列表、地址列表、<code>index_id</code>、<code>max_sequence</code></td></tr>
+        <tr><td><code>INDEX</code></td><td>需要给出完整索引时</td><td>某个文件夹的全部条目</td></tr>
+        <tr><td><code>INDEX_UPDATE</code></td><td>已有索引、只补差异时</td><td>序号更大的增量条目</td></tr>
+        <tr><td><code>REQUEST</code></td><td>对方缺块时</td><td>folder / name / offset / size / hash</td></tr>
+        <tr><td><code>RESPONSE</code></td><td>回应 REQUEST</td><td>块数据，或错误码</td></tr>
+        <tr><td><code>PING</code></td><td>90 秒内没有其他消息</td><td>保活</td></tr>
+      </tbody>
+    </table>
+    <div class="callout">
+      <span class="callout-label">再提醒一次</span>
+      索引交换传的是「目录 + 指纹」，不是文件内容。第 1 课说过：内容要走 Request/Response 一块一块要。
+    </div>
+  </section>
+
+  <section>
+    <h2>阶段三 · 搬运与落地：块怎么要回来、怎么写下去</h2>
+    <p>拿到对方的索引后，引擎把双方索引取并集、按第 7 环节的规则选出「全局模型」——每个文件应该长成什么样。
+      然后逐个文件比对哈希，找出对方有、自己缺的块。接下来的动作是固定的三个：</p>
+    <ol class="steps">
+      <li><span class="step-title">按块请求</span><span class="step-where">REQUEST</span>
+        <p>请求里写明是哪个文件夹、哪个文件、从哪个偏移开始、多大、以及期望的哈希。对方按需回传
+          （<code>RESPONSE</code>），内容是块数据或错误码。</p></li>
+      <li><span class="step-title">重新校验</span><span class="step-where">哈希比对</span>
+        <p>收到字节后重新算一遍 SHA256，和期望哈希一致才作数；不一致说明传输损坏或对端有误，重来。</p></li>
+      <li><span class="step-title">落盘</span><span class="step-where">临时文件 → 改名</span>
+        <p>先写临时文件 <code>.syncthing.&lt;文件名&gt;.tmp</code>（Windows 上是 <code>~syncthing~&lt;文件名&gt;.tmp</code>），
+          完整后再改名覆盖正式文件。</p></li>
+    </ol>
+    <p>引擎<strong>永不直接写目标文件</strong>。中途中断最多留下一个临时文件，不会留下「半个文件」。
+      这两个前缀属于 Syncthing 的命名空间，会被自动忽略，所以它们不会被同步出去；临时文件最多保留约一天。</p>
+    <div class="callout">
+      <span class="callout-label">这解释了「临时文件残留」这种症状</span>
+      如果你在同步目录里看到 <code>.syncthing.*.tmp</code> 或 <code>~syncthing~*.tmp</code>，
+      说明上一次写入没走完（或进程被强杀）。引擎会在约一天内清理它，不必手动删。
+    </div>
+  </section>
+
+  <section>
+    <h2>冲突怎么裁决，断网会怎样</h2>
+    <h3>同一个文件被两边同时改</h3>
+    <p>引擎用版本向量（Vector，由「设备 ID 前 64 位 + 计数」组成）判断谁更新；落到文件层面，官方文档写明的规则是：
+      <strong>修改时间较旧的那份被改名保留</strong>为
+      <code>&lt;文件名&gt;.sync-conflict-&lt;日期&gt;-&lt;时间&gt;-&lt;修改者&gt;.&lt;扩展名&gt;</code>；
+      如果修改时间相同，则比较设备 ID 的前 63 位。</p>
+    <div class="callout warm">
+      <span class="callout-label">冲突副本的后果</span>
+      它会被当作<strong>普通文件继续传播</strong>到所有设备，也会一直占着空间，清理责任在用户。
+      在 SyncCat 的用户阅读层流水里，它看起来就是一次普通的文件改名——所以想知道「我那个文件去哪了」，
+      得先知道这条命名规则。
+    </div>
+    <h3>断网期间各设备在干什么</h3>
+    <p>断网期间，各设备照常把变更记录进自己的本地索引，谁也不欠谁，谁也不会阻塞谁。
+      重连时靠增量索引（index ID + sequence）只补差，通常只需要传真正缺的那几块，而不是从头再来一遍。</p>
+    <p>反过来说：如果连 watcher 都关掉了，同步就只能等每小时一次的全量扫描，
+      延迟会从秒级变成小时级。这正是 SyncCat 不去动引擎触发策略的原因之一。</p>
+  </section>
+
+  <section>
+    <h2>落到 SyncCat：Go Agent 站在哪一环</h2>
+    <p>关键认知：SyncCat 的 Go Agent <strong>不在这条数据链路上</strong>。它不搬文件、不算哈希、不发请求——
+      它做的是站在旁边看。引擎通过 Events API 把发生的事发出来，Go Agent 消费这些事件，做两件事：</p>
+    <ul>
+      <li>写进<strong>用户阅读层</strong>（SQLite）：回答「什么时间、哪台设备、做了什么、文件从哪来、到哪去」。这是给人看的一层。</li>
+      <li>需要排障时，按模块写入 <strong>AI 诊断层</strong>（脱敏 JSONL）：
+        <code>syncthing_engine</code> / <code>tsnet_net</code> / <code>agent_lifecycle</code> / <code>speed_probe</code>。</li>
+    </ul>
+    <p>「切换设备前核验同步完成」在实现上对应的就是<strong>文件夹完成事件</strong>（FolderCompletion）：
+      它表示该文件夹已同步到当前状态，而不是「文件正在传」。</p>
+    <table>
+      <thead><tr><th>你想知道什么</th><th>该看哪一层</th></tr></thead>
+      <tbody>
+        <tr><td>文件从哪来、到哪去、什么时候动的</td><td>用户阅读层（SQLite 流水）</td></tr>
+        <tr><td>引擎为什么没发现变化、为什么没落盘</td><td>AI 诊断层 · <code>syncthing_engine</code></td></tr>
+        <tr><td>连接为什么没建起来、走的哪条路径</td><td>AI 诊断层 · <code>tsnet_net</code></td></tr>
+        <tr><td>进程、版本、生命周期有没有异常</td><td>AI 诊断层 · <code>agent_lifecycle</code></td></tr>
+      </tbody>
+    </table>
+    <div class="callout">
+      <span class="callout-label">分清官方事实与产品设想</span>
+      「扫描与重算哈希」「增量索引」「临时文件与改名覆盖」是官方引擎的既有行为；
+      「用户阅读层流水」「切换设备前核验」是 SyncCat 在官方行为之上做的产品化设计，目前尚未实现。
+    </div>
+  </section>
+
+  <section>
+    <h2>本课要点回顾</h2>
+    <ul>
+      <li><strong>一次同步 = 三个阶段、10 个环节</strong>：本地感知（①–④）→ 双方协商（⑤–⑥）→ 搬运与落地（⑦–⑩），
+        横跨本地文件系统、Syncthing 引擎、网络层，以及 SyncCat 的 Go Agent 四类组件。</li>
+      <li><strong>变化是被 watcher 发现的，但引擎不立刻动手</strong>：变更累积约 10 秒才触发扫描，删除还要再延后约 1 分钟，
+        另有每小时一次的全量扫描兜底；扫描只按修改时间、大小、权限位命中后才重算哈希。</li>
+      <li><strong>索引交换传的是元信息，不是内容</strong>：Hello → ClusterConfig → INDEX / INDEX_UPDATE，
+        增量索引靠 index ID + sequence 只补差，所以重连与离线后补齐都很快。</li>
+      <li><strong>块是按需要回来的</strong>：REQUEST 指明 folder / name / offset / size / hash，RESPONSE 回字节，
+        收到后重算哈希校验，再先写临时文件、最后改名覆盖——引擎永不直接写目标文件。</li>
+      <li><strong>冲突有明确的裁决顺序</strong>：先看版本向量与修改时间（修改时间相同才比较设备 ID），
+        较旧的那份被改名成 <code>.sync-conflict-…</code>，并作为普通文件继续传播，清理责任在用户。</li>
+      <li><strong>SyncCat 的 Go Agent 不在数据链路上</strong>：它通过 Events API 旁路观察，
+        用户阅读层给人看「文件从哪来、到哪去」，AI 诊断层按模块给工程师看引擎内部细节。</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>延伸阅读</h2>
+    <ul class="refs">
+      <li>首选：<a href="https://docs.syncthing.net/users/syncing.html" target="_blank" rel="noopener">Syncthing · Understanding Synchronization</a>
+        —— 本课「watcher 与全量扫描」「冲突副本命名」「临时文件与改名覆盖」的官方依据。</li>
+      <li>进阶：<a href="https://docs.syncthing.net/specs/bep-v1.html" target="_blank" rel="noopener">Block Exchange Protocol v1</a>
+        —— 想看 <code>CLUSTER_CONFIG</code>、<code>INDEX</code> / <code>INDEX_UPDATE</code>、<code>REQUEST</code> / <code>RESPONSE</code>、<code>PING</code> 的原始定义时读它。</li>
+      <li>对照本项目：<a href="file:///F:/Git/SyncCat/wiki/%E6%8A%80%E6%9C%AF%E6%9E%B6%E6%9E%84%E6%96%B9%E6%A1%88v2.md">wiki/技术架构方案v2.md</a>
+        —— 双层日志如何分工，以及用户阅读层怎么从 Events API 抽取文件去向流水。</li>
+      <li>配套速查：<a href="../reference/sync-flow-cheatsheet.html">同步流程速查表</a>
+        —— 10 个环节的组件、数据形式、延迟量级与故障排查对照表。</li>
+    </ul>
+    <div class="ask-ai">
+      <strong>随时追问。</strong>我是你的老师。哪一段读着卡住、某个术语想看更细的例子、
+      或者想让我去官方文档里核实某句原文，直接在对话里问就行。
+    </div>
+  </section>
+
+  <nav class="nextprev">
+    <a href="0001-sync-in-blocks.html">
+      <span class="dir">上一课</span>
+      <span class="ttl">同步传的不是文件，是块</span>
+    </a>
+    <a href="0003-finding-peers.html">
+      <span class="dir">下一课</span>
+      <span class="ttl">怎么找到对方：发现、连接与四条路径</span>
+    </a>
+  </nav>
+</main>
+
+<footer class="footer">
+  <div class="wrap">
+    <p>SyncCat 同步原理课 · 教学材料独立于产品仓库维护，随 SyncCat 架构演进更新。</p>
+    <p>事实依据：Syncthing 官方文档与 BEP v1 规范、SyncCat <code>wiki/技术架构方案v2.md</code>。</p>
+  </div>
+</footer>
+</body>
+</html>

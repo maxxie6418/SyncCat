@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>路径速查：四类路径、判定与决策 | SyncCat 同步原理</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display&family=Outfit:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="masthead">
+  <div class="wrap">
+    <a class="wordmark" href="../index.html">Sync<span>Cat</span> · 同步原理课</a>
+    <nav class="mast-nav">
+      <a href="../index.html">课程目录</a>
+      <a href="../reference/glossary.html">术语表</a>
+      <a href="../reference/paths-cheatsheet.html">路径速查</a>
+      <a href="../reference/sync-flow-cheatsheet.html">流程速查</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap wide">
+  <div class="hero">
+    <div class="eyebrow">速查表 · 网络路径</div>
+    <h1>路径速查：四类路径、怎么判断、怎么决策</h1>
+    <p class="lede">一屏之内判断当前同步走的是哪条路：每条路径的定义、成立条件、代价与风险，
+    以及最关键的一条——<strong>现在该换路径，还是该换网络</strong>。</p>
+    <p class="meta">配套第 3 课《设备如何找到彼此：发现、穿透、中继》使用 · 事实依据：Syncthing 与 Tailscale 官方文档、SyncCat wiki/技术架构方案v2.md</p>
+  </div>
+
+  <section>
+    <h2>四类路径速查</h2>
+    <p>徽章配色与 SyncCat 界面原型一致：<span class="badge direct">绿 · 物理直连</span>
+    <span class="badge tailnet">蓝 · Tailnet</span>
+    <span class="badge derp">琥珀 · DERP</span>
+    <span class="badge relay">灰 · ST Relay</span>
+    <span class="badge offline">灰 · 离线</span></p>
+
+    <figure class="figure">
+      <table>
+        <thead>
+          <tr>
+            <th>路径徽章</th>
+            <th>一句话定义</th>
+            <th>成立条件</th>
+            <th>代价与风险</th>
+            <th>典型表现</th>
+            <th>用户该做什么</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><span class="badge direct">物理直连</span><br>TCP / QUIC</td>
+            <td>两台设备的数据包在公网上直接往返，不经过任何第三方中继。</td>
+            <td>同一局域网；或跨网且 NAT 打洞成功；或路由器已配置端口映射。</td>
+            <td>延迟与吞吐潜力最好。打不通时往往直接表现为「连不上」，需要用户自己看见并处理；对称 NAT 是最常见的拦路虎。</td>
+            <td>Syncthing 连接信息里的地址是对方的 <span class="mono">tcp://…</span> 或 <span class="mono">quic://…</span>，不是 100.x 段的 Tailnet 地址。</td>
+            <td>这是首选档位。跨网却打不通时先判断是不是对称 NAT：能做端口映射，或改走 Tailscale。</td>
+          </tr>
+          <tr>
+            <td><span class="badge tailnet">Tailnet Direct</span><br>Tailscale 直连</td>
+            <td>数据包封装在 WireGuard 隧道里，隧道两端在公网上点对点直连。</td>
+            <td>两台设备都加入同一个 tailnet，且 tsnet 打洞成功。</td>
+            <td>穿透与加密交给 Tailscale，换网络也不怕；代价是多一层封装，官方协调服务掌握节点元数据；中国大陆的实际延迟分布需 TP04 实测。</td>
+            <td><span class="mono">tailscale status</span> 里该节点后面标 <span class="mono">direct &lt;公网IP&gt;:&lt;端口&gt;</span>。</td>
+            <td>想「一次配置、再不管 NAT」时选它，把网络模式切到 Tailscale 优先。</td>
+          </tr>
+          <tr>
+            <td><span class="badge derp">Tailscale DERP</span><br>中继转发</td>
+            <td>流量被送到 Tailscale 的中继节点（DERP）再转给对端。</td>
+            <td>tailnet 内直连打不通，常见于对称 NAT 或严格的防火墙策略。</td>
+            <td>官方文档明确说中继的传输速率远低于直连；中继方能看到你的 IP 与流量体积；中国大陆可用性与延迟分布需 TP04 实测。</td>
+            <td><span class="mono">tailscale status</span> 里该节点后面标 <span class="mono">relay &quot;&lt;区域名&gt;&quot;</span>；<span class="mono">tailscale ping</span> 显示 via DERP。</td>
+            <td>先查是不是对称 NAT；能换网络就换，否则接受延迟，或考虑自建中继。</td>
+          </tr>
+          <tr>
+            <td><span class="badge relay">ST Relay</span><br>Syncthing 中继</td>
+            <td>Syncthing 自己的公共或私有中继服务器替你转发流量。</td>
+            <td>原生通道打洞失败，或你显式配置了只走中继。</td>
+            <td>官方文档说速率远低于直连；中继方知道你的 IP、设备 ID 与流量体积。但端到端加密不被破坏，所以这是隐私暴露面，不是安全漏洞。</td>
+            <td>连接信息里的地址形如 <span class="mono">relay://&lt;host&gt;/?id=…</span>。</td>
+            <td>视作「兜底可用」而不是常态。长期靠中继，说明该换个网络环境了。</td>
+          </tr>
+        </tbody>
+      </table>
+      <figcaption>四类路径的共同点是端到端加密都不被破坏，差别在<b>延迟、吞吐、隐私暴露面</b>这三件事上。对端不在线时没有任何路径可言，界面显示灰色「离线」徽章。</figcaption>
+    </figure>
+  </section>
+
+  <section>
+    <h2>路径判定图</h2>
+    <figure class="figure">
+      <svg viewBox="0 0 900 300" role="img" aria-label="路径判定图：同一局域网走物理直连 TCP；跨网走原生 Syncthing 通道时，打洞成功走物理直连 TCP 或 QUIC，打洞失败退回 Syncthing Relay；跨网走 Tailscale 通道时，Direct 可用走 Tailnet Direct，否则走 DERP">
+        <defs>
+          <marker id="c3g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M 0 0 L 10 5 L 0 10 z" fill="#2f6f5e"/>
+          </marker>
+          <marker id="c3b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M 0 0 L 10 5 L 0 10 z" fill="#3b6ea5"/>
+          </marker>
+          <marker id="c3a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M 0 0 L 10 5 L 0 10 z" fill="#c97b3f"/>
+          </marker>
+          <marker id="c3y" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M 0 0 L 10 5 L 0 10 z" fill="#8a8a80"/>
+          </marker>
+          <marker id="c3n" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M 0 0 L 10 5 L 0 10 z" fill="#b0aca2"/>
+          </marker>
+        </defs>
+
+        <rect x="350" y="8" width="200" height="38" rx="8" fill="#f7f5f0" stroke="#e9e3d6" stroke-width="1.5"/>
+        <text x="450" y="32" class="svg-label" font-size="13" font-weight="600" text-anchor="middle">两台设备要同步</text>
+
+        <path d="M 450 46 L 450 58" class="svg-line"/>
+        <path d="M 120 58 L 780 58" class="svg-line"/>
+        <path d="M 120 58 L 120 70" class="svg-line" marker-end="url(#c3n)"/>
+        <path d="M 390 58 L 390 70" class="svg-line" marker-end="url(#c3n)"/>
+        <path d="M 760 58 L 760 70" class="svg-line" marker-end="url(#c3n)"/>
+        <text x="120" y="52" class="svg-sub" font-size="11" text-anchor="middle">局域网内</text>
+        <text x="300" y="52" class="svg-sub" font-size="11" text-anchor="middle">跨网</text>
+        <text x="760" y="52" class="svg-sub" font-size="11" text-anchor="middle">跨网</text>
+
+        <rect x="40" y="72" width="160" height="32" rx="8" fill="#ffffff" stroke="#e9e3d6" stroke-width="1.5"/>
+        <text x="120" y="93" class="svg-label" font-size="12.5" font-weight="600" text-anchor="middle">局域网</text>
+        <path d="M 120 104 L 120 116" class="svg-flow" marker-end="url(#c3g)"/>
+        <rect x="40" y="118" width="160" height="58" rx="8" fill="#f0f4f2" stroke="#2f6f5e" stroke-width="1.5"/>
+        <text x="120" y="143" class="svg-label" font-size="12" font-weight="600" text-anchor="middle">物理直连 TCP</text>
+        <text x="120" y="162" class="svg-sub" font-size="11" text-anchor="middle">不经路由器</text>
+
+        <rect x="280" y="72" width="220" height="32" rx="8" fill="#ffffff" stroke="#e9e3d6" stroke-width="1.5"/>
+        <text x="390" y="93" class="svg-label" font-size="12.5" font-weight="600" text-anchor="middle">原生 Syncthing 通道</text>
+        <path d="M 390 104 L 390 116" class="svg-line" marker-end="url(#c3n)"/>
+        <rect x="300" y="118" width="180" height="36" rx="8" fill="#ffffff" stroke="#e9e3d6" stroke-width="1.5"/>
+        <text x="390" y="141" class="svg-label" font-size="12" text-anchor="middle">NAT 打洞成功？</text>
+        <path d="M 390 154 L 390 170 L 325 170 L 325 174" class="svg-flow" marker-end="url(#c3g)"/>
+        <path d="M 390 154 L 390 170 L 495 170 L 495 174" class="svg-line" marker-end="url(#c3y)"/>
+        <text x="350" y="167" class="svg-sub" font-size="11" text-anchor="middle">是</text>
+        <text x="430" y="167" class="svg-sub" font-size="11" text-anchor="middle">否</text>
+        <rect x="250" y="176" width="150" height="58" rx="8" fill="#f0f4f2" stroke="#2f6f5e" stroke-width="1.5"/>
+        <text x="325" y="201" class="svg-label" font-size="12" font-weight="600" text-anchor="middle">物理直连</text>
+        <text x="325" y="220" class="svg-sub" font-size="11" text-anchor="middle">TCP / QUIC</text>
+        <rect x="420" y="176" width="150" height="58" rx="8" fill="#f2f2ef" stroke="#8a8a80" stroke-width="1.5"/>
+        <text x="495" y="201" class="svg-label" font-size="12" font-weight="600" text-anchor="middle">ST Relay</text>
+        <text x="495" y="220" class="svg-sub" font-size="11" text-anchor="middle">中继兜底</text>
+
+        <rect x="660" y="72" width="200" height="32" rx="8" fill="#ffffff" stroke="#e9e3d6" stroke-width="1.5"/>
+        <text x="760" y="93" class="svg-label" font-size="12.5" font-weight="600" text-anchor="middle">Tailscale 通道</text>
+        <path d="M 760 104 L 760 116" class="svg-line" marker-end="url(#c3n)"/>
+        <rect x="670" y="118" width="180" height="36" rx="8" fill="#ffffff" stroke="#e9e3d6" stroke-width="1.5"/>
+        <text x="760" y="141" class="svg-label" font-size="12" text-anchor="middle">Tailscale 能 Direct？</text>
+        <path d="M 760 154 L 760 170 L 685 170 L 685 174" class="svg-flow" marker-end="url(#c3b)"/>
+        <path d="M 760 154 L 760 170 L 825 170 L 825 174" class="svg-line" marker-end="url(#c3a)"/>
+        <text x="720" y="167" class="svg-sub" font-size="11" text-anchor="middle">是</text>
+        <text x="795" y="167" class="svg-sub" font-size="11" text-anchor="middle">否</text>
+        <rect x="620" y="176" width="130" height="58" rx="8" fill="#eef2f7" stroke="#3b6ea5" stroke-width="1.5"/>
+        <text x="685" y="201" class="svg-label" font-size="12" font-weight="600" text-anchor="middle">Tailnet Direct</text>
+        <text x="685" y="220" class="svg-sub" font-size="11" text-anchor="middle">tsnet 打洞成功</text>
+        <rect x="760" y="176" width="130" height="58" rx="8" fill="#fdf3ea" stroke="#c97b3f" stroke-width="1.5"/>
+        <text x="825" y="201" class="svg-label" font-size="12" font-weight="600" text-anchor="middle">DERP</text>
+        <text x="825" y="220" class="svg-sub" font-size="11" text-anchor="middle">中继转发</text>
+
+        <rect x="40" y="252" width="850" height="40" rx="8" fill="#f7f5f0" stroke="#e9e3d6" stroke-width="1.5" stroke-dasharray="5 4"/>
+        <text x="465" y="277" class="svg-sub" font-size="11.5" text-anchor="middle">对端不在线时没有路径可走，界面显示灰色「离线」徽章</text>
+      </svg>
+      <figcaption>每个结果框对应的就是界面上的一个路径徽章。同一节点在网络切换后可能从直连退回中继，所以徽章是「此刻的状态」，不是「设备的属性」。</figcaption>
+    </figure>
+  </section>
+
+  <section>
+    <h2>如何分辨当前走的是哪条路</h2>
+    <p>从原生 Syncthing 一侧看和从 Tailscale 一侧看，能拿到的证据是不一样的。两边都要看，
+    因为只看到一侧时，答案可能不唯一。</p>
+    <table>
+      <thead>
+        <tr><th>看哪里</th><th>看到什么</th><th>判定为</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>Syncthing 连接信息</td>
+          <td>地址是对方的 <span class="mono">tcp://…</span> 或 <span class="mono">quic://…</span>，且不是 100.x 段</td>
+          <td><span class="badge direct">物理直连</span></td>
+        </tr>
+        <tr>
+          <td>Syncthing 连接信息</td>
+          <td>地址形如 <span class="mono">relay://&lt;host&gt;/?id=…</span></td>
+          <td><span class="badge relay">ST Relay</span></td>
+        </tr>
+        <tr>
+          <td>Syncthing 连接信息</td>
+          <td>地址落在 100.64.0.0/10 段，说明流量走在 Tailnet 虚拟网卡上</td>
+          <td>只能确定「在 Tailnet 里」，还要再看 Tailscale 侧才能分清 Direct 与 DERP</td>
+        </tr>
+        <tr>
+          <td><span class="mono">tailscale status</span></td>
+          <td>该节点后面标 <span class="mono">direct &lt;公网IP&gt;:&lt;端口&gt;</span></td>
+          <td><span class="badge tailnet">Tailnet Direct</span></td>
+        </tr>
+        <tr>
+          <td><span class="mono">tailscale status</span></td>
+          <td>该节点后面标 <span class="mono">relay &quot;&lt;区域名&gt;&quot;</span></td>
+          <td><span class="badge derp">Tailscale DERP</span></td>
+        </tr>
+        <tr>
+          <td><span class="mono">tailscale ping &lt;节点名&gt;</span></td>
+          <td>输出里的 <span class="mono">via</span> 是公网 IP 与端口</td>
+          <td><span class="badge tailnet">Tailnet Direct</span></td>
+        </tr>
+        <tr>
+          <td><span class="mono">tailscale ping &lt;节点名&gt;</span></td>
+          <td>输出里的 <span class="mono">via</span> 是 DERP 区域名</td>
+          <td><span class="badge derp">Tailscale DERP</span></td>
+        </tr>
+        <tr>
+          <td>SyncCat 网络面板</td>
+          <td>路径徽章（绿 / 蓝 / 琥珀 / 灰）</td>
+          <td>已归一后的结论，直接对应上面四类路径</td>
+        </tr>
+      </tbody>
+    </table>
+    <div class="callout">
+      <span class="callout-label">SyncCat 做的那一步</span>
+      SyncCat 会把原生 Syncthing 与 tsnet 两侧上报的路径类型<strong>归一成同一套徽章</strong>再显示。
+      用户不需要自己去拼地址猜，也不需要分别打开两个工具看两套日志。
+    </div>
+  </section>
+
+  <section>
+    <h2>NetworkProvider 需要上报什么</h2>
+    <p>Go 后端的网络能力被抽象成 <span class="mono">NetworkProvider</span>。下面是路径透视与测速真正需要的那几项，
+    也是「界面上的徽章」和「速度档案」的数据来源。</p>
+    <table>
+      <thead>
+        <tr><th>上报字段</th><th>形态</th><th>为什么必须有</th></tr>
+      </thead>
+      <tbody>
+        <tr><td class="mono">pathType</td><td>direct / relay / derp / offline</td><td>界面徽章与「换路径还是换网络」的判断依据</td></tr>
+        <tr><td class="mono">peerId</td><td>设备 ID 与设备名</td><td>一次连接对应一个对端，速度样本必须能归属到具体节点</td></tr>
+        <tr><td class="mono">addressFamily</td><td>IPv4 / IPv6</td><td>IPv6 直连不需要 NAT 穿透，跨网失败常与地址族有关</td></tr>
+        <tr><td class="mono">localAddr / remoteAddr</td><td>IP:Port</td><td>判断是否走了端口映射、是否仍在同一网段</td></tr>
+        <tr><td class="mono">connectLatency</td><td>毫秒</td><td>把「连不上」和「连上了但慢」分成两件事</td></tr>
+        <tr><td class="mono">latency</td><td>毫秒</td><td>中继路径与直连路径的延迟特征差别明显</td></tr>
+        <tr><td class="mono">throughput</td><td>平均 / 峰值</td><td>中继与直连差距的主要观测量</td></tr>
+        <tr><td class="mono">isRelayed</td><td>布尔</td><td>隐私提示要单独标出，不与普通连接状态混在一起</td></tr>
+        <tr><td class="mono">pathChangedAt</td><td>时间戳</td><td>连接期间会周期性重试直连并切回，跃迁要留下可追溯的记录</td></tr>
+      </tbody>
+    </table>
+    <div class="callout warm">
+      <span class="callout-label">两条不能破的规矩</span>
+      一是<strong>被动速度记录零额外流量开销</strong>，直接复用同步本身的流量；
+      二是<strong>主动测速必须走两端 Go 服务之间的内存字节流</strong>，
+      严禁往同步目录写入测试文件——写进去会触发扫描、索引、版本留存，并把垃圾同步到全网。
+      原生 ST 节点没有这个接口，只能展示被动记录下来的历史速度。
+    </div>
+    <p class="meta">事实依据：Syncthing 官方文档（发现服务器、中继）、Tailscale 官方文档、SyncCat <code>wiki/技术架构方案v2.md</code> 第 6 节。
+      本页不给实测速度数字，相关结论待 TP04 三网实测产出。</p>
+    <p><a href="../index.html">返回课程目录</a></p>
+  </section>
+</main>
+
+<footer class="footer">
+  <div class="wrap">
+    <p>SyncCat 同步原理课 · 教学材料独立于产品仓库维护，随 SyncCat 架构演进更新。</p>
+    <p>事实依据：Syncthing 官方文档（stdiscosrv、relaying）、Tailscale 官方文档、SyncCat <code>wiki/技术架构方案v2.md</code>。</p>
+  </div>
+</footer>
+</body>
+</html>

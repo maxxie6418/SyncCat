@@ -1,0 +1,387 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>第 5 课 · 回到 SyncCat | SyncCat 同步原理</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display&family=Outfit:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="masthead">
+  <div class="wrap">
+    <a class="wordmark" href="../index.html">Sync<span>Cat</span> · 同步原理课</a>
+    <nav class="mast-nav">
+      <a href="../index.html">课程目录</a>
+      <a href="../reference/glossary.html">术语表</a>
+      <a href="../reference/paths-cheatsheet.html">路径速查</a>
+      <a href="../reference/sync-flow-cheatsheet.html">流程速查</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="hero">
+    <div class="eyebrow">第 5 课 · 回到 SyncCat</div>
+    <h1>把原理落到 SyncCat：分层职责、路径徽章与手动网络策略</h1>
+    <p class="lede">SyncCat 的自研层负责「如实呈现路径与速度、把切换权交给用户」，
+    而不是替用户黑盒选路；同步引擎的事交给官方 Syncthing，组网的事交给可替换的网络适配器。</p>
+    <p class="meta">阅读时长约 16 分钟 · 依据 SyncCat 技术架构方案 v2 与 Syncthing / Tailscale 官方文档</p>
+  </div>
+
+  <section>
+    <h2>一次同步在 SyncCat 里落在哪几层</h2>
+    <p>前四课把协议与传输讲完了。这一课把镜头拉回 SyncCat 自己：这些原理落到我们的代码里，长什么样？</p>
+    <figure class="figure">
+      <svg viewBox="0 0 720 420" role="img" aria-label="SyncCat 从界面层到 Go 管理服务、同步引擎、网络适配器与文件系统的全景分层图">
+        <defs>
+          <marker id="ar5a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M 0 0 L 10 5 L 0 10 z" fill="#2f6f5e"/>
+          </marker>
+        </defs>
+
+        <rect x="10" y="28" width="340" height="54" rx="10" class="svg-node"/>
+        <text x="26" y="51" class="svg-label" font-size="13" font-weight="600">桌面端 UI：Tauri 2 + React</text>
+        <text x="26" y="70" class="svg-sub" font-size="11.5">PC / macOS 独立窗口 + 系统托盘</text>
+
+        <rect x="370" y="28" width="340" height="54" rx="10" class="svg-node"/>
+        <text x="386" y="51" class="svg-label" font-size="13" font-weight="600">Web 端 UI：同一套 React 源码</text>
+        <text x="386" y="70" class="svg-sub" font-size="11.5">Docker Headless，浏览器访问</text>
+
+        <path d="M 180 82 L 180 110" class="svg-flow" marker-end="url(#ar5a)"/>
+        <path d="M 540 82 L 540 110" class="svg-flow" marker-end="url(#ar5a)"/>
+
+        <rect x="10" y="112" width="700" height="80" rx="10" class="svg-accent"/>
+        <text x="26" y="136" class="svg-label" font-size="13" font-weight="600">Go 管理服务（桌面端 Sidecar / 容器主进程）</text>
+        <rect x="26" y="150" width="126" height="30" rx="7" class="svg-node"/>
+        <text x="89" y="170" class="svg-label" font-size="12" text-anchor="middle">静默托管进程</text>
+        <rect x="162" y="150" width="126" height="30" rx="7" class="svg-node"/>
+        <text x="225" y="170" class="svg-label" font-size="12" text-anchor="middle">Events API 消费</text>
+        <rect x="298" y="150" width="126" height="30" rx="7" class="svg-node"/>
+        <text x="361" y="170" class="svg-label" font-size="12" text-anchor="middle">文件 API</text>
+        <rect x="434" y="150" width="126" height="30" rx="7" class="svg-node"/>
+        <text x="497" y="170" class="svg-label" font-size="12" text-anchor="middle">双层日志</text>
+        <rect x="570" y="150" width="126" height="30" rx="7" class="svg-node"/>
+        <text x="633" y="170" class="svg-label" font-size="12" text-anchor="middle">内存流测速</text>
+
+        <path d="M 180 192 L 180 218" class="svg-flow" marker-end="url(#ar5a)"/>
+        <path d="M 540 192 L 540 218" class="svg-flow" marker-end="url(#ar5a)"/>
+
+        <rect x="10" y="220" width="340" height="66" rx="10" class="svg-node"/>
+        <text x="26" y="244" class="svg-label" font-size="13" font-weight="600">同步引擎：官方 Syncthing v2.0+</text>
+        <text x="26" y="263" class="svg-sub" font-size="11.5">静默托管，独立配置与数据库目录</text>
+        <text x="26" y="279" class="svg-sub" font-size="11.5">避开官方默认端口 8384 / 22000</text>
+
+        <rect x="370" y="220" width="340" height="66" rx="10" class="svg-accent"/>
+        <text x="386" y="244" class="svg-label" font-size="13" font-weight="600">网络适配器 NetworkProvider</text>
+        <text x="386" y="263" class="svg-sub" font-size="11.5">首期 tsnetProvider，后续可换实现</text>
+        <text x="386" y="279" class="svg-sub" font-size="11.5">发现 / Listen·Dial / 路径上报 / 延迟与速度</text>
+
+        <path d="M 180 286 L 180 312" class="svg-flow" marker-end="url(#ar5a)"/>
+        <path d="M 540 286 L 540 312" class="svg-flow" marker-end="url(#ar5a)"/>
+
+        <rect x="10" y="314" width="340" height="62" rx="10" class="svg-node"/>
+        <text x="26" y="338" class="svg-label" font-size="13" font-weight="600">同步空间目录</text>
+        <text x="26" y="357" class="svg-sub" font-size="11.5">标准原始文件结构，不做专有格式</text>
+
+        <rect x="370" y="314" width="340" height="62" rx="10" class="svg-warm"/>
+        <text x="386" y="338" class="svg-label" font-size="13" font-weight="600">对端节点（另一台 PC 或 HomeLab）</text>
+        <text x="386" y="357" class="svg-sub" font-size="11.5">Tailnet 直连或 DERP；原生 TCP/QUIC 或 Relay</text>
+
+        <text x="10" y="402" class="svg-sub" font-size="12">桌面端 = 普通节点：轻量常驻；服务节点 = Docker：常驻副本 + Web 文件查阅 + 独立冷备。</text>
+      </svg>
+      <figcaption>SyncCat 只有界面层、Go 管理层与网络适配器是自己写的；同步引擎是官方 Syncthing 原样托管，组网能力是可替换的插头。</figcaption>
+    </figure>
+
+    <p>一次同步牵涉四件事，SyncCat 把它们分给不同的人做：</p>
+    <table>
+      <thead><tr><th>环节</th><th>谁负责</th><th>说明</th></tr></thead>
+      <tbody>
+        <tr><td>发现（找到对方）</td><td>官方 Syncthing 的发现机制 + Tailscale 的穿透协调</td>
+          <td>只交换地址与连接线索，不传数据；两者都属于「控制面」</td></tr>
+        <tr><td>搬运（传字节）</td><td>官方 Syncthing 的 BEP 协议与块传输</td>
+          <td>TLS 1.3 之上跑块请求与校验；Tailscale 只提供承载它的那条隧道</td></tr>
+        <tr><td>呈现（给人看）</td><td>SyncCat 自研界面</td>
+          <td>路径徽章、速度档案、文件流向流水、冲突对比</td></tr>
+        <tr><td>记账（留痕）</td><td>SyncCat 双层日志</td>
+          <td>用户阅读层（SQLite）+ AI 诊断层（脱敏 JSONL）</td></tr>
+      </tbody>
+    </table>
+    <p>网络能力单独抽成一个可替换的适配器 <span class="mono">NetworkProvider</span>，对外只暴露四项标准能力：
+    节点发现、建连代理（<span class="mono">Listen</span>/<span class="mono">Dial</span>）、路径类型上报（直连 / Relay / DERP）、
+    延迟与速度采样。首期挂载 <span class="mono">tsnetProvider</span>，以后换实现不需要动上层业务与界面。</p>
+  </section>
+
+  <section>
+    <h2>SyncCat 自研层明确不做什么</h2>
+    <p>把边界写清楚，比把功能列全更重要。方案里反复强调的「不做」，有这么几条：</p>
+    <div class="callout warm">
+      <span class="callout-label">四不做</span>
+      <ul>
+        <li><strong>不改引擎源码</strong>：不 Fork Syncthing，只通过 REST API 与 Events API 和它交互。</li>
+        <li><strong>不做协同级文件锁</strong>：同步时机沿用原生监听与扫描机制，资源库保护靠「切换设备前手动核验」。</li>
+        <li><strong>不做黑盒自动选路</strong>：不在直连 / Relay / DERP 之间自动热切换，路径由用户决定。</li>
+        <li><strong>不越界当全盘文件管理器</strong>：只管理与展示已配置同步空间内的文件；备份目标严禁加入普通双向同步任务。</li>
+      </ul>
+    </div>
+    <p>这四条不是能力不足，而是<strong>刻意的取舍</strong>：同步引擎的成熟度是自己花几年也换不来的，
+    而选路策略涉及用户的数据路径偏好，机器替用户做决定往往是错的。</p>
+  </section>
+
+  <section>
+    <h2>四类路径徽章：界面上的事实</h2>
+    <p>设备与网络面板里的彩色徽章不是装饰，它是「这条连接现在究竟走哪条路」的事实呈现。
+    四种颜色对应四种真实成立的情形，而且每种都对应不同的用户动作。</p>
+    <figure class="figure">
+      <svg viewBox="0 0 720 300" role="img" aria-label="四类路径徽章的成立情形与用户可采取动作对照：物理直连、Tailnet、DERP、Syncthing Relay 与离线">
+        <text x="30" y="20" class="svg-sub" font-size="11.5">路径类型</text>
+        <text x="290" y="20" class="svg-sub" font-size="11.5">什么时候出现</text>
+        <text x="490" y="20" class="svg-sub" font-size="11.5">你可以做什么</text>
+
+        <rect x="10" y="40" width="10" height="44" rx="3" fill="#2f6f5e"/>
+        <text x="30" y="60" class="svg-label" font-size="13" font-weight="600">物理直连（TCP / QUIC）</text>
+        <text x="30" y="80" class="svg-sub" font-size="11.5">两台机器直接连上</text>
+        <text x="290" y="60" class="svg-sub" font-size="11.5">同一局域网，或 NAT 打洞成功；</text>
+        <text x="290" y="78" class="svg-sub" font-size="11.5">引擎自己的发现机制找到对方</text>
+        <text x="490" y="60" class="svg-sub" font-size="11.5">通常就是你要的最快路径；</text>
+        <text x="490" y="78" class="svg-sub" font-size="11.5">频繁失败再查防火墙与 NAT 类型</text>
+        <line x1="10" y1="96" x2="710" y2="96" class="svg-line"/>
+
+        <rect x="10" y="106" width="10" height="44" rx="3" fill="#3b6ea5"/>
+        <text x="30" y="126" class="svg-label" font-size="13" font-weight="600">Tailnet（Tailscale 直连）</text>
+        <text x="30" y="146" class="svg-sub" font-size="11.5">走 Tailscale 私网，地址是 100.x</text>
+        <text x="290" y="126" class="svg-sub" font-size="11.5">跨三网打洞成功时成立；</text>
+        <text x="290" y="144" class="svg-sub" font-size="11.5">也可能刚建连，仍在协商直连</text>
+        <text x="490" y="126" class="svg-sub" font-size="11.5">看清此刻是直连还是 DERP；</text>
+        <text x="490" y="144" class="svg-sub" font-size="11.5">按速度档案决定是否切换模式</text>
+        <line x1="10" y1="162" x2="710" y2="162" class="svg-line"/>
+
+        <rect x="10" y="172" width="10" height="44" rx="3" fill="#c97b3f"/>
+        <text x="30" y="192" class="svg-label" font-size="13" font-weight="600">Tailscale DERP（中继）</text>
+        <text x="30" y="212" class="svg-sub" font-size="11.5">字节经 Tailscale 中继转发</text>
+        <text x="290" y="192" class="svg-sub" font-size="11.5">Tailscale 直连打不通；</text>
+        <text x="290" y="210" class="svg-sub" font-size="11.5">网络限制了 UDP 或属于严格 NAT</text>
+        <text x="490" y="192" class="svg-sub" font-size="11.5">延迟更高、吞吐受限；</text>
+        <text x="490" y="210" class="svg-sub" font-size="11.5">考虑自建中继或改走原生路径</text>
+        <line x1="10" y1="228" x2="710" y2="228" class="svg-line"/>
+
+        <rect x="10" y="238" width="10" height="44" rx="3" fill="#8a8a80"/>
+        <text x="30" y="258" class="svg-label" font-size="13" font-weight="600">Syncthing Relay / 离线</text>
+        <text x="30" y="278" class="svg-sub" font-size="11.5">引擎自己的中继，或节点不在线</text>
+        <text x="290" y="258" class="svg-sub" font-size="11.5">原生直连也失败；</text>
+        <text x="290" y="276" class="svg-sub" font-size="11.5">或者对方节点当前不在线</text>
+        <text x="490" y="258" class="svg-sub" font-size="11.5">先看节点在线状态；</text>
+        <text x="490" y="276" class="svg-sub" font-size="11.5">误删扩散靠版本留存与冷备兜底</text>
+      </svg>
+      <figcaption>四种路径成立的条件互不相同，用户该做的事也不同：有的不用管，有的手动换策略，有的去查网络。</figcaption>
+    </figure>
+    <table>
+      <thead><tr><th>徽章</th><th>含义</th><th>成立条件</th><th>代价</th></tr></thead>
+      <tbody>
+        <tr><td><span class="badge direct">物理直连</span></td><td>Syncthing 原生 TCP / QUIC 直连</td>
+          <td>局域网内，或 NAT 打洞成功</td><td>通常最低，但受本地网络质量影响</td></tr>
+        <tr><td><span class="badge tailnet">Tailnet</span></td><td>经 Tailscale 私网的直连隧道</td>
+          <td>Tailscale 侧打洞成功</td><td>多一层隧道封装，地址稳定</td></tr>
+        <tr><td><span class="badge derp">DERP</span></td><td>经 Tailscale 中继服务器转发</td>
+          <td>Tailscale 直连失败</td><td>多一跳，延迟更高、吞吐受限</td></tr>
+        <tr><td><span class="badge relay">ST Relay</span> / <span class="badge offline">离线</span></td>
+          <td>经 Syncthing 自己的中继，或节点不在线</td>
+          <td>原生直连也失败，或对方不在线</td><td>最慢的一档；中继方能看到 IP、设备 ID 与流量体积</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>三种手动网络模式</h2>
+    <p>路径徽章是「现状」，网络模式是「你想要的策略」。方案给出三种，全部由用户手动选择：</p>
+    <table>
+      <thead><tr><th>模式</th><th>默认怎么走</th><th>适合什么</th><th>代价与风险</th></tr></thead>
+      <tbody>
+        <tr><td><strong>原生优先</strong></td>
+          <td>默认走 Syncthing 原生 TCP / QUIC 直连；不可达时再试 Tailnet 或原生中继</td>
+          <td>绝大多数场景，尤其是局域网与同网段</td>
+          <td>最终路径取决于两侧 NAT 类型，直连失败率不可控</td></tr>
+        <tr><td><strong>Tailscale 优先</strong></td>
+          <td>优先走 Tailnet 虚拟通道；异常时回退原生</td>
+          <td>以跨三网跨运营商为主的场景</td>
+          <td>Tailnet 侧多一层封装；走 DERP 时延迟更高</td></tr>
+        <tr><td><strong>仅 Tailscale</strong></td>
+          <td>强制同步流量只经 Tailnet 传输，避免意外走公网原生中继</td>
+          <td>对「流量不走公网中继」有硬性要求的用户</td>
+          <td>Tailnet 整体不通时同步就停在那里，不回退；<strong>需要额外验证没有原生路径泄漏</strong></td></tr>
+      </tbody>
+    </table>
+    <div class="callout warm">
+      <span class="callout-label">「仅 Tailscale」为什么需要额外验证</span>
+      它的含义是「一条都不许漏」，所以必须确认引擎没有绕过适配器自己走原生路径——
+      尤其在与只装了原生 Syncthing 的设备互通时，对方根本没有 Tailnet 通道。
+      这类问题靠想当然看不出来，只能靠 M0 探路与实测去确认。
+    </div>
+    <p>注意三种模式里都没有「自动」这一项。原因上一课讲过了：哪条路更快取决于具体网络环境，
+    而机器无法替你判断「这次慢是暂时的还是结构性的」。<strong>SyncCat 给的是事实和选择权，不是自动答案。</strong></p>
+  </section>
+
+  <section>
+    <h2>速度怎么看：被动记录与主动测速</h2>
+    <p>想知道「刚才那次到底走的是哪条路、快不快」，SyncCat 提供两种口径不同的数据：</p>
+    <h3>被动速度记录（零额外流量开销）</h3>
+    <p>Go 管理层持续监听引擎的 Events API 与接口统计，按「目标节点 × 当前实际路径
+    （物理直连 / ST Relay / TS Direct / TS DERP）」记录每次真实同步的平均速度、峰值速度与连接延迟，
+    逐步形成每个节点的<strong>速度历史档案</strong>。它的特点是：完全不额外占用带宽，但只有在真的发生同步时才有数据。</p>
+    <h3>主动测速（按需触发）</h3>
+    <p>在节点详情或网络策略面板提供「测速」按钮，向目标节点测当前路径的建连耗时与实时传输速率，
+    用来辅助你判断该不该换模式。</p>
+    <div class="callout warm">
+      <span class="callout-label">硬约束：测速绝不写同步目录</span>
+      往同步目录里写一个测试文件，那不是「测试」，而是<strong>一次真实的新增文件</strong>：
+      它会触发引擎扫描、重新计算哈希写进索引、进入版本留存，还会被同步到全网所有设备，在每个节点留下副本。
+      所以测速必须走两端 SyncCat Go 服务之间的<strong>内存字节流</strong>——不落盘、不进索引、不占同步空间。
+    </div>
+    <p>还有一条现实约束：只装了原生 Syncthing 的设备没有这套测速接口，
+    界面上对这类节点只能展示它的被动历史速度。</p>
+  </section>
+
+  <section>
+    <h2>双层日志怎么配合排障</h2>
+    <p>排障时最怕两件事：一是日志全是看不懂的底层噪音，二是日志全是人话但看不出技术原因。
+    SyncCat 的做法是分两层，各管一段。</p>
+    <table>
+      <thead><tr><th>维度</th><th>用户阅读层</th><th>AI 诊断层</th></tr></thead>
+      <tbody>
+        <tr><td>形态</td><td>本地轻量 SQLite 流水表</td><td>标准 JSON Lines（<span class="mono">.jsonl</span>）</td></tr>
+        <tr><td>回答什么</td>
+          <td>什么时间、哪台设备、做了什么操作（新增 / 修改 / 删除 / 版本归档 / 冲突）、文件从哪来去了哪里</td>
+          <td>状态机怎么跃迁、网络穿透是否异常、进程生命周期与资源占用</td></tr>
+        <tr><td>数据来源</td>
+          <td>引擎 Events API：<span class="mono">LocalChangeDetected</span>、<span class="mono">ItemFinished</span>、<span class="mono">RemoteIndexUpdated</span>、<span class="mono">FolderCompletion</span> 等</td>
+          <td>按模块分列：<span class="mono">syncthing_engine</span> / <span class="mono">tsnet_net</span> / <span class="mono">agent_lifecycle</span> / <span class="mono">speed_probe</span></td></tr>
+        <tr><td>滚动约束</td>
+          <td>时间上限（如 30 天）与体积上限（如 50 MB / 条数上限）双重约束</td>
+          <td>单文件大小、文件个数与保留天数（如单文件 20 MB、最多 5 个、超过 14 天清理）</td></tr>
+        <tr><td>脱敏</td>
+          <td>文件路径可选做敏感目录前缀脱敏</td>
+          <td>严禁记录 OAuth Token、API Key、私钥与文件内容本身</td></tr>
+      </tbody>
+    </table>
+    <p><strong>配合顺序</strong>是这样的：先在用户阅读层确认「什么文件、什么时间、哪台设备」，
+    圈定可疑的那一段；再翻同一时刻的 AI 诊断层，看 <span class="mono">tsnet_net</span> 记录里是不是直连退化成了 DERP、
+    <span class="mono">syncthing_engine</span> 里是不是索引拉取失败或连接被反复断开。
+    界面上的一键导出诊断包，会把最近 N 小时的脱敏 JSONL 加上当前拓扑、网络路径与配置摘要打包成一份，
+    直接投喂给 AI 就能定位原因。</p>
+    <p>用户阅读层还有一个现实问题要处理：Eagle 一次导入几千张图，会在流水表里刷出几千行。
+    方案里的做法是按「同目录 + 短时间窗口」自动折叠成一条摘要，例如
+    「15:10 本地新增 1,240 个文件至 <span class="mono">/Eagle库/images/</span>，已同步至 HomeLab」。
+    同时要如实承认一条边界：引擎底层常把「移动 / 重命名」拆成删除加新增，
+    所以流水应如实呈现或提示「疑似重命名」，不能承诺 100% 识别跨端物理移动。</p>
+  </section>
+
+  <section>
+    <h2>普通节点与服务节点：分工与硬约束</h2>
+    <table>
+      <thead><tr><th>维度</th><th>普通节点（PC / macOS）</th><th>服务节点（HomeLab / NAS Docker）</th></tr></thead>
+      <tbody>
+        <tr><td>定位</td><td>轻量、无感、零冲突的个人同步与工作端</td><td>常驻数据枢纽、远程入口与容灾备份中心</td></tr>
+        <tr><td>形态</td><td>Tauri 2 独立窗口 + 系统托盘 + Go Sidecar</td><td>Docker 容器：Go 服务 + 静默 Syncthing + tsnet</td></tr>
+        <tr><td>特有能力</td>
+          <td>同步空间列表、最近变动流水、一键打开本地目录、切换设备前核验</td>
+          <td>7×24 常驻副本、受限 Web 文件查阅、多级容灾、Rclone / Restic 独立冷备、全网状态与配置快照</td></tr>
+        <tr><td>刻意不做</td>
+          <td>不跑重型 Web 文件服务与定时冷备任务</td>
+          <td>不作为 P2P 同步的强制前提</td></tr>
+      </tbody>
+    </table>
+    <div class="callout">
+      <span class="callout-label">一条不能破的约束</span>
+      服务节点离线时，<strong>绝不阻断</strong>其他普通节点之间的 P2P 同步。
+      它是「常驻副本与容灾中心」，不是「同步必须经过的中转站」。
+      同理，备份目标严禁加入任何普通双向同步任务——否则一次误删就会扩散到备份里。
+    </div>
+    <p>普通节点那头还有一条资源红线：关闭主窗口退到托盘时，必须释放前端 WebView 渲染进程，
+    只留轻量的 Rust 托盘与 Go 后端常驻。这条不是体验优化，是「普通节点要轻量」的硬约束。</p>
+  </section>
+
+  <section>
+    <h2>M0 技术探路要测什么</h2>
+    <p>第零阶段不写业务代码，但要把最关键的未知量变成数据。当前最关键的两个未知量是：
+    这条技术路线<strong>能不能跑通</strong>，以及<strong>三网之间到底什么表现</strong>。</p>
+    <h3>最小技术验证</h3>
+    <p>验证引擎 API 与 tsnet 本地转发的可行性：一端用 <span class="mono">tsnet.Listen</span> 收到 Tailnet 入站并转给本地引擎；
+    另一端让引擎经本地转发端口通过 <span class="mono">tsnet.Dial</span> 连到对端的 Tailnet IP。
+    跑通即证明「单应用内嵌组网 + 静默托管同步引擎」这条路线成立——这是后面所有功能的地基。</p>
+    <h3>三网压测指标清单（电信 / 联通 / 移动）</h3>
+    <table>
+      <thead><tr><th>指标</th><th>要回答的问题</th></tr></thead>
+      <tbody>
+        <tr><td>建连成功率与耗时</td><td>能不能连上？连一次要等多久？超时比例多高？</td></tr>
+        <tr><td>直连比例</td><td>最终落在 Direct 的会话占多少——这是判断穿透质量的核心指标</td></tr>
+        <tr><td>实际路径类型分布</td><td>直连 / ST Relay / TS Direct / TS DERP 各自占比</td></tr>
+        <tr><td>大文件吞吐</td><td>单个 5 GB 级文件的实际传输速率</td></tr>
+        <tr><td>海量小文件吞吐</td><td>10,000 个小文件场景下的整体速率，以及索引与扫描开销</td></tr>
+        <tr><td>增量效率</td><td>大文件局部修改时实际传了多少、耗时多久</td></tr>
+        <tr><td>断网重连恢复</td><td>断网后重连耗时，以及补齐变更的完整性</td></tr>
+        <tr><td>资源占用</td><td>托盘待机与传输状态下的内存与 CPU</td></tr>
+      </tbody>
+    </table>
+    <div class="callout warm">
+      <span class="callout-label">状态说明</span>
+      以上指标<strong>目前尚无实测数据</strong>。项目当前没有任何三网压测结果，
+      这张表是 M0 探路要产出的清单；所有具体数字待 TP04 实测之后才可引用。
+      在拿到数据之前，任何「Tailscale 更快」的说法都不该被写进产品承诺。
+    </div>
+  </section>
+
+  <section>
+    <h2>本课要点回顾</h2>
+    <ul>
+      <li><strong>分工</strong>：官方 Syncthing 负责发现与搬运，SyncCat 自研层负责呈现与留痕，
+        组网能力收敛进可替换的 <span class="mono">NetworkProvider</span> 适配器。</li>
+      <li><strong>四不做</strong>：不改引擎源码、不做协同级文件锁、不做黑盒自动选路、不越界当全盘文件管理器。</li>
+      <li><strong>路径与策略都交给用户</strong>：徽章是路径事实不是装饰——绿=物理直连、蓝=Tailnet、琥珀=DERP、
+        灰=ST Relay 与离线；网络模式（原生优先 / Tailscale 优先 / 仅 Tailscale）由用户选择，
+        其中「仅 Tailscale」必须额外验证不存在原生路径泄漏。</li>
+      <li><strong>测速不污染同步空间</strong>：被动速度记录零额外流量开销，
+        主动测速必须走两端 Go 服务之间的内存字节流，绝不往同步目录写测试文件。</li>
+      <li><strong>排障靠两层日志配合</strong>：用户阅读层回答「什么时间、哪台设备、做了什么、文件从哪来去了哪去」，
+        AI 诊断层按模块定位状态机与穿透异常，界面可一键导出脱敏诊断包。</li>
+      <li><strong>指标尚待实测</strong>：三网压测清单已列出，但项目当前没有任何实测数据，
+        在拿到结果之前，性能结论不应写进产品承诺。</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>延伸阅读</h2>
+    <ul class="refs">
+      <li>首选：<a href="file:///F:/Git/SyncCat/wiki/%E6%8A%80%E6%9C%AF%E6%9E%B6%E6%9E%84%E6%96%B9%E6%A1%88v2.md">wiki/技术架构方案v2.md</a> 第 3、6、7、8、9 节
+        —— 全景架构、三种手动网络模式、双层日志、里程碑与验收清单，本课所有 SyncCat 落点的源头。</li>
+      <li>进阶：<a href="file:///F:/Git/SyncCat/docs/%E8%AE%A8%E8%AE%BA%E6%96%B9%E6%A1%88/p2p-sync-architecture-discussion.md">docs/讨论方案/p2p-sync-architecture-discussion.md</a>
+        —— 架构讨论稿：能力边界表、双网络连接策略与测试计划，可用来回溯「为什么这样选」。</li>
+      <li>对照：<a href="https://docs.syncthing.net/users/relaying.html" target="_blank" rel="noopener">Syncthing · Relaying</a>
+        —— 灰色徽章「Syncthing Relay」的官方语义：只转发已加密数据，但中继方能看到你的 IP、设备 ID 与流量大小。</li>
+      <li>对照：<a href="https://tailscale.com/docs/reference/device-connectivity" target="_blank" rel="noopener">Tailscale · Device connectivity</a>
+        —— 直连 / Peer Relay / DERP 三种连接类型与 NAT 类型的关系。</li>
+    </ul>
+    <div class="ask-ai">
+      <strong>随时追问。</strong>我是你的老师。哪一段读着卡住、哪个指标想看更细的测法、
+      某个设计取舍想让我回原始文档核实，直接在对话里问就行。
+    </div>
+  </section>
+
+  <nav class="nextprev">
+    <a href="0004-tailscale-layer.html">
+      <span class="dir">上一课</span>
+      <span class="ttl">Tailscale 与 tsnet：把「连不上」变成「每台机器都有固定私网地址」</span>
+    </a>
+    <a class="empty"></a>
+  </nav>
+</main>
+
+<footer class="footer">
+  <div class="wrap">
+    <p>SyncCat 同步原理课 · 教学材料独立于产品仓库维护，随 SyncCat 架构演进更新。</p>
+    <p>事实依据：SyncCat <code>wiki/技术架构方案v2.md</code>、Syncthing 与 Tailscale 官方文档。</p>
+  </div>
+</footer>
+</body>
+</html>

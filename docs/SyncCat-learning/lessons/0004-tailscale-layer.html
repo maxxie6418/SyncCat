@@ -1,0 +1,388 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>第 4 课 · Tailscale 与 tsnet | SyncCat 同步原理</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display&family=Outfit:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="masthead">
+  <div class="wrap">
+    <a class="wordmark" href="../index.html">Sync<span>Cat</span> · 同步原理课</a>
+    <nav class="mast-nav">
+      <a href="../index.html">课程目录</a>
+      <a href="../reference/glossary.html">术语表</a>
+      <a href="../reference/paths-cheatsheet.html">路径速查</a>
+      <a href="../reference/sync-flow-cheatsheet.html">流程速查</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="hero">
+    <div class="eyebrow">第 4 课 · 组网层</div>
+    <h1>Tailscale 与 tsnet：把「连不上」变成「每台机器都有固定私网地址」</h1>
+    <p class="lede">Tailscale 用 WireGuard 加密隧道把散落在三网的设备编成一张 tailnet，
+    每台设备获得固定的 100.x 私网地址；而 <span class="mono">tsnet</span> 让这层能力以用户态跑在 Go 进程里，
+    不必安装系统级客户端、不抢虚拟网卡。</p>
+    <p class="meta">阅读时长约 15 分钟 · 依据 Tailscale 官方文档与 SyncCat 技术架构方案 v2</p>
+  </div>
+
+  <section>
+    <h2>先看一遍整体画面</h2>
+    <p>前三课我们一直待在 Syncthing 引擎内部，看它怎么切块、怎么算哈希、怎么发请求。
+    现在把镜头抬高一层，问一个更朴素的问题：<strong>这些字节到底是「跑在什么上面」到达对方机器的？</strong></p>
+    <figure class="figure">
+      <svg viewBox="0 0 720 320" role="img" aria-label="Syncthing 应用层、Tailscale 加密隧道层与底层公网连通的三层嵌套结构，以及 tsnet 以用户态运行在 Go 进程内部的位置">
+        <defs>
+          <marker id="ar4a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M 0 0 L 10 5 L 0 10 z" fill="#2f6f5e"/>
+          </marker>
+        </defs>
+
+        <text x="10" y="22" class="svg-sub" font-size="13">系统视角：三层套在一起</text>
+
+        <rect x="10" y="34" width="340" height="54" rx="10" class="svg-node"/>
+        <text x="26" y="57" class="svg-label" font-size="13" font-weight="600">应用层：Syncthing 引擎</text>
+        <text x="26" y="76" class="svg-sub" font-size="11.5">只会发起普通的 TCP 连接，不懂隧道</text>
+
+        <path d="M 180 88 L 180 104" class="svg-flow" marker-end="url(#ar4a)"/>
+
+        <rect x="10" y="106" width="340" height="72" rx="10" class="svg-accent"/>
+        <text x="26" y="129" class="svg-label" font-size="13" font-weight="600">Tailscale 网络层：WireGuard 加密隧道</text>
+        <text x="26" y="149" class="svg-sub" font-size="11.5">负责握手、密钥交换与加解密</text>
+        <text x="26" y="167" class="svg-sub" font-size="11.5">对上层透明：应用以为自己在连普通端口</text>
+
+        <path d="M 180 178 L 180 194" class="svg-flow" marker-end="url(#ar4a)"/>
+
+        <rect x="10" y="196" width="340" height="62" rx="10" class="svg-node"/>
+        <text x="26" y="219" class="svg-label" font-size="13" font-weight="600">底层连通：UDP / TCP 公网</text>
+        <text x="26" y="239" class="svg-sub" font-size="11.5">Direct：两台机器直接打洞互连</text>
+        <text x="26" y="255" class="svg-sub" font-size="11.5">DERP：经 Tailscale 中继服务器转发</text>
+
+        <text x="10" y="288" class="svg-sub" font-size="12">Syncthing 始终以为自己在说 TCP，隧道对它完全透明。</text>
+
+        <line x1="368" y1="30" x2="368" y2="300" class="svg-line"/>
+
+        <text x="384" y="22" class="svg-sub" font-size="13">进程视角：tsnet 在哪一层</text>
+
+        <rect x="384" y="34" width="326" height="248" rx="12" class="svg-node"/>
+        <text x="400" y="57" class="svg-label" font-size="13" font-weight="600">SyncCat 的 Go 进程（全部用户态）</text>
+
+        <rect x="402" y="70" width="290" height="120" rx="10" class="svg-accent"/>
+        <text x="418" y="93" class="svg-label" font-size="13" font-weight="600">tsnet 用户态 TCP/IP 栈</text>
+        <text x="418" y="112" class="svg-sub" font-size="11.5">自带 WireGuard 实现，不需要虚拟网卡驱动</text>
+        <rect x="418" y="124" width="258" height="52" rx="8" class="svg-node svg-dash"/>
+        <text x="434" y="146" class="svg-label" font-size="12">进程内虚拟网卡</text>
+        <text x="434" y="164" class="svg-sub" font-size="11.5" font-family="JetBrains Mono, monospace">100.64.x.x</text>
+
+        <path d="M 546 190 L 546 204" class="svg-flow" marker-end="url(#ar4a)"/>
+        <text x="536" y="203" class="svg-sub" font-size="11.5" text-anchor="end">Listen / Dial</text>
+
+        <rect x="402" y="206" width="290" height="58" rx="10" class="svg-node"/>
+        <text x="418" y="229" class="svg-label" font-size="13" font-weight="600">Syncthing 子进程</text>
+        <text x="418" y="249" class="svg-sub" font-size="11.5">只看到本机 127.0.0.1 上的端口</text>
+
+        <text x="384" y="302" class="svg-sub" font-size="12">系统里看不到虚拟网卡，也不需要管理员权限。</text>
+      </svg>
+      <figcaption>左边是系统视角的三层嵌套，右边是同一件事的进程视角：<code>tsnet</code> 把 Tailscale 那一层整个搬进了 Go 进程内部。</figcaption>
+    </figure>
+  </section>
+
+  <section>
+    <h2>虚拟专网到底在解决什么</h2>
+    <p>先把要解决的问题说清楚。家里的宽带给路由器分配了一个公网地址，路由器后面的电脑共用这个地址出门，
+    这叫 NAT（Network Address Translation，网络地址转换）。结果是：<strong>从外面没人能主动连进你家</strong>——
+    外面的人不知道该连哪个内网端口，更别说很多运营商根本不给你分配公网地址。</p>
+    <p>老办法是端口映射（port forwarding）：在路由器上手动开一个端口，把外面的请求转到内网某台机器的某个端口。
+    麻烦在于每台机器都要配、换网络环境就得重配、运营商的多层 NAT 还会让映射莫名其妙失效。</p>
+    <p>Tailscale 的做法是把「网络」本身搬进软件：每台设备上跑一个客户端，它们自动组网、互相看到对方一个稳定的私网地址。
+    这张由设备组成的网叫 <strong>tailnet</strong>。</p>
+    <dl class="kv">
+      <dt>100.64.0.0/10</dt>
+      <dd>tailnet 内部使用的地址段，也就是 100.64.x.x 到 100.127.255.255。
+        官方文档强调：tailnet 内的 IP 与设备<strong>强绑定</strong>——设备在网里的身份是稳定的，地址也是稳定的，
+        你在哪台机器上用这个地址访问另一台都一样。</dd>
+      <dt>稳定的名字</dt>
+      <dd>除了地址，tailnet 内还有可读的主机名，不必记一串数字地址。官方文档提到
+        tailnet 内的 IP 与设备强绑定，而 <code>tsnet</code> 的价值之一正是让一台机器承载多个独立身份。</dd>
+    </dl>
+    <div class="callout">
+      <span class="callout-label">一句话记住</span>
+      tailnet 给了每台设备两个稳定的东西：一个地址（100.64.0.0/10 段）和一个名字。
+      跨运营商、跨 NAT 的可达性由 Tailscale 的穿透机制负责，你不需要自己配端口映射。
+    </div>
+
+    <h3>WireGuard 提供了什么</h3>
+    <p>Tailscale 基于开源的 <strong>WireGuard</strong> 协议建立点对点加密连接。我们不需要它的密码学细节，
+    只需要三条性质：</p>
+    <dl class="kv">
+      <dt>端到端加密</dt>
+      <dd>只有两端的设备能读懂内容，中间任何一跳都看不到明文。</dd>
+      <dt>握手快</dt>
+      <dd>密钥协商流程现代而简洁，连接建立快，适合在移动网络里频繁切换。</dd>
+      <dt>跑在 UDP 上</dt>
+      <dd>UDP 不做连接握手、不做拥塞控制，比 TCP 轻，天然适合「先打个招呼试试能不能通」这种探测。</dd>
+    </dl>
+    <div class="callout warm">
+      <span class="callout-label">注意边界</span>
+      WireGuard 负责的是「加密的管道」。管道能不能通、往哪儿通，是 NAT 穿透与中继兜底要解决的另一件事。
+    </div>
+  </section>
+
+  <section>
+    <h2>控制面与数据面：必须分开的两件事</h2>
+    <p>这里有一个结构上的区分，是整节课的关键：<strong>Tailscale 的协调服务器不是文件服务器</strong>，
+    它属于「控制面」。</p>
+    <figure class="figure">
+      <svg viewBox="0 0 720 300" role="img" aria-label="Tailscale 控制面只负责身份、节点目录与连接协调，文件数据走 Direct 直连与 DERP 中继两条数据面路径">
+        <defs>
+          <marker id="ar4b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M 0 0 L 10 5 L 0 10 z" fill="#2f6f5e"/>
+          </marker>
+          <marker id="ar4c" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M 0 0 L 10 5 L 0 10 z" fill="#c97b3f"/>
+          </marker>
+        </defs>
+
+        <rect x="10" y="18" width="700" height="108" rx="12" class="svg-node"/>
+        <text x="26" y="42" class="svg-label" font-size="13" font-weight="600">控制面：Tailscale 协调服务器（coordination server）</text>
+        <text x="26" y="61" class="svg-sub" font-size="11.5">只管身份、节点目录、连接协调与密钥分发，不承载任何文件数据</text>
+        <rect x="26" y="74" width="212" height="34" rx="7" class="svg-accent"/>
+        <text x="132" y="96" class="svg-label" font-size="12" text-anchor="middle">身份与密钥分发</text>
+        <rect x="254" y="74" width="212" height="34" rx="7" class="svg-accent"/>
+        <text x="360" y="96" class="svg-label" font-size="12" text-anchor="middle">节点目录与地址</text>
+        <rect x="482" y="74" width="212" height="34" rx="7" class="svg-accent"/>
+        <text x="588" y="96" class="svg-label" font-size="12" text-anchor="middle">打洞与连接协调</text>
+
+        <path d="M 60 126 L 60 192" class="svg-flow svg-dash" marker-end="url(#ar4b)"/>
+        <path d="M 660 126 L 660 192" class="svg-flow svg-dash" marker-end="url(#ar4b)"/>
+        <text x="360" y="142" class="svg-sub" font-size="11.5" text-anchor="middle">控制面把地址与打洞线索交给两端，字节自己走数据面</text>
+
+        <path d="M 100 200 L 100 166 L 620 166 L 620 200" fill="none" stroke="#2f6f5e" stroke-width="1.8" marker-end="url(#ar4b)"/>
+        <text x="360" y="188" class="svg-label" font-size="12" text-anchor="middle">Direct：两台设备直接打洞互连（性能最好）</text>
+
+        <rect x="10" y="200" width="180" height="64" rx="10" class="svg-accent"/>
+        <text x="26" y="226" class="svg-label" font-size="13" font-weight="600">办公 PC</text>
+        <text x="26" y="246" class="svg-sub" font-size="11.5">Syncthing + tsnet 身份</text>
+
+        <rect x="530" y="200" width="180" height="64" rx="10" class="svg-accent"/>
+        <text x="546" y="226" class="svg-label" font-size="13" font-weight="600">HomeLab / NAS</text>
+        <text x="546" y="246" class="svg-sub" font-size="11.5">Syncthing + tsnet 身份</text>
+
+        <rect x="270" y="200" width="180" height="64" rx="10" class="svg-warm"/>
+        <text x="360" y="226" class="svg-label" font-size="13" font-weight="600" text-anchor="middle">DERP 中继服务器</text>
+        <text x="360" y="246" class="svg-sub" font-size="11.5" text-anchor="middle">转发加密后的字节</text>
+
+        <path d="M 190 232 L 262 232" fill="none" stroke="#c97b3f" stroke-width="1.8" stroke-dasharray="5 4" marker-end="url(#ar4c)"/>
+        <path d="M 458 232 L 530 232" fill="none" stroke="#c97b3f" stroke-width="1.8" stroke-dasharray="5 4" marker-end="url(#ar4c)"/>
+        <text x="360" y="288" class="svg-sub" font-size="11.5" text-anchor="middle">DERP：直连失败时的兜底路径，多一跳，延迟更高、吞吐受限</text>
+      </svg>
+      <figcaption>控制面决定「谁是谁、怎么连上」，数据面决定「字节从哪条路走」。两者严格分离，官方协调服务不碰文件数据。</figcaption>
+    </figure>
+    <p>控制面负责四件事：验证你是谁（身份）、维护设备名单（节点目录）、帮两台设备在各自的 NAT 后面互相找到对方
+    （连接协调与打洞线索）、把加密密钥分发到设备上。它<strong>不碰你的文件数据</strong>。</p>
+    <p>数据面才是真正搬字节的，而且有两条路：<strong>Direct</strong>（两台设备直接互连）与 <strong>DERP</strong>（经中继转发）。
+    官方文档还提到第三种：Peer Relay——由你 tailnet 里的另一台设备充当转发点，属于后续可选的优化方向。</p>
+    <p>这个划分不是 Tailscale 独有的。上一课提到的 Syncthing 发现服务器（stdiscosrv）也是同一个套路：
+    只负责「帮忙找到对方的地址」，不承载文件数据。两者都遵守同一条原则——<strong>知道你在哪，和把你的数据搬给你，是两件事</strong>。</p>
+  </section>
+
+  <section>
+    <h2>DERP：兜底的中继，代价在哪</h2>
+    <p>直连失败时，流量改走 <strong>DERP</strong>（Designated Encrypted Relay Point，指定加密中继点），
+    也就是 Tailscale 运营的中继服务器。官方文档把连接类型列为三种：直连、Peer Relay、DERP 中继，
+    并说明 Peer Relay 优先使用（因为通常比 DERP 表现更好），没有可用的 Peer Relay 时才回落到 DERP。</p>
+    <p>中继不是故障，但它是<strong>有代价的兜底</strong>：</p>
+    <ul>
+      <li><strong>隐私代价</strong>：流量仍是端到端加密的，中继看不到明文；
+        但中继方能看到你的 IP、节点元信息与流量体积——这与第 3 课的 Syncthing Relay 是同构的暴露面。</li>
+      <li><strong>性能代价</strong>：多一跳意味着延迟必然更高，吞吐受中继服务器的带宽限制
+        （DERP 为保障公平会限制单条连接的吞吐）。</li>
+      <li><strong>稳定性代价</strong>：路径可能在直连与中继之间变化，用户侧表现为「有时候快、有时候慢」，
+        而且很难从应用里看出差别。</li>
+    </ul>
+    <div class="callout warm">
+      <span class="callout-label">为什么这一课要花时间讲中继</span>
+      因为「连得上」和「连得快」是两回事。SyncCat 要在界面上把这两件事分开呈现，
+      用户才有判断的依据，而不是对着一个「已连接」发呆。
+    </div>
+  </section>
+
+  <section>
+    <h2>Tailscale 一定比原生直连更快吗</h2>
+    <p>这是整门课里最容易被营销口径带走的一句，所以要按官方文档的说法来。</p>
+    <p>官方文档给出的结论是<strong>有条件的</strong>：直连提供最佳性能（设备之间不经中转直接相连），
+    但直连<strong>并非总是可行</strong>；最终走直连还是中继，由连接两侧的网络条件与 NAT 类型决定；
+    走中继时，性能与延迟都会明显不如直连。</p>
+    <p>再叠加一层：Tailscale 的数据面是在底层连接之上<strong>再包一层 WireGuard 隧道</strong>，封装本身有开销。
+    所以「用了 Tailscale 就一定更快」是一个需要验证的假设，而不是产品事实。</p>
+    <div class="callout warm">
+      <span class="callout-label">官方结论 vs 常见误解</span>
+      官方说的是「直连优于中继」，不是「用了 Tailscale 一定快过原生直连」。
+      直连可能失败、失败后可能落到中继，中继的延迟与吞吐都会变差。
+    </div>
+    <p>这条事实直接支撑 SyncCat 的一个设计决定：<strong>不做黑盒自动选路</strong>。
+    为什么？因为哪条路径更快，取决于你家宽带是电信还是联通、对方是移动还是宽带、
+    当前是深夜还是上班高峰、两端的 NAT 类型是什么——机器掌握这些信息，
+    但它无法替你判断「这次慢是临时的还是结构性的」。SyncCat 的做法是把路径类型和速度如实摆出来，把切换权交给你。
+    这一点会在下一课展开。</p>
+  </section>
+
+  <section>
+    <h2>tsnet：把整层网络能力塞进 Go 进程</h2>
+    <p>如果用户还要自己装一个 Tailscale 客户端，那就是「为了同步还得装第二个软件」，
+    与 SyncCat 的单应用一体化承诺直接冲突。<strong>tsnet</strong> 是 Tailscale 官方提供的 Go 库，
+    作用就是把整层网络能力搬进你自己的程序里。</p>
+    <p>官方文档对 tsnet 的描述很直接：它使用<strong>用户态 TCP/IP 栈</strong>，
+    不需要安装系统级守护进程，也不需要管理员权限或虚拟网卡驱动。</p>
+
+    <h3>对 SyncCat 来说，tsnet 带来四个具体好处</h3>
+    <table>
+      <thead><tr><th>好处</th><th>具体含义</th><th>对 SyncCat 的意义</th></tr></thead>
+      <tbody>
+        <tr><td>免管理员权限与虚拟网卡驱动</td>
+          <td>整条链路在用户态完成，不安装系统组件、不加载驱动</td>
+          <td>打包与安装最稳，普通用户不遇到任何提权弹窗</td></tr>
+        <tr><td>系统级零冲突</td>
+          <td>节点密钥保存在 SyncCat 自己的数据目录，绝不读写系统官方 Tailscale 的状态目录</td>
+          <td>同机已装官方 Tailscale 也互不干扰，用户不用卸载任何东西</td></tr>
+        <tr><td>一台机器承载多个独立身份</td>
+          <td>官方文档明确指出：tsnet 允许同一台机器运行多个身份、拥有不同的 IP 与 ACL</td>
+          <td>桌面端与服务节点可用不同身份加入同一 tailnet，权限分开管</td></tr>
+        <tr><td>Go 里直接 Listen / Dial</td>
+          <td>tsnet 暴露标准 <span class="mono">net</span> 接口</td>
+          <td>Go 层可直接监听与拨号，不必另写一套网络代码</td></tr>
+      </tbody>
+    </table>
+
+    <h3>登录流程长什么样</h3>
+    <ol class="steps">
+      <li><span class="step-title">创建节点</span><span class="step-where">tsnet.Server</span>
+        <p>Go 层创建一个 <span class="mono">tsnet.Server</span> 实例，它在 tailnet 里代表 SyncCat 这个设备身份。</p></li>
+      <li><span class="step-title">取出授权链接</span><span class="step-where">Server.Start()</span>
+        <p><span class="mono">Start()</span> 会返回一个 Tailscale 授权登录 URL，SyncCat 直接把它呈现给用户。</p></li>
+      <li><span class="step-title">浏览器完成官方授权</span><span class="step-where">Tailscale OAuth</span>
+        <p>用户在浏览器里用官方 Tailscale OAuth 登录并授权这个节点，零自建授权服务器。
+          也可以改用 auth key 预授权，适合 Docker 服务节点这类无人值守场景。</p></li>
+      <li><span class="step-title">落盘节点密钥</span><span class="step-where">SyncCat 数据目录</span>
+        <p>节点密钥保存在 SyncCat 自己的数据目录，卸载时按用户选择保留或清除。</p></li>
+    </ol>
+
+    <h3>tsnet 和 Syncthing 怎么衔接</h3>
+    <p>架构上很简单：<strong>Go 管理层做中间人</strong>。</p>
+    <ul>
+      <li><strong>入站</strong>：Go 层通过 <span class="mono">tsnet.Listen</span> 在 Tailnet 上监听，
+        把收到的连接转给本地 Syncthing。</li>
+      <li><strong>出站</strong>：Go 层在 <span class="mono">127.0.0.1</span> 上开一个本地转发端口（或 SOCKS5），
+        让 Syncthing 通过它去连对端的 Tailnet IP。</li>
+    </ul>
+    <div class="callout">
+      <span class="callout-label">一个容易混淆的细节</span>
+      架构文档里出现的 <span class="mono">22000</span> 是 <strong>Tailnet 侧</strong>的监听端口，属于 tailnet 这个网络层；
+      而 SyncCat 托管的 Syncthing <strong>本机</strong>监听端口会避开官方默认端口（8384 与 22000），
+      并使用独立的配置与数据库目录。两者不在同一个网络层，因此不冲突。
+    </div>
+  </section>
+
+  <section>
+    <h2>SyncCat 为什么首期选 tsnet</h2>
+    <p>架构方案把 Tailscale 集成拆成三种「体验」，并明确只做第一种：</p>
+    <table>
+      <thead><tr><th>体验</th><th>通俗解释</th><th>利</th><th>弊</th><th>当前决策</th></tr></thead>
+      <tbody>
+        <tr>
+          <td><strong>A：纯应用内一体</strong></td>
+          <td>下载一个 SyncCat，登录即同步，不依赖系统装任何其他软件</td>
+          <td>免管理员权限、免虚拟网卡、打包最稳、与官方 Tailscale 零冲突</td>
+          <td>该身份只服务 SyncCat 内部同步，不能当全机 VPN；用户态转发有轻微性能开销</td>
+          <td><strong>首期核心底座</strong></td>
+        </tr>
+        <tr>
+          <td><strong>B：借用已装的官方 TS</strong></td>
+          <td>若用户平时已经装了官方 Tailscale，询问是否直接借用它传输</td>
+          <td>老用户少占一个 Tailnet 设备名额，走内核态通道吞吐更好</td>
+          <td>多一套本地探测与分支适配逻辑，成本小幅上升</td>
+          <td>P2 可选增强</td>
+        </tr>
+        <tr>
+          <td><strong>C：内置全机 VPN</strong></td>
+          <td>把完整的系统级 Tailscale 客户端做进 SyncCat</td>
+          <td>用户可拿它当全机 VPN</td>
+          <td>极易与已装的官方 Tailscale 抢占虚拟网卡；需要 Windows 管理员驱动与 macOS 系统扩展签名，维护成本极高</td>
+          <td>按需考虑，不轻易制作</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>选择理由不复杂：体验 C 的成本（权限、驱动、系统扩展签名、冲突）在方案里被明确判为「弊大于利」；
+    体验 B 是增量优化，可以在核心闭环跑通之后再挂。<strong>首期把体验 A 做到可靠，比三个都做一半更有价值。</strong></p>
+    <div class="callout">
+      <span class="callout-label">边界要说清楚</span>
+      体验 A 里的 Tailscale 身份只服务于 SyncCat 内部的同步流量。
+      用户不会因为装了 SyncCat 就自动获得一个全机 VPN——这是「零冲突」的代价，也是我们主动划的边界。
+    </div>
+  </section>
+
+  <section>
+    <h2>本课要点回顾</h2>
+    <ul>
+      <li><strong>虚拟专网解决的问题</strong>：NAT 让家里和公司里的设备从公网不可达，
+        tailnet 给每台设备一个稳定的 <span class="mono">100.64.0.0/10</span> 私网地址与名字，
+        跨运营商、跨 NAT 的可达性不再需要用户自己配端口映射。</li>
+      <li><strong>WireGuard 提供什么</strong>：端到端加密、握手快、跑在 UDP 上的加密管道；
+        但它不负责「管道通不通」——那属于 NAT 穿透与中继兜底。</li>
+      <li><strong>控制面与数据面严格分离</strong>：Tailscale 协调服务器只负责身份、节点目录、
+        连接协调与密钥分发，不承载任何文件数据；真正的字节走数据面的 Direct 或 DERP，
+        这与 Syncthing 的发现服务器是同一种分工。</li>
+      <li><strong>DERP 是有代价的兜底</strong>：流量依然端到端加密，但中继方能看到 IP、节点元信息与流量体积，
+        而且多一跳意味着延迟更高、吞吐受限。</li>
+      <li><strong>官方结论不是「用了就更快」</strong>：官方文档说的是直连性能最好、直连并非总是可行、
+        不行时自动改走中继；再加上隧道封装本身的开销，「Tailscale 一定快过原生直连」只是待验证的假设。</li>
+      <li><strong>tsnet 的四个实际好处</strong>：免管理员权限与虚拟网卡驱动、与系统官方 Tailscale 零冲突、
+        一台机器可承载多个独立身份、Go 里直接 <span class="mono">Listen</span>/<span class="mono">Dial</span>——
+        这正是 SyncCat 首期选它、而不做系统级 <span class="mono">tailscaled</span> 的原因。</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>延伸阅读</h2>
+    <ul class="refs">
+      <li>首选：<a href="https://tailscale.com/docs/concepts/what-is-tailscale" target="_blank" rel="noopener">Tailscale · What is Tailscale?</a>
+        —— 本课「tailnet 是什么」「WireGuard 提供什么」「跨 NAT 免端口映射」的官方依据。</li>
+      <li>进阶：<a href="https://tailscale.com/docs/reference/device-connectivity" target="_blank" rel="noopener">Tailscale · Device connectivity</a>
+        —— 三种连接类型（直连 / Peer Relay / DERP）、NAT 类型如何决定走哪条路、为什么直连性能最好。</li>
+      <li>对照：<a href="https://tailscale.com/docs/features/tsnet" target="_blank" rel="noopener">Tailscale · tsnet</a>
+        —— 用户态 TCP/IP 栈、<span class="mono">Server.Start()</span> 的授权登录 URL、<span class="mono">Listen</span>/<span class="mono">Dial</span> 与多身份能力。</li>
+      <li>落到本项目：<a href="file:///F:/Git/SyncCat/wiki/%E6%8A%80%E6%9C%AF%E6%9E%B6%E6%9E%84%E6%96%B9%E6%A1%88v2.md">wiki/技术架构方案v2.md</a> 第 5 节
+        —— 体验 A/B/C 的利弊成本、<code>tsnet</code> 与 Syncthing 的衔接细节、目录与端口隔离约定。</li>
+    </ul>
+    <div class="ask-ai">
+      <strong>随时追问。</strong>我是你的老师。哪一段读着卡住、哪个术语想看更细的例子、
+      某个结论想让我去官方文档里核实原文，直接在对话里问就行。
+    </div>
+  </section>
+
+  <nav class="nextprev">
+    <a href="0003-finding-peers.html">
+      <span class="dir">上一课</span>
+      <span class="ttl">设备如何找到彼此：发现、穿透、中继</span>
+    </a>
+    <a href="0005-synccat-network-strategy.html">
+      <span class="dir">下一课</span>
+      <span class="ttl">把原理落到 SyncCat：分层职责、路径徽章与手动网络策略</span>
+    </a>
+  </nav>
+</main>
+
+<footer class="footer">
+  <div class="wrap">
+    <p>SyncCat 同步原理课 · 教学材料独立于产品仓库维护，随 SyncCat 架构演进更新。</p>
+    <p>事实依据：Tailscale 官方文档、SyncCat <code>wiki/技术架构方案v2.md</code>。</p>
+  </div>
+</footer>
+</body>
+</html>
