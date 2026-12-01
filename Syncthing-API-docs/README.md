@@ -13,9 +13,9 @@
 
 - Syncthing 版本：待锁定（建议与 `syncthing.lock.json` 保持一致）
 - 更新日期：2026-12-01
-- 说明：核心文档已全部缓存完成，后续按需增量补充。
+- 说明：核心及常用端点文档已较完整缓存，后续按需增量补充。
 
-## 已缓存 / 计划缓存清单
+## 已缓存清单
 
 | 文件 | 对应官方源地址 | 状态 | 备注 |
 |------|----------------|------|------|
@@ -25,6 +25,9 @@
 | `connections.md` | https://docs.syncthing.net/rest/system-connections-get.html | 已缓存 | 连接状态与类型 |
 | `system-status.md` | https://docs.syncthing.net/rest/system-status-get.html | 已缓存 | 系统状态 |
 | `folder.md` | （相关 Folder 端点） | 已缓存 | 文件夹错误、版本恢复等 |
+| `database.md` | （Database 端点） | 已缓存 | 状态、扫描、完成度、忽略规则等 |
+| `system-misc.md` | （System 杂项） | 已缓存 | version、paths、browse、pause/resume 等 |
+| `cluster.md` | （Cluster 端点） | 已缓存 | Pending devices / folders |
 
 ## 更新方式
 
