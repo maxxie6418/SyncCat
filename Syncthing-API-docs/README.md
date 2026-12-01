@@ -13,15 +13,15 @@
 
 - Syncthing 版本：待锁定（建议与 `syncthing.lock.json` 保持一致）
 - 更新日期：2026-12-01
-- 说明：初始化目录与清单，具体文档待按需补充。
+- 说明：已添加核心总览文档，其余按需补充。
 
 ## 已缓存 / 计划缓存清单
 
 | 文件 | 对应官方源地址 | 状态 | 备注 |
 |------|----------------|------|------|
-| `rest.md` | https://docs.syncthing.net/dev/rest.html | 待缓存 | REST API 总览与认证 |
-| `events.md` | https://docs.syncthing.net/dev/events.html | 待缓存 | Events API |
-| `config.md` | https://docs.syncthing.net/rest/config.html | 待缓存 | Config 端点（设备、文件夹等） |
+| `rest.md` | https://docs.syncthing.net/dev/rest.html | 已缓存 | REST API 总览与认证 |
+| `events.md` | https://docs.syncthing.net/dev/events.html | 已缓存 | Events API |
+| `config.md` | https://docs.syncthing.net/rest/config.html | 已缓存 | Config 端点（设备、文件夹等） |
 | `connections.md` | https://docs.syncthing.net/rest/system-connections-get.html | 待缓存 | 连接状态与类型 |
 | `system-status.md` | https://docs.syncthing.net/rest/system-status-get.html | 待缓存 | 系统状态 |
 | `folder.md` | （相关 Folder 端点） | 待缓存 | 文件夹错误、暂停、版本等 |
