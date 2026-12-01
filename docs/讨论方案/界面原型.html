@@ -1,0 +1,1718 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SyncCat · 界面结构与设计语言原型 (M0)</title>
+  <style>
+    :root {
+      --bg-canvas: #f3f5f8;
+      --bg-shell: #ffffff;
+      --bg-sidebar: #f8fafc;
+      --bg-card: #ffffff;
+      --bg-subtle: #f1f5f9;
+      --bg-hover: #eef2f6;
+      --border: #e2e8f0;
+      --border-strong: #cbd5e1;
+      --text-primary: #0f172a;
+      --text-secondary: #475569;
+      --text-muted: #64748b;
+      --brand: #2563eb;
+      --brand-soft: #eff6ff;
+      --green: #059669;
+      --green-soft: #ecfdf5;
+      --amber: #d97706;
+      --amber-soft: #fffbeb;
+      --red: #dc2626;
+      --red-soft: #fef2f2;
+      --purple: #7c3aed;
+      --purple-soft: #f5f3ff;
+      --shadow-shell: 0 20px 50px -12px rgba(15, 23, 42, 0.14), 0 0 0 1px rgba(15, 23, 42, 0.06);
+      --shadow-float: 0 12px 32px -4px rgba(15, 23, 42, 0.18), 0 0 0 1px rgba(15, 23, 42, 0.08);
+      --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04);
+      --radius-lg: 14px;
+      --radius-md: 10px;
+      --radius-sm: 7px;
+      --font-sans: "Inter", "PingFang SC", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, sans-serif;
+      --font-mono: "JetBrains Mono", "Cascadia Code", ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+
+    [data-theme="dark"] {
+      --bg-canvas: #090d13;
+      --bg-shell: #11161f;
+      --bg-sidebar: #0e131b;
+      --bg-card: #161d28;
+      --bg-subtle: #1c2432;
+      --bg-hover: #212b3b;
+      --border: #242f40;
+      --border-strong: #334155;
+      --text-primary: #f1f5f9;
+      --text-secondary: #cbd5e1;
+      --text-muted: #94a3b8;
+      --brand: #3b82f6;
+      --brand-soft: rgba(59, 130, 246, 0.14);
+      --green: #10b981;
+      --green-soft: rgba(16, 185, 129, 0.14);
+      --amber: #f59e0b;
+      --amber-soft: rgba(245, 158, 11, 0.14);
+      --red: #ef4444;
+      --red-soft: rgba(239, 68, 68, 0.15);
+      --purple: #a78bfa;
+      --purple-soft: rgba(167, 139, 250, 0.15);
+      --shadow-shell: 0 24px 60px -12px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(255, 255, 255, 0.07);
+      --shadow-float: 0 14px 36px -4px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.1);
+      --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.25);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--bg-canvas);
+      color: var(--text-primary);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      padding: 16px 20px 28px;
+      gap: 14px;
+      transition: background 0.2s ease, color 0.2s ease;
+    }
+
+    /* 顶部原型演示栏 */
+    .proto-toolbar {
+      max-width: 1280px;
+      width: 100%;
+      margin: 0 auto;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 10px 14px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      box-shadow: var(--shadow-card);
+    }
+
+    .proto-title { display: flex; align-items: center; gap: 10px; font-size: 13px; font-weight: 600; }
+    .proto-badge { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: var(--brand-soft); color: var(--brand); font-weight: 600; }
+    .proto-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+    .segmented {
+      display: inline-flex;
+      background: var(--bg-subtle);
+      padding: 3px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      gap: 2px;
+    }
+
+    .segmented button {
+      border: none;
+      background: transparent;
+      color: var(--text-secondary);
+      padding: 5px 11px;
+      border-radius: 6px;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+
+    .segmented button.active {
+      background: var(--bg-card);
+      color: var(--text-primary);
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      border: 1px solid var(--border);
+      background: var(--bg-card);
+      color: var(--text-primary);
+      padding: 6px 12px;
+      border-radius: var(--radius-sm);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: all 0.15s ease;
+      white-space: nowrap;
+    }
+
+    .btn:hover { background: var(--bg-hover); border-color: var(--border-strong); }
+    .btn-primary { background: var(--brand); color: #ffffff; border-color: var(--brand); }
+    .btn-primary:hover { filter: brightness(1.06); background: var(--brand); }
+    .btn-sm { padding: 4px 9px; font-size: 11.5px; }
+    .btn-danger-soft { background: var(--red-soft); color: var(--red); border-color: transparent; }
+
+    /* 悬停提示符号 (?) — 替代界面上的大段解释性文字 */
+    .tip-icon {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-strong);
+      color: var(--text-muted);
+      font-size: 10.5px;
+      font-weight: 700;
+      cursor: help;
+      position: relative;
+      vertical-align: middle;
+      flex-shrink: 0;
+    }
+
+    .tip-icon:hover {
+      border-color: var(--brand);
+      color: var(--brand);
+      background: var(--brand-soft);
+    }
+
+    /* 全局固定定位 Tooltip 浮层（绝不撑开父容器、不推挤布局） */
+    .global-tooltip {
+      position: fixed;
+      z-index: 999;
+      max-width: 260px;
+      padding: 8px 10px;
+      border-radius: 8px;
+      background: #0f172a;
+      color: #f8fafc;
+      font-size: 11.5px;
+      line-height: 1.5;
+      box-shadow: var(--shadow-float);
+      pointer-events: none;
+      opacity: 0;
+      transform: translateY(3px);
+      transition: opacity 0.14s ease, transform 0.14s ease;
+    }
+
+    .global-tooltip.show {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    /* 主窗口外壳 */
+    .app-shell {
+      max-width: 1280px;
+      width: 100%;
+      margin: 0 auto;
+      background: var(--bg-shell);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow-shell);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      height: 780px; /* 固定高度演示窗口稳定性 */
+      position: relative;
+    }
+
+    .window-chrome {
+      height: 44px;
+      flex-shrink: 0;
+      background: var(--bg-sidebar);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 14px;
+      user-select: none;
+    }
+
+    .chrome-left { display: flex; align-items: center; gap: 10px; }
+    .app-logo {
+      width: 24px; height: 24px; border-radius: 7px;
+      background: linear-gradient(135deg, #2563eb, #0ea5e9);
+      display: grid; place-items: center; color: #fff; font-weight: 700; font-size: 12px;
+    }
+    .app-name { font-size: 13px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+    .mode-pill { font-size: 11px; font-weight: 500; padding: 2px 7px; border-radius: 5px; background: var(--bg-subtle); color: var(--text-muted); border: 1px solid var(--border); }
+
+    .chrome-center {
+      display: flex; align-items: center; gap: 14px; font-size: 12px;
+      color: var(--text-secondary); font-variant-numeric: tabular-nums;
+    }
+
+    .status-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+    .dot-green { background: var(--green); box-shadow: 0 0 0 3px var(--green-soft); }
+    .dot-amber { background: var(--amber); box-shadow: 0 0 0 3px var(--amber-soft); }
+    .dot-blue  { background: var(--brand); box-shadow: 0 0 0 3px var(--brand-soft); }
+    .dot-red   { background: var(--red);   box-shadow: 0 0 0 3px var(--red-soft); }
+
+    .chrome-right { display: flex; align-items: center; gap: 8px; }
+    .win-controls { display: flex; gap: 4px; margin-left: 6px; }
+    .win-btn {
+      width: 26px; height: 22px; border-radius: 5px; border: none;
+      background: transparent; color: var(--text-muted); cursor: pointer;
+      display: grid; place-items: center; font-size: 12px;
+    }
+    .win-btn:hover { background: var(--bg-hover); color: var(--text-primary); }
+
+    /* 主体：左侧导航 + 右侧固定滚动工作区 */
+    .app-body {
+      flex: 1;
+      display: grid;
+      grid-template-columns: 216px 1fr;
+      min-height: 0;
+    }
+
+    .sidebar {
+      background: var(--bg-sidebar);
+      border-right: 1px solid var(--border);
+      padding: 14px 10px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .nav-group-label { font-size: 11px; font-weight: 600; color: var(--text-muted); padding: 0 10px 6px; letter-spacing: 0.03em; }
+    .nav-list { display: flex; flex-direction: column; gap: 3px; }
+
+    .nav-item {
+      width: 100%; border: none; background: transparent; color: var(--text-secondary);
+      padding: 8px 10px; border-radius: 8px; font-size: 13px; font-weight: 500;
+      display: flex; align-items: center; justify-content: space-between;
+      cursor: pointer; transition: all 0.14s ease; text-align: left;
+    }
+    .nav-item:hover { background: var(--bg-hover); color: var(--text-primary); }
+    .nav-item.active { background: var(--brand-soft); color: var(--brand); font-weight: 600; }
+    .nav-item-left { display: flex; align-items: center; gap: 8px; }
+
+    .nav-count {
+      font-size: 11px; padding: 1px 6px; border-radius: 999px;
+      background: var(--bg-subtle); color: var(--text-muted); font-variant-numeric: tabular-nums;
+    }
+    .nav-count.warn { background: var(--red-soft); color: var(--red); font-weight: 600; }
+
+    .identity-box {
+      background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius-md);
+      padding: 10px; display: flex; flex-direction: column; gap: 6px; font-size: 12px;
+    }
+    .identity-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+    .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+
+    .main-content {
+      padding: 18px 22px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      position: relative;
+    }
+
+    /* 标准页头（固定单行紧凑高度，辅助说明收进 ? 悬停提示） */
+    .page-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      min-height: 34px;
+      flex-shrink: 0;
+    }
+
+    .page-title-wrap {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .page-title { font-size: 17px; font-weight: 650; letter-spacing: -0.01em; }
+    .page-actions { display: flex; align-items: center; gap: 8px; }
+
+    .grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+    .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+
+    .card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 14px 16px;
+      box-shadow: var(--shadow-card);
+    }
+
+    .card-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 10px;
+    }
+
+    .card-title { font-size: 13.5px; font-weight: 600; display: flex; align-items: center; gap: 7px; }
+    .kpi-label { font-size: 12px; color: var(--text-muted); display: flex; align-items: center; justify-content: space-between; }
+    .kpi-value { font-size: 21px; font-weight: 700; margin: 5px 0 3px; font-variant-numeric: tabular-nums; }
+    .kpi-sub { font-size: 11.5px; color: var(--text-muted); }
+
+    .badge {
+      display: inline-flex; align-items: center; gap: 5px;
+      font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; white-space: nowrap;
+    }
+    .badge-green  { background: var(--green-soft);  color: var(--green); }
+    .badge-blue   { background: var(--brand-soft);  color: var(--brand); }
+    .badge-amber  { background: var(--amber-soft);  color: var(--amber); }
+    .badge-red    { background: var(--red-soft);    color: var(--red); }
+    .badge-purple { background: var(--purple-soft); color: var(--purple); }
+    .badge-gray   { background: var(--bg-subtle);   color: var(--text-secondary); }
+
+    .table-wrap { width: 100%; overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+    th { text-align: left; font-size: 11.5px; font-weight: 600; color: var(--text-muted); padding: 7px 10px; border-bottom: 1px solid var(--border); }
+    td { padding: 9px 10px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+    tr:last-child td { border-bottom: none; }
+
+    .progress-track { width: 100%; height: 6px; border-radius: 999px; background: var(--bg-subtle); overflow: hidden; }
+    .progress-fill { height: 100%; border-radius: 999px; background: var(--brand); }
+    .progress-fill.done { background: var(--green); }
+
+    /* 同步空间与内容浏览 */
+    .spaces-layout { display: grid; grid-template-columns: 320px 1fr; gap: 14px; align-items: start; }
+    .space-item {
+      border: 1px solid var(--border); background: var(--bg-card); border-radius: var(--radius-md);
+      padding: 12px; cursor: pointer; transition: all 0.14s ease; display: flex; flex-direction: column; gap: 8px;
+    }
+    .space-item:hover { border-color: var(--border-strong); background: var(--bg-hover); }
+    .space-item.active { border-color: var(--brand); background: var(--brand-soft); }
+
+    .file-row {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 8px 10px; border-radius: var(--radius-sm); font-size: 12.5px; border-bottom: 1px solid var(--border);
+    }
+    .file-row:hover { background: var(--bg-hover); }
+    .file-row:last-child { border-bottom: none; }
+
+    .browser-layout { display: grid; grid-template-columns: 196px 1fr 336px; gap: 12px; align-items: stretch; height: 590px; }
+    .tree-btn {
+      width: 100%; border: 1px solid transparent; background: transparent; color: var(--text-secondary);
+      padding: 8px 10px; border-radius: 7px; font-size: 12.5px; text-align: left; cursor: pointer;
+      display: flex; justify-content: space-between; align-items: center;
+    }
+    .tree-btn:hover { background: var(--bg-hover); }
+    .tree-btn.active { background: var(--brand-soft); color: var(--brand); font-weight: 600; border-color: rgba(37, 99, 235, 0.2); }
+
+    .editor-area {
+      width: 100%; height: 240px; border: 1px solid var(--border); border-radius: var(--radius-sm);
+      background: var(--bg-subtle); color: var(--text-primary); font-family: var(--font-mono);
+      font-size: 12px; line-height: 1.6; padding: 10px; resize: none;
+    }
+
+    .input-box {
+      width: 100%; padding: 7px 10px; border-radius: var(--radius-sm); border: 1px solid var(--border);
+      background: var(--bg-subtle); color: var(--text-primary); font-size: 12.5px;
+    }
+
+    .switch-row {
+      display: flex; justify-content: space-between; align-items: center; gap: 12px;
+      padding: 8px 0; border-bottom: 1px solid var(--border); font-size: 12.5px;
+    }
+    .switch-row:last-child { border-bottom: none; }
+
+    .jsonl-box {
+      background: #0b1017; color: #cbd5e1; border-radius: var(--radius-md); padding: 12px 14px;
+      font-family: var(--font-mono); font-size: 11.5px; line-height: 1.6; overflow-x: auto; border: 1px solid #1e293b;
+    }
+    .jsonl-key { color: #7dd3fc; }
+    .jsonl-str { color: #86efac; }
+    .jsonl-num { color: #fcd34d; }
+
+    /* ============================================================
+       标准化悬浮信息系统（绝不推挤固定 UI 布局）
+       1) 浮动 Toast 栈：固定宽度 330px，右上角绝对定位悬浮
+       2) 三档标准尺寸 Modal：固定宽高 + 固定 Header(52)/Body(scroll)/Footer(56)
+       ============================================================ */
+    .toast-stack {
+      position: absolute;
+      top: 56px;
+      right: 18px;
+      width: 330px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      z-index: 40;
+      pointer-events: none;
+    }
+
+    .toast-item {
+      pointer-events: auto;
+      background: var(--bg-card);
+      border: 1px solid var(--border-strong);
+      border-left: 4px solid var(--brand);
+      border-radius: var(--radius-md);
+      box-shadow: var(--shadow-float);
+      padding: 10px 12px;
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 12px;
+      min-height: 54px;
+      animation: toastIn 0.18s ease;
+    }
+
+    .toast-item.success { border-left-color: var(--green); }
+    .toast-item.warn    { border-left-color: var(--amber); }
+    .toast-item.error   { border-left-color: var(--red); }
+
+    @keyframes toastIn {
+      from { opacity: 0; transform: translateX(12px); }
+      to   { opacity: 1; transform: translateX(0); }
+    }
+
+    .modal-backdrop {
+      position: absolute;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.45);
+      backdrop-filter: blur(2px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      z-index: 50;
+    }
+    .modal-backdrop.open { display: flex; }
+
+    /* 统一三档定尺寸弹窗（不随内容增减变形） */
+    .modal-std {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow-shell);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .modal-s { width: 420px; height: 270px; }
+    .modal-m { width: 560px; height: 390px; }
+    .modal-l { width: 780px; height: 500px; }
+
+    .modal-head {
+      height: 52px;
+      flex-shrink: 0;
+      padding: 0 18px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 14px;
+      font-weight: 600;
+    }
+
+    .modal-body {
+      flex: 1;
+      padding: 16px 18px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .modal-foot {
+      height: 56px;
+      flex-shrink: 0;
+      padding: 0 18px;
+      border-top: 1px solid var(--border);
+      background: var(--bg-sidebar);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    /* 托盘悬浮卡（固定宽度 310px） */
+    .tray-popover {
+      position: absolute;
+      top: 52px;
+      right: 18px;
+      width: 310px;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      box-shadow: var(--shadow-float);
+      padding: 12px;
+      display: none;
+      flex-direction: column;
+      gap: 10px;
+      z-index: 35;
+      font-size: 12px;
+    }
+    .tray-popover.open { display: flex; }
+
+    .diff-box {
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 10px;
+      background: var(--bg-subtle);
+      font-size: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    /* 图形化拓扑画布 */
+    .topo-canvas {
+      width: 100%;
+      height: 270px;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      position: relative;
+      overflow: hidden;
+    }
+
+    .res-bar-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .view { display: none; }
+    .view.active { display: flex; flex-direction: column; gap: 14px; }
+    .hidden { display: none !important; }
+
+    @media (max-width: 980px) {
+      .app-shell { height: auto; min-height: 760px; }
+      .app-body { grid-template-columns: 1fr; }
+      .sidebar { display: none; }
+      .grid-4, .grid-3, .grid-2, .spaces-layout, .browser-layout { grid-template-columns: 1fr; height: auto; }
+    }
+  </style>
+</head>
+<body data-theme="light">
+
+  <!-- 全局悬浮 Tooltip -->
+  <div class="global-tooltip" id="globalTooltip"></div>
+
+  <!-- 原型控制栏 -->
+  <div class="proto-toolbar">
+    <div class="proto-title">
+      <span>SyncCat 界面原型 v2</span>
+      <span class="proto-badge">视觉标准 & 布局优化版</span>
+    </div>
+    <div class="proto-controls">
+      <div class="segmented" id="platformSwitch">
+        <button class="active" data-platform="pc">PC 独立桌面端</button>
+        <button data-platform="web">HomeLab Web 端</button>
+      </div>
+      <button class="btn" id="btnDemoToast">演示浮动通知</button>
+      <button class="btn" id="btnToggleTray">托盘卡</button>
+      <button class="btn" id="btnOpenOnboard">OAuth 引导(S)</button>
+      <button class="btn" id="btnToggleTheme">深浅色切换</button>
+    </div>
+  </div>
+
+  <!-- 主应用窗口 -->
+  <div class="app-shell">
+    <!-- 固定悬浮 Toast 容器（不推挤任何 UI） -->
+    <div class="toast-stack" id="toastStack"></div>
+
+    <!-- 顶栏 -->
+    <header class="window-chrome">
+      <div class="chrome-left">
+        <div class="app-logo">SC</div>
+        <div class="app-name">
+          <span>SyncCat</span>
+          <span class="mode-pill" id="modeLabel">桌面端 · 单应用一体</span>
+        </div>
+      </div>
+
+      <div class="chrome-center">
+        <span><span class="status-dot dot-green"></span> 引擎静默运行</span>
+        <span>↑ <strong class="mono">4.2 MB/s</strong> &nbsp; ↓ <strong class="mono">18.6 MB/s</strong></span>
+        <span class="badge badge-blue">Tailnet · 3/4 在线</span>
+      </div>
+
+      <div class="chrome-right">
+        <button class="btn btn-sm btn-danger-soft" onclick="openConflictModal()">2 冲突</button>
+        <button class="btn btn-sm" id="btnPreSwitch">切换设备核验</button>
+        <div class="win-controls" id="winControls">
+          <button class="win-btn" title="最小化到托盘（释放 WebView）" onclick="toggleTray(true)">—</button>
+          <button class="win-btn" title="最大化">□</button>
+          <button class="win-btn" title="隐藏至托盘">✕</button>
+        </div>
+      </div>
+    </header>
+
+    <!-- 托盘悬浮卡 -->
+    <div class="tray-popover" id="trayPopover">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <strong>SyncCat 托盘</strong>
+        <span class="badge badge-green">已同步 · 42 MB</span>
+      </div>
+      <div style="color:var(--text-muted);font-size:11.5px;">
+        关闭主窗口已释放 WebView 进程，仅 Go 引擎与托盘常驻。
+      </div>
+      <div style="border-top:1px solid var(--border);padding-top:8px;display:flex;flex-direction:column;gap:6px;">
+        <div style="display:flex;justify-content:space-between;">
+          <span>最近完成：<strong>工作文档</strong></span>
+          <span style="color:var(--brand);cursor:pointer;" onclick="pushToast('已唤起系统资源管理器打开本地同步目录', 'success')">打开目录</span>
+        </div>
+        <div style="display:flex;justify-content:space-between;">
+          <span>HomeLab-Hub</span>
+          <span class="badge badge-blue">TS Direct · 18ms</span>
+        </div>
+      </div>
+      <div style="display:flex;gap:6px;padding-top:4px;">
+        <button class="btn btn-primary btn-sm" style="flex:1;" onclick="toggleTray(false)">打开主界面</button>
+        <button class="btn btn-sm" onclick="toggleTray(false);pushToast('已暂停全部同步任务', 'warn')">暂停同步</button>
+      </div>
+    </div>
+
+    <div class="app-body">
+      <!-- 左侧导航（按使用场景组织：核心场景 -> 设备与排障 -> 服务与系统） -->
+      <aside class="sidebar">
+        <div style="display:flex;flex-direction:column;gap:14px;">
+          <div>
+            <div class="nav-group-label">核心场景</div>
+            <div class="nav-list">
+              <button class="nav-item active" data-view="overview">
+                <span class="nav-item-left">总概览</span>
+                <span class="nav-count">正常</span>
+              </button>
+              <button class="nav-item" data-view="spaces">
+                <span class="nav-item-left">同步空间</span>
+                <span class="nav-count">4</span>
+              </button>
+              <button class="nav-item" data-view="netstatus">
+                <span class="nav-item-left">网络状态</span>
+                <span class="badge badge-green" style="font-size:10px;">拓扑图</span>
+              </button>
+              <button class="nav-item" data-view="files">
+                <span class="nav-item-left">内容浏览</span>
+                <span class="nav-count">空间内</span>
+              </button>
+            </div>
+          </div>
+
+          <div>
+            <div class="nav-group-label">设备与排障</div>
+            <div class="nav-list">
+              <button class="nav-item" data-view="devices">
+                <span class="nav-item-left">设备与策略</span>
+                <span class="nav-count">4</span>
+              </button>
+              <button class="nav-item" data-view="logs">
+                <span class="nav-item-left">日志与诊断</span>
+                <span class="nav-count warn">2</span>
+              </button>
+            </div>
+          </div>
+
+          <div>
+            <div class="nav-group-label">服务与系统</div>
+            <div class="nav-list">
+              <button class="nav-item" data-view="backup" id="navBackup">
+                <span class="nav-item-left">容灾与备份</span>
+                <span class="badge badge-purple" style="font-size:10px;">服务</span>
+              </button>
+              <button class="nav-item" data-view="extensions">
+                <span class="nav-item-left">拓展中心</span>
+                <span class="nav-count">预留</span>
+              </button>
+              <button class="nav-item" data-view="settings">
+                <span class="nav-item-left">系统设置</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="identity-box">
+          <div class="identity-row">
+            <strong id="nodeRoleTitle">本机：Office-PC-A</strong>
+            <span class="badge badge-green">在线</span>
+          </div>
+          <div class="identity-row" style="color:var(--text-muted);">
+            <span>tsnet 虚拟 IP</span>
+            <span class="mono">100.84.12.9</span>
+          </div>
+          <div class="identity-row" style="color:var(--text-muted);">
+            <span>官方软件隔离</span>
+            <span class="badge badge-gray" style="font-size:10px;">零冲突 <span class="tip-icon" data-tip="tsnet 运行在用户态并独立保存密钥，Syncthing 避开 8384/22000 默认端口，与系统已安装的官方软件互不冲突。">?</span></span>
+          </div>
+        </div>
+      </aside>
+
+      <main class="main-content">
+        <!-- 1. 总概览页（精简文字，固定高度结构） -->
+        <section class="view active" id="view-overview">
+          <div class="page-header">
+            <div class="page-title-wrap">
+              <h1 class="page-title">总概览</h1>
+              <span class="tip-icon" data-tip="汇总全网同步空间进度、当前最优路径及本机后台资源占用；临时告警统一走顶栏徽章与悬浮通知，不推挤页面。">?</span>
+            </div>
+            <div class="page-actions">
+              <button class="btn" onclick="switchView('spaces')">+ 添加同步空间</button>
+              <button class="btn btn-primary" onclick="openConflictModal()">处理冲突副本 (2)</button>
+            </div>
+          </div>
+
+          <div class="grid-4">
+            <div class="card">
+              <div class="kpi-label"><span>同步空间</span><span class="badge badge-green">正常</span></div>
+              <div class="kpi-value">4 个</div>
+              <div class="kpi-sub">48,320 文件 · 128.4 GB</div>
+            </div>
+            <div class="card">
+              <div class="kpi-label"><span>在线设备</span><span class="badge badge-blue">Tailnet</span></div>
+              <div class="kpi-value">3 / 4</div>
+              <div class="kpi-sub">2 桌面端 · 1 服务节点 · 1 原生</div>
+            </div>
+            <div class="card">
+              <div class="kpi-label"><span>当前实时吞吐</span><span class="badge badge-blue">TS Direct</span></div>
+              <div class="kpi-value">18.6 MB/s</div>
+              <div class="kpi-sub">直连 2 路 · 中继 1 路</div>
+            </div>
+            <div class="card">
+              <div class="kpi-label"><span>本机资源 (当前 / 24h均值)</span><span class="badge badge-gray">低占</span></div>
+              <div class="kpi-value">118 MB</div>
+              <div class="kpi-sub">CPU 2.4% (均值 1.8%) · 托盘 41 MB</div>
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <div class="card">
+              <div class="card-header">
+                <span class="card-title">重点同步空间</span>
+                <button class="btn btn-sm" onclick="switchView('spaces')">全部</button>
+              </div>
+              <div class="table-wrap">
+                <table>
+                  <thead><tr><th>空间</th><th>进度</th><th>状态</th><th>操作</th></tr></thead>
+                  <tbody>
+                    <tr>
+                      <td><strong>工作文档</strong><div class="kpi-sub mono">D:\Sync\WorkDocs</div></td>
+                      <td style="width:110px;"><div class="progress-track"><div class="progress-fill done" style="width:100%"></div></div></td>
+                      <td><span class="badge badge-green">已同步</span></td>
+                      <td><button class="btn btn-sm" onclick="switchView('files')">浏览</button></td>
+                    </tr>
+                    <tr>
+                      <td><strong>Eagle-设计素材库</strong><div class="kpi-sub mono">D:\Sync\Eagle.library</div></td>
+                      <td><div class="progress-track"><div class="progress-fill" style="width:94%"></div></div></td>
+                      <td><span class="badge badge-amber">94%</span></td>
+                      <td><button class="btn btn-sm" onclick="openConflictModal()">2 冲突</button></td>
+                    </tr>
+                    <tr>
+                      <td><strong>Obsidian-知识库</strong><div class="kpi-sub mono">D:\Sync\Vault</div></td>
+                      <td><div class="progress-track"><div class="progress-fill done" style="width:100%"></div></div></td>
+                      <td><span class="badge badge-green">就绪</span></td>
+                      <td><button class="btn btn-sm" onclick="switchView('spaces')">打开</button></td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <span class="card-title">节点路径简报</span>
+                <button class="btn btn-sm" onclick="switchView('netstatus')">图形化网络页</button>
+              </div>
+              <div class="table-wrap">
+                <table>
+                  <thead><tr><th>节点</th><th>当前路径</th><th>速率 / RTT</th></tr></thead>
+                  <tbody>
+                    <tr>
+                      <td><strong>HomeLab-Hub</strong> <span class="badge badge-purple">Docker</span></td>
+                      <td><span class="badge badge-blue">TS Direct</span></td>
+                      <td class="mono">24.5 MB/s · 18ms</td>
+                    </tr>
+                    <tr>
+                      <td><strong>Office-PC-B</strong></td>
+                      <td><span class="badge badge-green">物理直连 QUIC</span></td>
+                      <td class="mono">31.2 MB/s · 11ms</td>
+                    </tr>
+                    <tr>
+                      <td><strong>Old-NAS</strong> <span class="badge badge-gray">原生</span></td>
+                      <td><span class="badge badge-amber">TS DERP</span></td>
+                      <td class="mono">3.8 MB/s · 64ms</td>
+                    </tr>
+                    <tr>
+                      <td><strong>Mac-mini</strong></td>
+                      <td><span class="badge badge-gray">离线</span></td>
+                      <td class="mono">14:20</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <span class="card-title">最近文件去向</span>
+              <button class="btn btn-sm" onclick="switchView('logs')">完整流水</button>
+            </div>
+            <div class="file-row">
+              <div><strong>16:52</strong> &nbsp; <span class="badge badge-blue">本机修改</span> &nbsp; <code>/工作文档/Q4架构评审纪要.md</code> → <strong>HomeLab-Hub</strong>、<strong>Office-PC-B</strong></div>
+              <span class="kpi-sub mono">42 KB</span>
+            </div>
+            <div class="file-row">
+              <div><strong>16:38</strong> &nbsp; <span class="badge badge-amber">批量折叠</span> &nbsp; <code>/Eagle-设计素材库/images/</code> 新增 <strong>320 文件</strong>（Office-PC-B → 本机）</div>
+              <span class="kpi-sub mono">418 MB</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- 2. 同步空间管理页 -->
+        <section class="view" id="view-spaces">
+          <div class="page-header">
+            <div class="page-title-wrap">
+              <h1 class="page-title">同步空间</h1>
+              <span class="tip-icon" data-tip="仅管理已配置同步空间内的目录，不越权操作其他磁盘路径；沿用 Syncthing 原生监听与扫描触发时机，不做协同级文件锁。">?</span>
+            </div>
+            <div class="page-actions">
+              <button class="btn">+ 新建同步空间</button>
+              <button class="btn btn-primary" onclick="pushToast('已载入 Eagle / Obsidian 推荐资源库任务模板', 'info')">资源库模板</button>
+            </div>
+          </div>
+
+          <div class="spaces-layout">
+            <div style="display:flex;flex-direction:column;gap:10px;">
+              <div class="space-item active" onclick="selectSpace(this, '工作文档')">
+                <div style="display:flex;justify-content:space-between;align-items:center;"><strong>工作文档</strong><span class="badge badge-green">已同步</span></div>
+                <div class="kpi-sub mono">D:\Sync\WorkDocs</div>
+                <div class="progress-track"><div class="progress-fill done" style="width:100%"></div></div>
+                <div style="display:flex;justify-content:space-between;font-size:11.5px;color:var(--text-muted);"><span>30天阶梯版本</span><span>3 设备</span></div>
+              </div>
+              <div class="space-item" onclick="selectSpace(this, 'Eagle-设计素材库')">
+                <div style="display:flex;justify-content:space-between;align-items:center;"><strong>Eagle-设计素材库</strong><span class="badge badge-amber">94%</span></div>
+                <div class="kpi-sub mono">D:\Sync\Eagle.library</div>
+                <div class="progress-track"><div class="progress-fill" style="width:94%"></div></div>
+                <div style="display:flex;justify-content:space-between;font-size:11.5px;color:var(--text-muted);"><span>独立任务</span><span style="color:var(--red);">2 冲突</span></div>
+              </div>
+              <div class="space-item" onclick="selectSpace(this, 'Obsidian-知识库')">
+                <div style="display:flex;justify-content:space-between;align-items:center;"><strong>Obsidian-知识库</strong><span class="badge badge-green">就绪</span></div>
+                <div class="kpi-sub mono">D:\Sync\Vault</div>
+                <div class="progress-track"><div class="progress-fill done" style="width:100%"></div></div>
+                <div style="display:flex;justify-content:space-between;font-size:11.5px;color:var(--text-muted);"><span>保留隐藏目录</span><span>4 设备</span></div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <div class="card-title" id="selectedSpaceName">工作文档</div>
+                <div style="display:flex;gap:8px;">
+                  <button class="btn btn-sm" id="btnOpenLocalDir" onclick="pushToast('已打开本地目录 D:\\Sync\\WorkDocs', 'success')">打开本地目录</button>
+                  <button class="btn btn-sm" onclick="switchView('files')">内容浏览</button>
+                  <button class="btn btn-sm" onclick="pushToast('当前保留 12 个历史版本（30天阶梯）', 'info')">历史版本 (12)</button>
+                </div>
+              </div>
+
+              <div id="pcSpacePanel">
+                <div class="grid-3" style="margin-bottom:14px;">
+                  <div class="diff-box"><span class="kpi-sub">同步模式</span><strong>双向完整原始文件</strong></div>
+                  <div class="diff-box"><span class="kpi-sub">历史版本保留</span><strong>按时间保留 30 天</strong></div>
+                  <div class="diff-box"><span class="kpi-sub">触发时机</span><strong>实时监听 + 1h 扫描</strong></div>
+                </div>
+                <div style="font-size:12.5px;font-weight:600;margin-bottom:6px;">最近变动</div>
+                <div class="file-row"><span><code>方案评审/Q4架构纪要.md</code> · 本机修改 → HomeLab-Hub</span><span class="kpi-sub">刚刚</span></div>
+                <div class="file-row"><span><code>合同归档/合作协议_v2.pdf</code> · Office-PC-B 新增</span><span class="kpi-sub">2 小时前</span></div>
+              </div>
+
+              <div id="webSpacePanel" class="hidden">
+                <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 10px;background:var(--bg-subtle);border-radius:8px;margin-bottom:10px;font-size:12px;">
+                  <span><code>/同步空间/工作文档</code></span>
+                  <span class="badge badge-green">路径越界防护已启用</span>
+                </div>
+                <div class="file-row"><span>📁 <strong>项目归档/</strong></span><span class="kpi-sub">12 项</span></div>
+                <div class="file-row"><span>📄 <strong>Q4架构评审纪要.md</strong></span><button class="btn btn-sm" onclick="switchView('files')">去浏览/编辑</button></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 3. 独立内容浏览页 -->
+        <section class="view" id="view-files">
+          <div class="page-header">
+            <div class="page-title-wrap">
+              <h1 class="page-title">内容浏览</h1>
+              <span class="tip-icon" data-tip="仅限浏览已配置同步空间内的文件。支持图片只读预览以及 Markdown/纯文本轻量编辑保存；为控制研发成本与保护原图哈希，不内置重型图片编辑。">?</span>
+            </div>
+            <div class="page-actions">
+              <span class="badge badge-green">空间路径隔离</span>
+              <button class="btn" onclick="pushToast('已打开系统文件管理器定位至当前同步空间', 'success')">系统目录打开</button>
+            </div>
+          </div>
+
+          <div class="browser-layout">
+            <div class="card" style="padding:10px;">
+              <div class="nav-group-label" style="padding:4px 6px 8px;">同步空间</div>
+              <button class="tree-btn active" onclick="selectBrowserSpace(this, '工作文档')"><span>📁 工作文档</span><span class="kpi-sub">3</span></button>
+              <button class="tree-btn" onclick="selectBrowserSpace(this, 'Obsidian-知识库')"><span>📁 Obsidian-知识库</span><span class="kpi-sub">842</span></button>
+              <button class="tree-btn" onclick="selectBrowserSpace(this, 'Eagle-设计素材库')"><span>📁 Eagle-设计素材库</span><span class="kpi-sub">4.7w</span></button>
+            </div>
+
+            <div class="card" style="padding:12px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;padding-bottom:8px;border-bottom:1px solid var(--border);font-size:12px;">
+                <span id="browserBreadcrumb"><code>/同步空间/工作文档</code></span>
+                <input class="input-box" style="width:170px;padding:4px 8px;" placeholder="过滤当前空间..." />
+              </div>
+              <div class="file-row" style="cursor:pointer;" onclick="previewFile('md')">
+                <span>📝 <strong>Q4架构评审纪要.md</strong> <span class="badge badge-blue">轻编辑</span></span>
+                <span class="kpi-sub mono">42 KB</span>
+              </div>
+              <div class="file-row" style="cursor:pointer;" onclick="previewFile('img')">
+                <span>🖼️ <strong>UI主视觉概念图.png</strong> <span class="badge badge-green">预览</span></span>
+                <span class="kpi-sub mono">1.8 MB</span>
+              </div>
+              <div class="file-row" style="cursor:pointer;" onclick="previewFile('pdf')">
+                <span>📕 <strong>合作协议_v2.pdf</strong> <span class="badge badge-gray">下载</span></span>
+                <span class="kpi-sub mono">2.4 MB</span>
+              </div>
+              <div class="file-row"><span>📁 <strong>历史方案归档/</strong></span><span class="kpi-sub">6 项</span></div>
+            </div>
+
+            <div class="card" style="display:flex;flex-direction:column;gap:10px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;">
+                <strong id="previewTitle" style="font-size:13px;">Q4架构评审纪要.md</strong>
+                <button class="btn btn-sm" onclick="pushToast('已调用本机默认关联应用打开文件', 'info')">系统打开</button>
+              </div>
+              <div id="previewTextWrap" style="display:flex;flex-direction:column;gap:8px;flex:1;">
+                <textarea class="editor-area" id="mdEditor"># SyncCat M0 设计要点
+
+1. PC 与 Docker Web 共用核心界面布局。
+2. 仅管理同步空间内的文件，保持原始目录结构。
+3. 文本改动保存后即由 Syncthing 自动增量同步。</textarea>
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-top:auto;">
+                  <span class="kpi-sub">UTF-8</span>
+                  <button class="btn btn-primary btn-sm" onclick="pushToast('已保存文本改动，Syncthing 将自动同步至在线节点', 'success')">保存改动</button>
+                </div>
+              </div>
+              <div id="previewImgWrap" class="hidden" style="display:flex;flex-direction:column;gap:10px;">
+                <div style="height:240px;border-radius:8px;border:1px dashed var(--border-strong);background:var(--bg-subtle);display:grid;place-items:center;text-align:center;">
+                  <div>
+                    <div style="font-size:28px;margin-bottom:4px;">🖼️</div>
+                    <strong style="font-size:12.5px;">图片只读预览 (1920×1080)</strong>
+                  </div>
+                </div>
+                <button class="btn btn-sm" onclick="pushToast('已唤起系统默认图片软件编辑原图', 'info')">用本机默认软件编辑</button>
+              </div>
+              <div id="previewOtherWrap" class="hidden diff-box">
+                <strong>合作协议_v2.pdf</strong>
+                <span class="kpi-sub">2.4 MB · 3 台设备已同步</span>
+                <button class="btn btn-primary btn-sm" onclick="pushToast('已开始下载合作协议_v2.pdf', 'success')">下载文件</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 4. 新增：图形化网络状态预览页（与“管理”彻底分开） -->
+        <section class="view" id="view-netstatus">
+          <div class="page-header">
+            <div class="page-title-wrap">
+              <h1 class="page-title">网络状态预览</h1>
+              <span class="tip-icon" data-tip="纯图形化可观测视图，区分物理直连、TS Direct 与中继（DERP/ST Relay），避免把虚拟网卡连接误判为物理直连。修改策略与冻结操作请前往“设备管理与策略”。">?</span>
+            </div>
+            <div class="page-actions">
+              <span class="badge badge-green">物理直连 ×1</span>
+              <span class="badge badge-blue">TS Direct ×1</span>
+              <span class="badge badge-amber">DERP 中继 ×1</span>
+              <button class="btn btn-sm" onclick="switchView('devices')">去管理设备/策略 →</button>
+            </div>
+          </div>
+
+          <!-- 图形化 SVG 拓扑图 -->
+          <div class="card">
+            <div class="card-header">
+              <span class="card-title">实时节点连通拓扑图 <span class="tip-icon" data-tip="绿线=物理直连 QUIC/TCP；蓝线=Tailscale Direct P2P穿透；橙虚线=DERP/ST 中继转发；灰点线=离线。">?</span></span>
+              <span class="kpi-sub">点击或悬停连线查看详细延迟与速率</span>
+            </div>
+            <div class="topo-canvas">
+              <svg viewBox="0 0 880 260" width="100%" height="100%" style="display:block;">
+                <!-- 连线 -->
+                <line x1="210" y1="130" x2="490" y2="62" stroke="#3b82f6" stroke-width="2.5" />
+                <line x1="210" y1="130" x2="490" y2="198" stroke="#10b981" stroke-width="2.5" />
+                <line x1="210" y1="130" x2="730" y2="95" stroke="#f59e0b" stroke-width="2" stroke-dasharray="6 5" />
+                <line x1="210" y1="130" x2="730" y2="205" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="3 4" />
+
+                <!-- 链路标签胶囊 -->
+                <g transform="translate(310, 76)">
+                  <rect width="128" height="22" rx="11" fill="#eff6ff" stroke="#93c5fd" />
+                  <text x="64" y="15" text-anchor="middle" font-size="11" font-weight="600" fill="#1d4ed8">TS Direct · 24.5 MB/s</text>
+                </g>
+                <g transform="translate(302, 165)">
+                  <rect width="136" height="22" rx="11" fill="#ecfdf5" stroke="#6ee7b7" />
+                  <text x="68" y="15" text-anchor="middle" font-size="11" font-weight="600" fill="#047857">物理直连 · 31.2 MB/s</text>
+                </g>
+                <g transform="translate(500, 102)">
+                  <rect width="132" height="22" rx="11" fill="#fffbeb" stroke="#fcd34d" />
+                  <text x="66" y="15" text-anchor="middle" font-size="11" font-weight="600" fill="#b45309">DERP 中继 · 3.8 MB/s</text>
+                </g>
+
+                <!-- 本机中心节点 -->
+                <g transform="translate(65, 96)">
+                  <rect width="150" height="68" rx="12" fill="#ffffff" stroke="#2563eb" stroke-width="2" />
+                  <circle cx="18" cy="22" r="5" fill="#10b981" />
+                  <text x="30" y="26" font-size="13" font-weight="700" fill="#0f172a">Office-PC-A</text>
+                  <text x="16" y="46" font-size="11" fill="#64748b">本机 · 100.84.12.9</text>
+                </g>
+
+                <!-- 远程节点 -->
+                <g transform="translate(490, 32)">
+                  <rect width="160" height="58" rx="10" fill="#ffffff" stroke="#7c3aed" stroke-width="1.5" />
+                  <text x="14" y="24" font-size="12.5" font-weight="700" fill="#0f172a">HomeLab-Hub</text>
+                  <text x="14" y="43" font-size="11" fill="#64748b">Docker 服务节点 · 18ms</text>
+                </g>
+
+                <g transform="translate(490, 168)">
+                  <rect width="160" height="58" rx="10" fill="#ffffff" stroke="#10b981" stroke-width="1.5" />
+                  <text x="14" y="24" font-size="12.5" font-weight="700" fill="#0f172a">Office-PC-B</text>
+                  <text x="14" y="43" font-size="11" fill="#64748b">联通办公端 · 11ms</text>
+                </g>
+
+                <g transform="translate(710, 66)">
+                  <rect width="142" height="56" rx="10" fill="#ffffff" stroke="#f59e0b" stroke-width="1.5" />
+                  <text x="12" y="24" font-size="12" font-weight="700" fill="#0f172a">Old-NAS</text>
+                  <text x="12" y="42" font-size="10.5" fill="#64748b">无Docker原生 · 64ms</text>
+                </g>
+
+                <g transform="translate(710, 176)" opacity="0.65">
+                  <rect width="142" height="56" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5" />
+                  <text x="12" y="24" font-size="12" font-weight="700" fill="#475569">Mac-mini</text>
+                  <text x="12" y="42" font-size="10.5" fill="#64748b">离线 · 上次 14:20</text>
+                </g>
+              </svg>
+            </div>
+          </div>
+
+          <!-- 吞吐波动图 & 路径延迟分布 -->
+          <div class="grid-2">
+            <div class="card">
+              <div class="card-header">
+                <span class="card-title">近 1 小时实时传输速率趋势</span>
+                <span class="mono kpi-sub">峰值 34.8 MB/s · 均值 16.2 MB/s</span>
+              </div>
+              <svg viewBox="0 0 440 110" width="100%" height="110">
+                <polyline fill="rgba(37, 99, 235, 0.12)" stroke="none" points="0,95 40,80 90,82 140,40 190,55 240,20 290,46 340,34 390,48 440,30 440,105 0,105" />
+                <polyline fill="none" stroke="#2563eb" stroke-width="2" points="0,95 40,80 90,82 140,40 190,55 240,20 290,46 340,34 390,48 440,30" />
+                <polyline fill="none" stroke="#10b981" stroke-width="1.8" stroke-dasharray="4 3" points="0,98 40,94 90,90 140,85 190,86 240,70 290,74 340,78 390,75 440,72" />
+              </svg>
+              <div style="display:flex;gap:14px;font-size:11.5px;color:var(--text-muted);margin-top:4px;">
+                <span><span class="status-dot dot-blue"></span> 下行同步速率</span>
+                <span><span class="status-dot dot-green"></span> 上行推送速率</span>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <span class="card-title">三网路径健康度与中继占比</span>
+                <span class="badge badge-green">直连率 78%</span>
+              </div>
+              <div style="display:flex;flex-direction:column;gap:10px;font-size:12px;">
+                <div>
+                  <div style="display:flex;justify-content:space-between;margin-bottom:4px;"><span>物理直连 + TS Direct</span><strong class="mono">78%</strong></div>
+                  <div class="progress-track"><div class="progress-fill done" style="width:78%"></div></div>
+                </div>
+                <div>
+                  <div style="display:flex;justify-content:space-between;margin-bottom:4px;"><span>TS DERP / Syncthing Relay</span><strong class="mono">22%</strong></div>
+                  <div class="progress-track"><div class="progress-fill" style="width:22%;background:var(--amber);"></div></div>
+                </div>
+                <div class="kpi-sub">最近 24h 路径切换：2 次（均在 1.2s 内恢复）</div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 5. 设备管理与策略页（专注管理操作 + 本机资源消耗监控） -->
+        <section class="view" id="view-devices">
+          <div class="page-header">
+            <div class="page-title-wrap">
+              <h1 class="page-title">设备管理与网络策略</h1>
+              <span class="tip-icon" data-tip="集中执行设备配对、冻结/解冻（需安全口令）、内存流测速及路由策略切换；实时监控本机 CPU/内存当前值与阶段均值。">?</span>
+            </div>
+            <div class="page-actions">
+              <button class="btn" onclick="pushToast('已生成本机配对码与设备 ID', 'info')">+ 配对 SyncCat 设备</button>
+              <button class="btn" onclick="pushToast('可填入无 Docker 原生 ST 地址与 API Key', 'info')">+ 接入原生 ST</button>
+            </div>
+          </div>
+
+          <!-- 本机资源消耗卡（当前实时 + 阶段均值） -->
+          <div class="card">
+            <div class="card-header">
+              <span class="card-title">本机资源消耗（实时 vs 24h 阶段均值） <span class="tip-icon" data-tip="持续关注常驻后台资源占用；关闭主窗口最小化至托盘可自动销毁 WebView，将内存压至 ~41 MB。">?</span></span>
+              <span class="badge badge-green">后台状态：健康</span>
+            </div>
+            <div class="grid-3">
+              <div class="diff-box res-bar-wrap">
+                <div style="display:flex;justify-content:space-between;"><span>CPU 占用</span><strong class="mono">2.4% <span class="kpi-sub">/ 均值 1.8%</span></strong></div>
+                <div class="progress-track"><div class="progress-fill done" style="width:14%"></div></div>
+                <span class="kpi-sub">窗口开启态 · 托盘待机均值 0.3%</span>
+              </div>
+              <div class="diff-box res-bar-wrap">
+                <div style="display:flex;justify-content:space-between;"><span>内存占用 (全组件)</span><strong class="mono">118 MB <span class="kpi-sub">/ 均值 49 MB</span></strong></div>
+                <div class="progress-track"><div class="progress-fill" style="width:32%"></div></div>
+                <span class="kpi-sub">Go+tsnet 24MB · ST 17MB · WebView 77MB</span>
+              </div>
+              <div class="diff-box res-bar-wrap">
+                <div style="display:flex;justify-content:space-between;"><span>磁盘扫描与 I/O</span><strong class="mono">12.4 MB/s <span class="kpi-sub">/ 均值 3.2 MB/s</span></strong></div>
+                <div class="progress-track"><div class="progress-fill" style="width:20%"></div></div>
+                <span class="kpi-sub">Eagle 监听合并延迟：10s</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <div class="card">
+              <div class="card-header">
+                <span class="card-title">路由策略（手动可控）</span>
+                <span class="badge badge-blue">NetworkProvider 已解耦</span>
+              </div>
+              <div class="segmented" style="width:100%;display:grid;grid-template-columns:repeat(3,1fr);margin-bottom:10px;" id="netModeSeg">
+                <button data-mode="native">原生优先</button>
+                <button class="active" data-mode="ts">Tailscale 优先</button>
+                <button data-mode="ts-only">仅 Tailscale</button>
+              </div>
+              <div class="switch-row"><span>连入计费热点网络自动暂停</span><input type="checkbox" checked /></div>
+              <div class="switch-row"><span>使用电池且电量 &lt; 20% 自动暂停</span><input type="checkbox" checked /></div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <span class="card-title">Tailscale 组网身份</span>
+                <span class="badge badge-green">OAuth 已授权</span>
+              </div>
+              <div class="identity-row" style="padding:5px 0;"><span>Tailnet 账号</span><strong>Tailscale 官方</strong></div>
+              <div class="identity-row" style="padding:5px 0;"><span>虚拟 IP (tsnet)</span><strong class="mono">100.84.12.9</strong></div>
+              <div class="identity-row" style="padding:5px 0;"><span>设备冻结口令</span><span class="badge badge-blue">已启用保护</span></div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <span class="card-title">远程设备管理与测速 <span class="tip-icon" data-tip="冻结某设备会立即暂停本机与该设备的数据同步（需安全口令验证）；主动测速采用内存字节流，不写磁盘。">?</span></span>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>设备</th><th>状态 / 接入</th><th>真实路径</th><th>速率档案</th><th>管理操作</th></tr></thead>
+                <tbody>
+                  <tr>
+                    <td><strong>HomeLab-Hub</strong><div class="kpi-sub mono">100.84.12.2</div></td>
+                    <td><span class="badge badge-purple" id="dev-status-homelab">正常 · Docker 服务</span></td>
+                    <td><span class="badge badge-blue">TS Direct</span></td>
+                    <td class="mono" id="speed-homelab">均值 21.4 · 峰值 28.0 MB/s</td>
+                    <td style="display:flex;gap:6px;">
+                      <button class="btn btn-sm btn-primary" onclick="runSpeedTest('homelab')">内存测速</button>
+                      <button class="btn btn-sm btn-danger-soft" id="btn-freeze-homelab" onclick="openAuthModal('homelab', 'HomeLab-Hub')">冻结同步</button>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td><strong>Office-PC-B</strong><div class="kpi-sub mono">100.84.12.15</div></td>
+                    <td><span class="badge badge-green" id="dev-status-pcb">正常 · 桌面端</span></td>
+                    <td><span class="badge badge-green">物理直连</span></td>
+                    <td class="mono" id="speed-pcb">均值 29.0 · 峰值 34.8 MB/s</td>
+                    <td style="display:flex;gap:6px;">
+                      <button class="btn btn-sm btn-primary" onclick="runSpeedTest('pcb')">内存测速</button>
+                      <button class="btn btn-sm btn-danger-soft" id="btn-freeze-pcb" onclick="openAuthModal('pcb', 'Office-PC-B')">冻结同步</button>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td><strong>Old-NAS</strong><div class="kpi-sub mono">100.84.12.31</div></td>
+                    <td><span class="badge badge-gray" id="dev-status-nas">正常 · 原生 ST</span></td>
+                    <td><span class="badge badge-amber">DERP 中继</span></td>
+                    <td class="mono">被动 3.8 MB/s</td>
+                    <td><button class="btn btn-sm btn-danger-soft" id="btn-freeze-nas" onclick="openAuthModal('nas', 'Old-NAS')">冻结同步</button></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- 6. 日志与诊断页 -->
+        <section class="view" id="view-logs">
+          <div class="page-header">
+            <div class="page-title-wrap">
+              <h1 class="page-title">日志与诊断</h1>
+              <span class="tip-icon" data-tip="用户流水采用 SQLite 聚合防刷屏，AI 诊断日志采用脱敏 JSONL 记录底层状态跃迁；两者均按天数与体积双上限滚动淘汰。">?</span>
+            </div>
+            <div class="page-actions">
+              <div class="segmented" id="logTabSwitch">
+                <button class="active" data-log="user">用户活动流水</button>
+                <button data-log="ai">AI 诊断日志 (JSONL)</button>
+              </div>
+              <button class="btn btn-primary" onclick="pushToast('已导出近 24h 脱敏诊断包（含 JSONL 与网络状态快照）', 'success')">导出 AI 诊断包</button>
+            </div>
+          </div>
+
+          <div class="card" id="logUserPanel">
+            <div class="card-header">
+              <span class="card-title">文件活动与去向流水</span>
+              <span class="badge badge-gray">30 天 / 12.4 MB (上限 50 MB)</span>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>时间</th><th>操作</th><th>文件 / 聚合摘要</th><th>去向</th></tr></thead>
+                <tbody>
+                  <tr><td class="mono">16:52:10</td><td><span class="badge badge-blue">本机修改</span></td><td><code>/工作文档/Q4架构评审纪要.md</code></td><td>→ HomeLab-Hub、Office-PC-B</td></tr>
+                  <tr><td class="mono">16:38:04</td><td><span class="badge badge-amber">批量折叠</span></td><td>Office-PC-B 新增 <strong>320 文件</strong>于 <code>/Eagle库/images/</code></td><td>→ 已落盘本机</td></tr>
+                  <tr><td class="mono">15:40:22</td><td><span class="badge badge-gray">版本保留</span></td><td><code>/Obsidian-知识库/周报.md</code></td><td>→ <code>.stversions</code></td></tr>
+                  <tr><td class="mono">14:15:09</td><td><span class="badge badge-red">冲突产生</span></td><td><code>/Eagle-设计素材库/metadata.json</code></td><td>→ 待解决</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="card hidden" id="logAiPanel">
+            <div class="card-header">
+              <span class="card-title">底层诊断流（脱敏 JSONL）</span>
+              <span class="badge badge-gray">20MB × 5 · 14天滚动</span>
+            </div>
+            <div class="jsonl-box">
+              <div>{<span class="jsonl-key">"ts"</span>:<span class="jsonl-str">"2026-12-01T16:52:08Z"</span>,<span class="jsonl-key">"mod"</span>:<span class="jsonl-str">"tsnet_net"</span>,<span class="jsonl-key">"event"</span>:<span class="jsonl-str">"path_upgrade"</span>,<span class="jsonl-key">"peer"</span>:<span class="jsonl-str">"homelab-hub"</span>,<span class="jsonl-key">"to"</span>:<span class="jsonl-str">"Direct"</span>,<span class="jsonl-key">"rtt_ms"</span>:<span class="jsonl-num">18</span>}</div>
+              <div>{<span class="jsonl-key">"ts"</span>:<span class="jsonl-str">"2026-12-01T16:52:10Z"</span>,<span class="jsonl-key">"mod"</span>:<span class="jsonl-str">"syncthing_engine"</span>,<span class="jsonl-key">"event"</span>:<span class="jsonl-str">"ItemFinished"</span>,<span class="jsonl-key">"folder"</span>:<span class="jsonl-str">"work-docs"</span>,<span class="jsonl-key">"st_ver"</span>:<span class="jsonl-str">"v2.0.x"</span>}</div>
+              <div>{<span class="jsonl-key">"ts"</span>:<span class="jsonl-str">"2026-12-01T16:55:00Z"</span>,<span class="jsonl-key">"mod"</span>:<span class="jsonl-str">"agent_lifecycle"</span>,<span class="jsonl-key">"event"</span>:<span class="jsonl-str">"webview_released"</span>,<span class="jsonl-key">"idle_mem_mb"</span>:<span class="jsonl-num">41</span>,<span class="jsonl-key">"token"</span>:<span class="jsonl-str">"[REDACTED]"</span>}</div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 7. 容灾与备份 -->
+        <section class="view" id="view-backup">
+          <div class="page-header">
+            <div class="page-title-wrap">
+              <h1 class="page-title">容灾与独立备份</h1>
+              <span class="tip-icon" data-tip="仅在 HomeLab Docker 服务节点运行，普通 PC 端不承担重型冷备任务；备份目标严禁加入普通双向同步。">?</span>
+            </div>
+            <div class="page-actions">
+              <button class="btn btn-primary" onclick="pushToast('已触发 HomeLab 独立冷备快照任务', 'success')">立即执行冷备</button>
+            </div>
+          </div>
+          <div class="grid-2">
+            <div class="card">
+              <div class="card-header"><span class="card-title">Restic / Rclone 冷备</span><span class="badge badge-purple">仅服务节点</span></div>
+              <div class="diff-box">
+                <div>源：HomeLab 稳定同步副本</div>
+                <div>目标：S3 / 独立 WebDAV（与同步严格隔离）</div>
+                <div>上次成功：今天 03:00（每日7 / 每周4 / 每月6）</div>
+              </div>
+            </div>
+            <div class="card">
+              <div class="card-header"><span class="card-title">去中心化剥离保障</span><span class="badge badge-green">无单点阻断</span></div>
+              <div class="kpi-sub" style="line-height:1.6;">服务节点离线或关闭服务能力时，办公 PC 间 P2P 同步照常进行。</div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 8. 拓展中心 -->
+        <section class="view" id="view-extensions">
+          <div class="page-header">
+            <div class="page-title-wrap">
+              <h1 class="page-title">拓展中心</h1>
+              <span class="tip-icon" data-tip="未启用的拓展模块不加载、不常驻内存，按阶段逐步开放。">?</span>
+            </div>
+          </div>
+          <div class="grid-2">
+            <div class="card">
+              <div class="card-header"><span class="card-title">S3 / 对象存储同步</span><span class="badge badge-purple">M3+ 预留</span></div>
+              <div class="kpi-sub" style="margin-bottom:10px;">基于 Rclone 实现同步空间到 OSS/S3/R2 定时镜像或增量同步。</div>
+              <div style="display:flex;justify-content:space-between;align-items:center;"><span class="kpi-sub">内存：0 MB</span><button class="btn btn-sm" onclick="pushToast('S3 同步将在 M3+ 服务节点开放配置', 'info')">查看规划</button></div>
+            </div>
+            <div class="card">
+              <div class="card-header"><span class="card-title">原生 ST 状态接入 (API Key)</span><span class="badge badge-gray">无 Docker 备选</span></div>
+              <div class="kpi-sub" style="margin-bottom:10px;">通过 REST API 接入老旧无 Docker NAS 的同步状态。</div>
+              <div style="display:flex;justify-content:space-between;align-items:center;"><span class="kpi-sub">已接入 1 台</span><button class="btn btn-sm" onclick="pushToast('管理外部原生 Syncthing API Key', 'info')">管理</button></div>
+            </div>
+            <div class="card">
+              <div class="card-header"><span class="card-title">私有 DERP / 中继优化</span><span class="badge badge-gray">待 P0 实测</span></div>
+              <div class="kpi-sub" style="margin-bottom:10px;">依托解耦的 NetworkProvider 接入自建中继或穿透优化。</div>
+              <div style="display:flex;justify-content:space-between;align-items:center;"><span class="kpi-sub">使用官方默认</span><button class="btn btn-sm" disabled>规划中</button></div>
+            </div>
+            <div class="card">
+              <div class="card-header"><span class="card-title">MCP AI 接口 & 全文检索</span><span class="badge badge-gray">远期拓展</span></div>
+              <div class="kpi-sub" style="margin-bottom:10px;">服务节点开放只读 MCP 状态查询与同步空间内容检索。</div>
+              <div style="display:flex;justify-content:space-between;align-items:center;"><span class="kpi-sub">内存：0 MB</span><button class="btn btn-sm" disabled>规划中</button></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 9. 系统设置 -->
+        <section class="view" id="view-settings">
+          <div class="page-header">
+            <div class="page-title-wrap">
+              <h1 class="page-title">系统设置</h1>
+              <span class="tip-icon" data-tip="集中配置后台资源节流、同步体验、安全口令、双限日志及卸载策略。">?</span>
+            </div>
+            <div class="page-actions">
+              <div class="segmented" id="settingsTabSwitch">
+                <button class="active" data-stab="general">常规与资源</button>
+                <button data-stab="sync">同步与体验</button>
+                <button data-stab="security">安全与日志</button>
+                <button data-stab="about">引擎与关于</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid-2" id="stab-general">
+            <div class="card">
+              <div class="card-header"><span class="card-title">启动与低内存红线</span><span class="badge badge-green">已省内存</span></div>
+              <div class="switch-row"><span>开机静默自启（绝不弹终端黑框）</span><input type="checkbox" checked /></div>
+              <div class="switch-row"><span>关闭主窗口释放 WebView 渲染进程</span><input type="checkbox" checked /></div>
+              <div class="switch-row"><span>托盘多态指示（正常/同步/冲突/离线）</span><input type="checkbox" checked /></div>
+              <div class="switch-row"><span>主题模式</span>
+                <select class="input-box" style="width:130px;" onchange="document.body.setAttribute('data-theme', this.value)">
+                  <option value="light">浅色</option>
+                  <option value="dark">深色</option>
+                </select>
+              </div>
+            </div>
+            <div class="card">
+              <div class="card-header"><span class="card-title">带宽与扫描节流</span></div>
+              <div class="switch-row"><span>上传限速 (KB/s，0 不限)</span><input class="input-box mono" style="width:100px;" value="0" /></div>
+              <div class="switch-row"><span>下载限速 (KB/s，0 不限)</span><input class="input-box mono" style="width:100px;" value="0" /></div>
+              <div class="switch-row"><span>小文件监听合并延迟 (秒)</span><input class="input-box mono" style="width:100px;" value="10" /></div>
+              <div class="switch-row"><span>热点 / 低电量自动暂停</span><input type="checkbox" checked /></div>
+            </div>
+          </div>
+
+          <div class="grid-2 hidden" id="stab-sync">
+            <div class="card">
+              <div class="card-header"><span class="card-title">版本保留与内容编辑</span></div>
+              <div class="switch-row"><span>默认历史版本保留</span>
+                <select class="input-box" style="width:155px;"><option>按时间阶梯 (30天)</option><option>最近 10 个版本</option></select>
+              </div>
+              <div class="switch-row"><span>冲突产生时弹出系统通知</span><input type="checkbox" checked /></div>
+              <div class="switch-row"><span>允许在内容浏览页轻编辑文本/MD</span><input type="checkbox" checked /></div>
+            </div>
+            <div class="card">
+              <div class="card-header"><span class="card-title">资源库辅助保护</span></div>
+              <div class="switch-row"><span>顶栏显示“切换设备核验”快捷按钮</span><input type="checkbox" checked /></div>
+              <div class="switch-row"><span>单次删除超 50 文件风险提示</span><input type="checkbox" checked /></div>
+              <div class="switch-row"><span>完整保留 Eagle / Obsidian 隐藏目录</span><input type="checkbox" checked /></div>
+            </div>
+          </div>
+
+          <div class="grid-2 hidden" id="stab-security">
+            <div class="card">
+              <div class="card-header"><span class="card-title">设备冻结与访问安全</span></div>
+              <div class="switch-row"><span>冻结/解冻设备验证安全口令</span><input type="checkbox" checked /></div>
+              <div class="switch-row"><span>安全口令（演示默认 1234）</span><button class="btn btn-sm" onclick="pushToast('支持设置 PIN 码或绑定系统生物识别', 'info')">修改口令</button></div>
+              <div class="switch-row"><span>Web 端强制独立认证与防越界</span><input type="checkbox" checked /></div>
+            </div>
+            <div class="card">
+              <div class="card-header"><span class="card-title">双限滚动日志参数</span></div>
+              <div class="switch-row"><span>用户流水上限</span><span class="mono">30 天 / 50 MB</span></div>
+              <div class="switch-row"><span>批量变更折叠阈值</span><span class="mono">10s 内 &gt; 20 条</span></div>
+              <div class="switch-row"><span>AI JSONL 诊断上限</span><span class="mono">14 天 / 20MB×5</span></div>
+            </div>
+          </div>
+
+          <div class="grid-2 hidden" id="stab-about">
+            <div class="card">
+              <div class="card-header"><span class="card-title">版本绑定元数据</span></div>
+              <div class="switch-row"><span>SyncCat 版本</span><strong class="mono">v0.0.0-m0</strong></div>
+              <div class="switch-row"><span>内置官方引擎</span><strong class="mono">Syncthing v2.0+</strong></div>
+              <div class="switch-row"><span>底层排障入口</span><button class="btn btn-sm" onclick="pushToast('已打开隔离端口上的原生 Syncthing 界面', 'info')">打开原生 GUI</button></div>
+            </div>
+            <div class="card">
+              <div class="card-header"><span class="card-title">卸载与许可说明</span></div>
+              <div class="kpi-sub" style="line-height:1.7;">
+                • 同步引擎基于 <strong>MPL-2.0</strong> 许可。<br/>
+                • 卸载时<strong>绝对保留本地同步文件</strong>，配置可自由选择保留或清除。
+              </div>
+              <div style="margin-top:12px;"><button class="btn btn-sm" onclick="pushToast('已导出 SyncCat 配置快照 JSON', 'success')">导出配置快照</button></div>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <!-- ============================================================
+         三档统一尺寸弹窗演示（S=420x270, M=560x390, L=780x500）
+         ============================================================ -->
+    <!-- L 档：冲突对比解决器 (780x500) -->
+    <div class="modal-backdrop" id="conflictModal">
+      <div class="modal-std modal-l">
+        <div class="modal-head">
+          <span>冲突文件对比解决器 (L档固定尺寸 780×500)</span>
+          <button class="btn btn-sm" onclick="closeModals()">关闭</button>
+        </div>
+        <div class="modal-body">
+          <div class="kpi-sub">目标文件：<code>/Eagle-设计素材库/metadata.json</code> · 共 2 个待处理冲突</div>
+          <div class="grid-2" style="flex:1;">
+            <div class="diff-box">
+              <div style="display:flex;justify-content:space-between;"><strong>本机版本</strong><span class="badge badge-blue">Office-PC-A</span></div>
+              <div class="kpi-sub mono">14:14:50 · 12.4 KB</div>
+              <pre class="mono" style="font-size:11.5px;flex:1;white-space:pre-wrap;">"tags": ["UI设计", "待归档"],
+"rating": 4</pre>
+            </div>
+            <div class="diff-box">
+              <div style="display:flex;justify-content:space-between;"><strong>远程冲突副本</strong><span class="badge badge-amber">Office-PC-B</span></div>
+              <div class="kpi-sub mono">14:15:02 · 12.6 KB</div>
+              <pre class="mono" style="font-size:11.5px;flex:1;white-space:pre-wrap;">"tags": ["UI设计", "已定稿", "桌面端"],
+"rating": 5</pre>
+            </div>
+          </div>
+        </div>
+        <div class="modal-foot">
+          <button class="btn btn-sm" onclick="closeModals()">暂存两者稍后处理</button>
+          <div style="display:flex;gap:8px;">
+            <button class="btn btn-sm" onclick="closeModals();pushToast('已保留远程新版并将本机旧版移入历史版本', 'success')">保留远程新版</button>
+            <button class="btn btn-primary btn-sm" onclick="closeModals();pushToast('已保留本机版本并清理冲突副本', 'success')">保留本机版本</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- S 档：首次 OAuth 引导 (420x270) -->
+    <div class="modal-backdrop" id="onboardModal">
+      <div class="modal-std modal-s">
+        <div class="modal-head">
+          <span>单应用登录引导 (S档 420×270)</span>
+          <button class="btn btn-sm" onclick="closeModals()">关闭</button>
+        </div>
+        <div class="modal-body">
+          <div class="kpi-sub" style="line-height:1.55;">
+            通过 Tailscale 官方 OAuth 完成一次登录，SyncCat 将自动在用户态加入专属网络，与系统已有软件零冲突。
+          </div>
+          <div class="diff-box">
+            <div>1. 官方 OAuth 授权 &nbsp; 2. 静默拉起引擎 &nbsp; 3. 添加目录</div>
+          </div>
+        </div>
+        <div class="modal-foot">
+          <button class="btn btn-sm" onclick="closeModals()">仅原生跳过</button>
+          <button class="btn btn-primary btn-sm" onclick="closeModals();pushToast('已完成 Tailscale OAuth 登录并上线', 'success')">一键登录 Tailscale</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- S 档：冻结/解冻设备身份验证 (420x270) -->
+    <div class="modal-backdrop" id="authModal">
+      <div class="modal-std modal-s">
+        <div class="modal-head">
+          <span id="authModalTitle">安全验证 (S档 420×270)</span>
+          <button class="btn btn-sm" onclick="closeModals()">取消</button>
+        </div>
+        <div class="modal-body">
+          <div class="kpi-sub" id="authModalDesc" style="line-height:1.5;">
+            冻结后将立即暂停本机与该设备的同步交换。
+          </div>
+          <div>
+            <label style="font-size:12px;font-weight:600;display:block;margin-bottom:6px;">安全口令（演示默认：1234）</label>
+            <input type="password" class="input-box mono" id="authPinInput" placeholder="输入安全口令..." />
+          </div>
+        </div>
+        <div class="modal-foot">
+          <span class="kpi-sub">记入审计流水</span>
+          <button class="btn btn-primary btn-sm" onclick="confirmDeviceFreeze()">确认验证</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- M 档：切换设备前核验报告 (560x390) -->
+    <div class="modal-backdrop" id="preSwitchModal">
+      <div class="modal-std modal-m">
+        <div class="modal-head">
+          <span>切换设备前核验 (M档固定尺寸 560×390)</span>
+          <button class="btn btn-sm" onclick="closeModals()">关闭</button>
+        </div>
+        <div class="modal-body">
+          <div class="file-row"><span><strong>工作文档</strong></span><span class="badge badge-green">100% · 可安全切换</span></div>
+          <div class="file-row"><span><strong>Obsidian-知识库</strong></span><span class="badge badge-green">100% · 可安全切换</span></div>
+          <div class="file-row"><span><strong>Eagle-设计素材库</strong></span><span class="badge badge-amber">94% 同步中 · 2 冲突</span></div>
+          <div class="diff-box">
+            <strong>核验建议</strong>
+            <span class="kpi-sub">建议等待 Eagle 库剩余 6% 上传完成并解决冲突后，再前往另一台电脑打开 Eagle。</span>
+          </div>
+        </div>
+        <div class="modal-foot">
+          <span class="kpi-sub">仅核验本机与在线节点状态</span>
+          <button class="btn btn-primary btn-sm" onclick="closeModals();openConflictModal()">去处理冲突</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const navItems = document.querySelectorAll('.nav-item');
+    const views = document.querySelectorAll('.view');
+
+    function switchView(name) {
+      navItems.forEach(b => b.classList.toggle('active', b.dataset.view === name));
+      views.forEach(v => v.classList.toggle('active', v.id === 'view-' + name));
+    }
+    navItems.forEach(btn => btn.addEventListener('click', () => switchView(btn.dataset.view)));
+
+    // 悬停 Tooltip 系统（绝对定位，绝不推挤或撑开容器）
+    const tooltip = document.getElementById('globalTooltip');
+    document.addEventListener('mouseover', (e) => {
+      const target = e.target.closest('.tip-icon');
+      if (!target) return;
+      tooltip.textContent = target.getAttribute('data-tip') || '';
+      const rect = target.getBoundingClientRect();
+      tooltip.style.left = Math.min(window.innerWidth - 275, Math.max(12, rect.left - 8)) + 'px';
+      tooltip.style.top = (rect.bottom + 8) + 'px';
+      tooltip.classList.add('show');
+    });
+    document.addEventListener('mouseout', (e) => {
+      if (e.target.closest('.tip-icon')) tooltip.classList.remove('show');
+    });
+
+    // 浮动 Toast 系统（右上角固定栈，绝对不推挤页面布局）
+    function pushToast(msg, type = 'info') {
+      const stack = document.getElementById('toastStack');
+      if (stack.children.length >= 3) stack.removeChild(stack.firstElementChild);
+      const item = document.createElement('div');
+      item.className = 'toast-item ' + type;
+      item.innerHTML = `<span style="line-height:1.45;">${msg}</span><button class="win-btn" onclick="this.parentElement.remove()">✕</button>`;
+      stack.appendChild(item);
+      setTimeout(() => { if (item.parentElement) item.remove(); }, 3600);
+    }
+
+    document.getElementById('btnDemoToast').addEventListener('click', () => {
+      pushToast('标准浮动提示（固定宽 330px），绝不会推挤下方任何布局元素', 'info');
+    });
+
+    // 切换 PC 桌面端 vs HomeLab Docker Web 端
+    const platformBtns = document.querySelectorAll('#platformSwitch button');
+    platformBtns.forEach(btn => {
+      btn.addEventListener('click', () => {
+        platformBtns.forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        const isWeb = btn.dataset.platform === 'web';
+        document.getElementById('modeLabel').textContent = isWeb ? 'HomeLab Docker · Web 端' : '桌面端 · 单应用一体';
+        document.getElementById('winControls').classList.toggle('hidden', isWeb);
+        document.getElementById('nodeRoleTitle').textContent = isWeb ? '服务节点：HomeLab-Hub' : '本机：Office-PC-A';
+        document.getElementById('pcSpacePanel').classList.toggle('hidden', isWeb);
+        document.getElementById('webSpacePanel').classList.toggle('hidden', !isWeb);
+        document.getElementById('btnOpenLocalDir').classList.toggle('hidden', isWeb);
+      });
+    });
+
+    document.getElementById('btnToggleTheme').addEventListener('click', () => {
+      const curr = document.body.getAttribute('data-theme');
+      document.body.setAttribute('data-theme', curr === 'light' ? 'dark' : 'light');
+    });
+
+    function selectSpace(el, name) {
+      document.querySelectorAll('.space-item').forEach(i => i.classList.remove('active'));
+      el.classList.add('active');
+      document.getElementById('selectedSpaceName').textContent = name;
+    }
+
+    function selectBrowserSpace(btn, name) {
+      document.querySelectorAll('#view-files .tree-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      document.getElementById('browserBreadcrumb').innerHTML = '<code>/同步空间/' + name + '</code>';
+    }
+
+    function previewFile(type) {
+      document.getElementById('previewTextWrap').classList.toggle('hidden', type !== 'md');
+      document.getElementById('previewImgWrap').classList.toggle('hidden', type !== 'img');
+      document.getElementById('previewOtherWrap').classList.toggle('hidden', type !== 'pdf');
+      document.getElementById('previewTitle').textContent = {
+        md: 'Q4架构评审纪要.md', img: 'UI主视觉概念图.png', pdf: '合作协议_v2.pdf'
+      }[type];
+    }
+
+    // 日志 Tab
+    document.querySelectorAll('#logTabSwitch button').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('#logTabSwitch button').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        const isAi = btn.dataset.log === 'ai';
+        document.getElementById('logUserPanel').classList.toggle('hidden', isAi);
+        document.getElementById('logAiPanel').classList.toggle('hidden', !isAi);
+      });
+    });
+
+    // 设置 Tab
+    document.querySelectorAll('#settingsTabSwitch button').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('#settingsTabSwitch button').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        ['general', 'sync', 'security', 'about'].forEach(k => {
+          document.getElementById('stab-' + k).classList.toggle('hidden', k !== btn.dataset.stab);
+        });
+      });
+    });
+
+    // 网络模式
+    document.querySelectorAll('#netModeSeg button').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('#netModeSeg button').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        pushToast('网络路由策略已切换为：' + btn.textContent, 'info');
+      });
+    });
+
+    // 内存流测速
+    function runSpeedTest(id) {
+      const el = document.getElementById('speed-' + id);
+      el.textContent = '内存字节流测速中...';
+      setTimeout(() => {
+        const result = id === 'homelab' ? '实测 26.4 MB/s · 17ms' : '实测 33.1 MB/s · 10ms';
+        el.textContent = result;
+        pushToast((id === 'homelab' ? 'HomeLab-Hub' : 'Office-PC-B') + ' 测速完成：' + result, 'success');
+      }, 600);
+    }
+
+    // 设备冻结/解冻身份验证
+    const frozenState = { homelab: false, pcb: false, nas: false };
+    let pendingDevice = null;
+
+    function openAuthModal(id, name) {
+      closeModals();
+      pendingDevice = { id, name };
+      const isFrozen = frozenState[id];
+      document.getElementById('authModalTitle').textContent = (isFrozen ? '解冻验证：' : '冻结验证：') + name;
+      document.getElementById('authModalDesc').textContent = isFrozen
+        ? '验证通过后将恢复与 ' + name + ' 的同步。'
+        : '冻结后将立即暂停本机与 ' + name + ' 的同步交换。';
+      document.getElementById('authPinInput').value = '';
+      document.getElementById('authModal').classList.add('open');
+    }
+
+    function confirmDeviceFreeze() {
+      if (document.getElementById('authPinInput').value.trim() !== '1234') {
+        pushToast('安全口令错误（演示默认口令：1234）', 'error');
+        return;
+      }
+      const { id, name } = pendingDevice;
+      frozenState[id] = !frozenState[id];
+      const statusEl = document.getElementById('dev-status-' + id);
+      const btnEl = document.getElementById('btn-freeze-' + id);
+      if (frozenState[id]) {
+        statusEl.className = 'badge badge-red';
+        statusEl.textContent = '已冻结同步';
+        btnEl.className = 'btn btn-sm btn-primary';
+        btnEl.textContent = '解除冻结';
+        pushToast('已冻结设备 ' + name + ' 的同步', 'warn');
+      } else {
+        statusEl.className = id === 'homelab' ? 'badge badge-purple' : (id === 'nas' ? 'badge badge-gray' : 'badge badge-green');
+        statusEl.textContent = id === 'homelab' ? '正常 · Docker 服务' : (id === 'nas' ? '正常 · 原生 ST' : '正常 · 桌面端');
+        btnEl.className = 'btn btn-sm btn-danger-soft';
+        btnEl.textContent = '冻结同步';
+        pushToast('已解除设备 ' + name + ' 冻结状态', 'success');
+      }
+      closeModals();
+    }
+
+    function toggleTray(force) {
+      const el = document.getElementById('trayPopover');
+      el.classList.toggle('open', typeof force === 'boolean' ? force : undefined);
+    }
+
+    document.getElementById('btnToggleTray').addEventListener('click', () => toggleTray());
+    document.getElementById('btnOpenOnboard').addEventListener('click', () => {
+      closeModals();
+      document.getElementById('onboardModal').classList.add('open');
+    });
+    document.getElementById('btnPreSwitch').addEventListener('click', () => {
+      closeModals();
+      document.getElementById('preSwitchModal').classList.add('open');
+    });
+
+    function openConflictModal() {
+      closeModals();
+      document.getElementById('conflictModal').classList.add('open');
+    }
+    function closeModals() {
+      document.querySelectorAll('.modal-backdrop').forEach(m => m.classList.remove('open'));
+    }
+  </script>
+</body>
+</html>
