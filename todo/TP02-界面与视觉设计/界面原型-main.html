@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>SyncCat · 界面原型（落稿版 · 模块化组件架构）</title>
+  <link rel="icon" type="image/svg+xml" href="../../src/frontend/src/assets/synccat-logo.svg" />
   <link rel="stylesheet" href="prototype/tokens.css" />
   <link rel="stylesheet" href="prototype/components.css" />
   <link rel="stylesheet" href="prototype/network-topology.css" />
@@ -12,6 +13,8 @@
   <link rel="stylesheet" href="prototype/view-devices.css" />
   <link rel="stylesheet" href="prototype/device-peers.css" />
   <link rel="stylesheet" href="prototype/tray-menu.css" />
+  <link rel="stylesheet" href="prototype/view-settings.css" />
+  <link rel="stylesheet" href="prototype/motion.css" />
 </head>
 <body data-theme="light">
 
@@ -37,7 +40,6 @@
         <button data-platform="web">HomeLab Web 端</button>
       </div>
       <button type="button" class="btn" id="btnTrayPreview" aria-haspopup="dialog" aria-expanded="false">托盘菜单</button>
-      <button class="btn" id="btnToggleTheme">深浅色切换</button>
       <button class="btn" id="btnVisualRules">视觉规则</button>
     </div>
   </div>
@@ -90,6 +92,12 @@
               <button type="button" class="nav-item" data-main-view="devices" onclick="switchMainView('devices')">设备管理</button>
             </div>
           </div>
+          <div class="nav-group">
+            <div class="nav-group-label">服务与系统</div>
+            <div class="nav-list">
+              <button type="button" class="nav-item" data-main-view="settings" onclick="switchMainView('settings')">系统设置</button>
+            </div>
+          </div>
           <div class="nav-todo-hint">其余菜单随页面确认逐步加入</div>
         </div>
 
@@ -133,9 +141,11 @@
         <div id="viewNetwork" class="view-page view-doc hidden"></div>
         <div id="viewBrowser" class="view-page view-fill hidden"></div>
         <div id="viewDevices" class="view-page view-doc hidden"></div>
+        <div id="viewSettings" class="view-page view-doc hidden"></div>
         <div id="viewRules" class="view-page view-doc hidden"></div>
       </main>
     </div>
+    <div class="preview-modal-layer" id="previewModalLayer" hidden></div>
   </div>
 
   <!-- 可复用组件库与分页面脚本（兼容 file:// 直接打开） -->
@@ -150,7 +160,9 @@
   <script src="prototype/view-spaces.js"></script>
   <script src="prototype/view-browser.js"></script>
   <script src="prototype/device-peers.js"></script>
+  <script src="prototype/device-proxy.js"></script>
   <script src="prototype/view-devices.js"></script>
+  <script src="prototype/view-settings.js"></script>
   <script src="prototype/view-rules.js"></script>
   <script>
     // 1. 挂载初始视图
@@ -160,13 +172,21 @@
       web: createServicePreview('28 天 6 小时', message => updateService('web', message))
     };
     const overviewPage = renderOverviewPage('viewOverview', services.pc.getState());
-    const networkPage = createNetworkPage('viewNetwork', () =>
-      getNetworkSnapshot(activePlatform, services.pc.getState(), services.web.getState()));
+    const networkPage = createNetworkPage('viewNetwork',
+      () => getNetworkSnapshot(activePlatform, services.pc.getState(), services.web.getState()),
+      key => {
+        switchMainView('devices');
+        devicesPage.openProxyConnection(key);
+      });
     const spacesPage = renderSpacesPage('viewSpaces');
     const browserPage = renderBrowserPage('viewBrowser');
     const devicesPage = renderDevicesPage('viewDevices');
+    const settingsPage = renderSettingsPage('viewSettings', {
+      onDefaultRouteChange: label => devicesPage.setDefaultRoute(label)
+    });
     renderVisualRulesPage('viewRules');
     const desktopProfile = devicesPage.setPlatform('pc');
+    settingsPage.setPlatform('pc', desktopProfile);
     const trayButton = document.getElementById('btnTrayPreview');
     const tray = createTrayPreview(trayButton, {
       profile: desktopProfile,
@@ -275,6 +295,32 @@
       SyncCatUI.copyRawText(text, `已复制本机全部身份信息（共 ${fields.length} 项）`);
     }
 
+    function openNewSpace() {
+      switchMainView('spaces');
+      spacesPage.openCreate();
+    }
+
+    function updateOverviewNotifications() {
+      const invitation = spacesPage.getInvitationNotice();
+      const pairing = devicesPage.getPairingNotice();
+      const items = [];
+      if (invitation) items.push({
+        icon: 'mail', title: `「${invitation.name}」的空间分享`, description: `${invitation.from} 发来邀请`,
+        time: invitation.time, actionLabel: '查看分享', open() {
+          switchMainView('spaces');
+          spacesPage.focusIncomingInvitation();
+        }
+      });
+      if (pairing) items.push({
+        icon: 'monitor', title: `${pairing.name} 请求配对`, description: '设备配对',
+        time: pairing.time, actionLabel: '查看请求', open() {
+          switchMainView('devices');
+          devicesPage.focusPairingRequest();
+        }
+      });
+      overviewPage.setNotifications(items);
+    }
+
     // 5. 暂停/恢复传输切换
     function togglePauseTransfer() {
       services[activePlatform].togglePause();
@@ -290,16 +336,16 @@
       if (message) SyncCatUI.pushToast(message);
     }
 
-    // 6. 平台、分辨率与深浅色切换
+    // 6. 平台与分辨率切换
     function showCurrentDevice(profile) {
       const { name, metrics, appVersion, engineVersion } = profile;
       document.getElementById('nodeRoleTitle').textContent = name;
-      document.getElementById('nodeIpSub').textContent = profile.ip;
+      document.getElementById('nodeIpSub').textContent = profile.ip || 'Tailnet 未连接';
       document.getElementById('id-name').textContent = name;
       for (const [key] of detailFields) {
         const field = document.getElementById('id-' + key);
-        field.textContent = profile[key];
-        field.title = profile[key];
+        field.textContent = profile[key] || '—';
+        field.title = profile[key] || '';
       }
       document.getElementById('appVersionChip').textContent = appVersion;
       document.getElementById('engineVersionChip').textContent = 'ST ' + engineVersion;
@@ -311,24 +357,37 @@
       });
     }
     showCurrentDevice(desktopProfile);
+    updateOverviewNotifications();
     document.querySelectorAll('#platformSwitch button').forEach(btn => {
       btn.addEventListener('click', () => {
         document.querySelectorAll('#platformSwitch button').forEach(b => b.classList.remove('active'));
         btn.classList.add('active');
         const isWeb = btn.dataset.platform === 'web';
+        if (activePlatform !== btn.dataset.platform) {
+          document.querySelector('#previewModalLayer dialog[open]:not(.overview-notice-dialog)')?.close();
+        }
         activePlatform = btn.dataset.platform;
         tray.close();
         trayButton.classList.toggle('hidden', isWeb);
         document.getElementById('modeLabel').hidden = !isWeb;
         document.getElementById('winControls').classList.toggle('hidden', isWeb);
-        showCurrentDevice(devicesPage.setPlatform(btn.dataset.platform));
+        const profile = devicesPage.setPlatform(activePlatform);
+        showCurrentDevice(profile);
+        settingsPage.setPlatform(activePlatform, profile);
         spacesPage.setPlatform(btn.dataset.platform);
         browserPage.setPlatform(btn.dataset.platform);
+        updateOverviewNotifications();
         updateService(activePlatform);
       });
     });
 
     const appShell = document.getElementById('appShell');
+    if (CSS.supports('selector(select:open)')) {
+      appShell.addEventListener('keydown', event => {
+        // 先由浏览器收起选项，再由外层弹窗处理下一次 Escape。
+        if (event.key === 'Escape' && event.target.closest('select:open')) event.stopPropagation();
+      });
+    }
     const winSizeBadge = document.getElementById('winSizeBadge');
     if (window.ResizeObserver) {
       new ResizeObserver(() => {
@@ -353,11 +412,6 @@
       });
     });
 
-    document.getElementById('btnToggleTheme').addEventListener('click', () => {
-      const curr = document.body.getAttribute('data-theme');
-      document.body.setAttribute('data-theme', curr === 'light' ? 'dark' : 'light');
-    });
-
     // 7. 主区页面切换
     const mainViews = {
       overview: document.getElementById('viewOverview'),
@@ -365,6 +419,7 @@
       network: document.getElementById('viewNetwork'),
       browser: document.getElementById('viewBrowser'),
       devices: document.getElementById('viewDevices'),
+      settings: document.getElementById('viewSettings'),
       rules: document.getElementById('viewRules')
     };
     let currentView = 'overview';
@@ -385,6 +440,7 @@
     document.addEventListener('visibilitychange', updateViewSampling);
     updateViewSampling();
     function switchMainView(view) {
+      if (view !== currentView) document.querySelector('#previewModalLayer dialog[open]')?.close();
       if (currentView === 'devices' && view !== 'devices') devicesPage.closePeerPolicy();
       currentView = view;
       if (view !== 'rules') lastContentView = view;

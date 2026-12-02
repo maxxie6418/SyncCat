@@ -123,6 +123,11 @@
     const l1AtomsHtml = `
       <div class="atom-grid">
         ${atomCard({
+          name: 'SyncCat 猫头标志',
+          demoHtml: '<img class="app-logo" src="../../src/frontend/src/assets/synccat-logo.svg" alt="圆颊平额猫头" style="width:64px;height:64px;margin:0">',
+          formulaHtml: 'B · 圆颊平额。顶栏使用 <code>26px</code> 图标，托盘预览使用 <code>32px</code> 按钮。'
+        })}
+        ${atomCard({
           name: 'StatusDot',
           demoHtml: '<span class="status-dot"></span><span class="tnc-dot" style="background:var(--text-muted);"></span><span style="font-size:11.5px;color:var(--text-secondary);">在线 / 离线圆点</span>',
           formulaHtml: '尺寸 <code>7×7px</code> · 在线带 <code>3px</code> 柔光环或脉冲动画'
@@ -303,7 +308,8 @@
 
   global.scrollSpecSec = function (id) {
     const el = document.getElementById(id);
-    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    const reduceMotion = global.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (el) el.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' });
   };
 
   global.copySpecSnippet = function (key) {

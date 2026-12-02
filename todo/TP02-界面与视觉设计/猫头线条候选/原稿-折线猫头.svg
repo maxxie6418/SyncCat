@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none" role="img" aria-label="SyncCat Logo">
+  <path
+    d="M23.5 20.5 L14 13 V37 L24 51 H36"
+    stroke="#1E293B"
+    stroke-width="3.5"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <path
+    d="M29.5 20.5 H40.5 L50 13 V37 L42 48.2"
+    stroke="#2563EB"
+    stroke-width="3.5"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+</svg>

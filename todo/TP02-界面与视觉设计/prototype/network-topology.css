@@ -2,7 +2,7 @@
 .ntop-card { min-width: 0; gap: 7px; }
 .ntop-count { color: var(--text-muted); font: 11px var(--font-mono); }
 .ntop-scroll {
-  overflow: auto; scrollbar-width: thin; min-width: 0; border-radius: var(--radius-sm);
+  overflow: auto; min-width: 0; border-radius: var(--radius-sm);
   background: var(--bg-subtle);
 }
 .ntop-canvas { display: block; width: 100%; min-width: 345px; height: auto; }

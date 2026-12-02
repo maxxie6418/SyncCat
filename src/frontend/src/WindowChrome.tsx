@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
+import logo from './assets/synccat-logo.svg';
 import './window-chrome.css';
 
 interface ChromeProps {
@@ -70,7 +71,7 @@ export function WindowChrome({ desktop, appVersion, engineVersion, reportError }
   const dragRegion = { 'data-tauri-drag-region': desktop ? '' : undefined };
   return <header className="window-chrome" {...dragRegion}>
     <div className="chrome-left" {...dragRegion}>
-      <span className="app-logo" aria-hidden="true" {...dragRegion}>SC</span>
+      <img className="app-logo" src={logo} alt="" draggable={false} {...dragRegion} />
       <div className="app-brand" {...dragRegion}>
         <strong className="app-name" {...dragRegion}>SyncCat</strong>
         {appVersion ? <span className="ver-chip" title={`SyncCat ${appVersion}`} {...dragRegion}>{/^\d/.test(appVersion) ? `v${appVersion}` : appVersion}</span> : null}

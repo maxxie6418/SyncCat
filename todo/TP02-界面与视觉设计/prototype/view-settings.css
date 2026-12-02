@@ -1,0 +1,116 @@
+.settings-layout {
+  display: grid;
+  gap: var(--col-gap);
+  min-width: 0;
+}
+
+.settings-tabs {
+  display: flex;
+  gap: 22px;
+  min-width: 0;
+  border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+}
+
+.settings-tabs button {
+  flex: none;
+  padding: 8px 2px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 550;
+  cursor: pointer;
+}
+
+.settings-tabs button:hover,
+.settings-tabs button[aria-selected="true"] {
+  color: var(--brand);
+}
+
+.settings-tabs button[aria-selected="true"] {
+  border-bottom-color: currentColor;
+  font-weight: 650;
+}
+
+.settings-tabs button:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: -2px;
+}
+
+.settings-pane {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr));
+  gap: var(--col-gap);
+  align-items: start;
+}
+
+.settings-pane[hidden] { display: none; }
+
+.settings-card-stack {
+  display: grid;
+  gap: var(--col-gap);
+  min-width: 0;
+}
+
+.settings-pane .setting-row .btn { flex-shrink: 0; }
+
+.settings-pane .setting-desc { line-height: 1.45; }
+
+.settings-facts { margin: 0; }
+.settings-facts dt { flex: none; max-width: 48%; color: var(--text-secondary); }
+.settings-facts dd {
+  min-width: 0;
+  margin: 0;
+  text-align: end;
+  overflow-wrap: anywhere;
+}
+
+.settings-copy-value {
+  max-width: 100%; padding: 0; border: 0; background: none; color: inherit;
+  font-size: inherit; text-align: end; overflow-wrap: anywhere; cursor: pointer;
+}
+.settings-copy-value:hover { color: var(--brand); }
+
+.settings-switch-row { cursor: pointer; }
+.settings-switch {
+  position: relative;
+  appearance: none;
+  flex: none;
+  width: 32px;
+  height: 18px;
+  margin: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  cursor: pointer;
+  transition: background-color 140ms ease-out, border-color 140ms ease-out;
+}
+
+.settings-switch::after {
+  position: absolute;
+  inset: 2px auto auto 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--text-muted);
+  content: "";
+  transition: transform 140ms ease-out, background-color 140ms ease-out;
+}
+
+.settings-switch:checked {
+  border-color: var(--brand);
+  background: var(--brand);
+}
+
+.settings-switch:checked::after {
+  background: #fff;
+  transform: translateX(14px);
+}
+
+.settings-switch:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}

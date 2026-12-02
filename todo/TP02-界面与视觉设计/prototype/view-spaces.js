@@ -25,7 +25,7 @@
       ],
       peers: [
         { name: 'HomeLab-Hub', tag: 'Docker 服务', link: 'TS Direct', linkColor: 'var(--brand)', pct: 100, rate: '已同步', last: '刚刚' },
-        { name: 'Office-PC-B', tag: '', link: '物理直连', linkColor: 'var(--green)', pct: 100, rate: '已同步', last: '2 分钟前' },
+        { name: 'Office-PC-B', tag: '', link: '原生通道', linkColor: 'var(--green)', pct: 100, rate: '已同步', last: '2 分钟前' },
         { name: 'Old-NAS', tag: '原生 ST', link: 'DERP 中继', linkColor: 'var(--amber)', pct: 100, rate: '已同步', last: '18 分钟前' },
         { name: 'Mac-mini', tag: '', link: '离线', linkColor: 'var(--text-muted)', pct: 98, rate: '待上线补齐', last: '今天 14:20' }
       ],
@@ -59,7 +59,7 @@
       ],
       peers: [
         { name: 'HomeLab-Hub', tag: 'Docker 服务', link: 'TS Direct', linkColor: 'var(--brand)', pct: 94, rate: '↑ 18.2 MB/s', last: '传输中' },
-        { name: 'Office-PC-B', tag: '', link: '物理直连', linkColor: 'var(--green)', pct: 100, rate: '已同步', last: '4 分钟前' },
+        { name: 'Office-PC-B', tag: '', link: '原生通道', linkColor: 'var(--green)', pct: 100, rate: '已同步', last: '4 分钟前' },
         { name: 'Mac-mini', tag: '', link: '离线', linkColor: 'var(--text-muted)', pct: 89, rate: '离线挂起', last: '今天 14:20' }
       ],
       history: [
@@ -89,7 +89,7 @@
       subfolders: [],
       peers: [
         { name: 'HomeLab-Hub', tag: 'Docker 服务', link: 'TS Direct', linkColor: 'var(--brand)', pct: 100, rate: '已同步', last: '18 分钟前' },
-        { name: 'Office-PC-B', tag: '', link: '物理直连', linkColor: 'var(--green)', pct: 100, rate: '已同步', last: '18 分钟前' },
+        { name: 'Office-PC-B', tag: '', link: '原生通道', linkColor: 'var(--green)', pct: 100, rate: '已同步', last: '18 分钟前' },
         { name: 'Old-NAS', tag: '原生 ST', link: 'DERP 中继', linkColor: 'var(--amber)', pct: 100, rate: '已同步', last: '1 小时前' },
         { name: 'Mac-mini', tag: '', link: '离线', linkColor: 'var(--text-muted)', pct: 100, rate: '已同步', last: '今天 14:20' }
       ],
@@ -120,7 +120,9 @@
       subfolders: [],
       peers: [
         { name: 'HomeLab-Hub', tag: 'Docker 服务', link: 'TS Direct', linkColor: 'var(--brand)', pct: 100, rate: '已同步', last: '10:21' },
-        { name: 'Office-PC-B', tag: '', link: '物理直连', linkColor: 'var(--green)', pct: 82, rate: '↓ 42.1 MB/s', last: '传输中' }
+        { name: 'Office-PC-B', tag: '', link: '原生通道', linkColor: 'var(--green)', pct: 82, rate: '↓ 42.1 MB/s', last: '传输中' },
+        { name: 'Old-NAS', tag: '原生 ST', link: '—', linkColor: 'var(--text-muted)', share: '邀请已发出', rate: '等待对端接受', last: '—' },
+        { name: 'Mac-mini', tag: '', link: '未连接', linkColor: 'var(--text-muted)', pct: 0, share: '已接受', rate: '等待连接', last: '—' }
       ],
       history: [
         { time: '10:21:08', type: 'conflict', label: '冲突', badge: 'red', path: '终稿输出/海报-终稿.psd', peer: 'Office-PC-B', size: '184 MB · 待处理' },
@@ -138,9 +140,23 @@
     purple: 'var(--purple)'
   };
 
+  const PAIRED_DEVICES = ['Office-PC-B', 'HomeLab-Hub', 'Old-NAS', 'Mac-mini'];
+  const SPACE_INVITATION = { name: '交接清单', id: 'handoff-notes-3d2e', from: 'Office-PC-B', time: '14:24' };
+
+  function localDirectoryField(path) {
+    return `<div class="preview-field-row">
+      <label class="preview-field"><span>本机目录</span><input type="text" class="mono" value="${ui.esc(path)}"></label>
+      <button type="button" class="btn" disabled>选择目录</button>
+    </div>`;
+  }
+
+  function syncModeField() {
+    return '<label class="preview-field"><span>同步模式</span><select><option>双向同步</option></select></label>';
+  }
+
   function renderSpacesPage(containerId) {
     const host = document.getElementById(containerId);
-    if (!host) return { setPlatform() {} };
+    if (!host) return { setPlatform() {}, openCreate() {}, getInvitationNotice: () => null, focusIncomingInvitation() {} };
 
     let activeId = SPACES_DATA[0].id;
     let platform = 'pc';
@@ -149,6 +165,52 @@
 
     function getActiveSpace() {
       return SPACES_DATA.find(s => s.id === activeId) || SPACES_DATA[0];
+    }
+
+    function openCreate() {
+      if (platform === 'web') {
+        ui.pushToast('准备选择本地目录新建同步空间');
+        return;
+      }
+      ui.previewDialog({
+        title: '新建同步空间',
+        actionLabel: '创建空间',
+        bodyHtml: '<label class="preview-field"><span>空间名称</span><input type="text" value="项目资料"></label>' +
+          localDirectoryField('D:\\SyncCat\\项目资料') + syncModeField() +
+          '<p class="preview-note">创建后可将空间分享给已配对设备。</p>'
+      });
+    }
+
+    function openInvite() {
+      const space = getActiveSpace();
+      const available = PAIRED_DEVICES.filter(name => !space.peers.some(peer => peer.name === name));
+      ui.previewDialog({
+        title: '邀请设备加入空间',
+        actionLabel: available.length ? '发出邀请' : undefined,
+        size: 's',
+        bodyHtml: `<p class="preview-note">同步空间 · ${ui.esc(space.name)}</p>` + (available.length
+          ? `<label class="preview-field"><span>已配对设备</span><select>
+              ${available.map(name => `<option>${ui.esc(name)}</option>`).join('')}
+            </select></label>`
+          : '<p class="preview-note">已配对设备都已加入该空间或已收到邀请。</p>')
+      });
+    }
+
+    function openIncomingInvitation(accept) {
+      const invitation = SPACE_INVITATION;
+      const description = `<p class="preview-note">${ui.esc(invitation.from)} · ${ui.esc(invitation.name)}<br>
+        Folder ID <span class="mono">${ui.esc(invitation.id)}</span></p>`;
+      ui.previewDialog(accept ? {
+        title: '接受空间分享',
+        actionLabel: '接受并加入',
+        bodyHtml: description + localDirectoryField('D:\\SyncCat\\交接清单') + syncModeField() +
+          '<p class="preview-note">选择新建或空目录。</p>'
+      } : {
+        title: '拒绝空间分享',
+        actionLabel: '确认拒绝',
+        size: 's',
+        bodyHtml: description + '<p class="preview-note">拒绝后，此空间不会加入本机。</p>'
+      });
     }
 
     function buildMasterListRowsHtml() {
@@ -256,12 +318,14 @@
           </div>`
       });
 
-      const peersRowsHtml = sp.peers.map(p => `
+      const visiblePeers = sp.peers.filter(peer => platform !== 'web' || !peer.share);
+      const peersRowsHtml = visiblePeers.map(p => `
         <tr>
           <td>
             <strong>${ui.esc(p.name)}</strong>
             ${p.tag ? ` <span class="badge badge-gray" style="font-size:10px;padding:1px 6px;">${ui.esc(p.tag)}</span>` : ''}
           </td>
+          ${platform === 'pc' ? `<td>${ui.statusBadge(p.share || '已接受', p.share === '邀请已发出' ? 'amber' : 'green')}</td>` : ''}
           <td>
             <span style="display:inline-flex;align-items:center;gap:6px;">
               <span class="legend-dot" style="background:${p.linkColor};margin:0;"></span>
@@ -270,8 +334,9 @@
           </td>
           <td style="min-width:130px;">
             <div style="display:flex;align-items:center;gap:7px;">
-              <div style="flex:1;">${ui.progressBar(p.pct, p.pct === 100)}</div>
-              <span class="kpi-sub mono" style="width:68px;text-align:right;">${ui.esc(p.rate)}</span>
+              ${p.pct == null ? '' : `<div style="flex:1;" title="${p.pct}%">${ui.progressBar(p.pct, p.pct === 100)}</div>
+                ${platform === 'pc' ? `<span class="kpi-sub mono">${p.pct}%</span>` : ''}`}
+              <span class="kpi-sub mono" style="${platform === 'web' ? 'width:68px;' : ''}text-align:right;">${ui.esc(p.rate)}</span>
             </div>
           </td>
           <td class="kpi-sub mono">${ui.esc(p.last)}</td>
@@ -297,11 +362,13 @@
       const syncInfoCardHtml = ui.panelCard({
         title: '同步信息',
         tip: '包含共享此空间的远端设备连接状态，以及此空间内的完整同步流水历史（同目录高频变动自动折叠）。',
-        rightHtml: `<span class="kpi-sub mono">${sp.peers.length} 台关联设备</span>`,
+        rightHtml: platform === 'pc'
+          ? '<button type="button" class="btn btn-sm" id="btnSpaceInvite">邀请设备</button>'
+          : `<span class="kpi-sub mono">${visiblePeers.length} 台关联设备</span>`,
         bodyHtml: `
           <div class="tbl-scroll">
             <table>
-              <thead><tr><th>关联设备</th><th>连接方式</th><th>完成度 / 速率</th><th>最近同步</th></tr></thead>
+              <thead><tr><th>关联设备</th>${platform === 'pc' ? '<th>分享状态</th>' : ''}<th>连接方式</th><th>完成度 / 速率</th><th>最近同步</th></tr></thead>
               <tbody>${peersRowsHtml}</tbody>
             </table>
           </div>
@@ -325,7 +392,7 @@
 
       const settingsCardHtml = ui.panelCard({
         title: '基础设置',
-        rightHtml: '<span class="kpi-sub">修改即生效</span>',
+        rightHtml: platform === 'web' ? '<span class="kpi-sub">修改即生效</span>' : '',
         bodyHtml: `
           <div class="setting-list">
             <div class="setting-row">
@@ -417,14 +484,26 @@
         if (getActiveSpace().paused) pauseBtn.classList.add('paused');
         pauseBtn.addEventListener('click', () => {
           const sp = getActiveSpace();
-          sp.paused = !sp.paused;
-          ui.pushToast(sp.paused ? `已暂停同步空间「${sp.name}」` : `已恢复同步空间「${sp.name}」`);
-          refreshListAndDetail();
+          if (platform === 'web') {
+            sp.paused = !sp.paused;
+            ui.pushToast(sp.paused ? `已暂停同步空间「${sp.name}」` : `已恢复同步空间「${sp.name}」`);
+            refreshListAndDetail();
+            return;
+          }
+          const resume = sp.paused;
+          ui.previewDialog({
+            title: resume ? '恢复空间同步' : '暂停空间同步',
+            actionLabel: resume ? '恢复同步' : '暂停同步',
+            size: 's',
+            bodyHtml: `<p class="preview-note">${resume ? '恢复' : '暂停'}「${ui.esc(sp.name)}」的同步。其他空间继续运行。</p>`
+          });
         });
       }
 
+      detailEl.querySelector('#btnSpaceInvite')?.addEventListener('click', openInvite);
       detailEl.querySelectorAll('[data-setting]').forEach(sel => {
         sel.addEventListener('change', () => {
+          if (platform === 'pc') return;
           const sp = getActiveSpace();
           sp[sel.dataset.setting] = sel.value;
           const label = sel.options[sel.selectedIndex].textContent;
@@ -434,9 +513,9 @@
     }
 
     function refreshListOnly() {
-      const listEl = host.querySelector('#spaceListScroll');
-      if (!listEl) return;
-      listEl.innerHTML = buildMasterListRowsHtml();
+      const rows = host.querySelector('#spaceListRows');
+      if (!rows) return;
+      rows.innerHTML = buildMasterListRowsHtml();
       bindListEvents();
     }
 
@@ -465,7 +544,7 @@
                 </div>
                 <div class="header-actions">
                   ${ui.iconBtn({ icon: 'sync', label: '扫描全部空间', tip: '扫描全部空间并触发更新队列', onClick: "SyncCatUI.pushToast('已扫描全部同步空间，差异已加入队列')" })}
-                  ${ui.iconBtn({ icon: 'plus', label: '新建同步空间', tip: '添加一个新的同步空间', primary: true, onClick: "SyncCatUI.pushToast('准备选择本地目录新建同步空间')" })}
+                  ${ui.iconBtn({ icon: 'plus', label: '新建同步空间', tip: '添加一个新的同步空间', primary: true, id: 'btnSpaceCreate' })}
                 </div>
               </div>
               <div class="search-box">
@@ -473,7 +552,27 @@
                 <input type="text" class="search-input" id="spaceSearchInput" placeholder="搜索空间名称或路径..." value="${ui.esc(searchQuery)}" />
               </div>
             </div>
-            <div class="space-list-scroll" id="spaceListScroll">${buildMasterListRowsHtml()}</div>
+            <div class="space-list-scroll" id="spaceListScroll">
+              <div class="space-list-content">
+                <div id="spaceListRows">${buildMasterListRowsHtml()}</div>
+                <section class="space-invitation" id="spaceIncoming" aria-labelledby="spaceInvitationLabel">
+                  <div class="space-invitation-summary">
+                    <span class="space-invitation-icon" aria-hidden="true">${ui.icons.mail}</span>
+                    <div class="space-invitation-info">
+                      <div class="space-invitation-heading">
+                        <h2 id="spaceInvitationLabel">待接收分享</h2>
+                        <time class="mono" datetime="${ui.esc(SPACE_INVITATION.time)}">${ui.esc(SPACE_INVITATION.time)}</time>
+                      </div>
+                      <p class="space-invitation-meta">${ui.esc(SPACE_INVITATION.name)} · ${ui.esc(SPACE_INVITATION.from)}</p>
+                    </div>
+                  </div>
+                  <div class="header-actions space-invitation-actions">
+                    <button type="button" class="btn btn-sm" id="btnSpaceReject">拒绝</button>
+                    <button type="button" class="btn btn-sm btn-primary" id="btnSpaceAccept">接受分享</button>
+                  </div>
+                </section>
+              </div>
+            </div>
             <div class="spaces-master-foot mono">
               <span>${SPACES_DATA.length} 个空间 · ${syncedCount} 已同步</span>
               <span>186.4 GB</span>
@@ -485,6 +584,9 @@
           </section>
         </div>`;
 
+      host.querySelector('#btnSpaceCreate').addEventListener('click', openCreate);
+      host.querySelector('#btnSpaceAccept').addEventListener('click', () => openIncomingInvitation(true));
+      host.querySelector('#btnSpaceReject').addEventListener('click', () => openIncomingInvitation(false));
       const searchInput = host.querySelector('#spaceSearchInput');
       if (searchInput) {
         searchInput.addEventListener('input', (e) => {
@@ -499,6 +601,17 @@
     renderShell();
 
     return {
+      openCreate,
+      getInvitationNotice() {
+        if (platform === 'web') return null;
+        const { name, from, time } = SPACE_INVITATION;
+        return { name, from, time };
+      },
+      focusIncomingInvitation() {
+        if (platform === 'web') return;
+        host.querySelector('#spaceIncoming').scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        host.querySelector('#btnSpaceAccept').focus({ preventScroll: true });
+      },
       openSpace(name) {
         const space = SPACES_DATA.find(item => item.name === name);
         if (!space) return;
@@ -508,6 +621,7 @@
       },
       setPlatform(nextPlatform) {
         platform = nextPlatform === 'web' ? 'web' : 'pc';
+        host.querySelector('#spaceIncoming').classList.toggle('hidden', platform === 'web');
         refreshListAndDetail();
       }
     };

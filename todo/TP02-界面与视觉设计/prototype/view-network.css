@@ -25,7 +25,7 @@
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
   gap: 4px 12px; border-bottom: 1px solid var(--border); margin-bottom: 6px;
 }
-.net-tabs { display: flex; gap: 14px; }
+.net-tabs { display: flex; flex-wrap: wrap; gap: 4px 14px; }
 .net-tabs button {
   border: 0; border-bottom: 2px solid transparent; background: transparent;
   padding: 6px 0 8px; color: var(--text-secondary); cursor: pointer; font: inherit; font-size: 12px;
@@ -49,7 +49,21 @@
 .net-path[data-path="st-relay"]::before { border-color: var(--amber); border-top-style: dotted; }
 .net-node-link { border: 0; background: transparent; padding: 0; color: var(--brand); font: inherit; cursor: pointer; }
 .net-node-link:hover { text-decoration: underline; }
+.net-exit[data-exit="direct"] { color: var(--green); }
+.net-exit[data-exit="proxied"] { color: var(--amber); }
+.net-sample-link { display: block; margin-top: 2px; padding: 0; border: 0; background: none; color: var(--brand); font: inherit; font-size: 11px; cursor: pointer; }
+.net-sample-link:hover { text-decoration: underline; }
+.net-sample-link:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
 .net-empty { padding: 22px 8px; text-align: center; color: var(--text-muted); }
+.net-compare-tools {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap;
+  gap: 8px; padding: 8px 0 10px; font-size: 12px;
+}
+.net-compare-tools > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.net-compare-tools span { color: var(--text-muted); font-size: 11px; }
+.net-table-scroll table[aria-label="通道对比"] { min-width: 580px; }
+.net-table-scroll table[aria-label="通道对比"] tbody th { color: var(--text-primary); font-weight: 600; }
+.net-table-scroll table[aria-label="通道对比"] tbody tr:last-child th { border-bottom: 0; }
 @container app (max-width: 1199px) {
   .net-table-scroll .net-space-col { display: none; }
   .net-table-scroll td .net-space-inline { display: block; }

@@ -11,11 +11,12 @@
 .dpeer-row td { padding-top: 8px; padding-bottom: 8px; }
 .dpeer-row:last-child td { border-bottom: 0; }
 .dpeer-identity { display: flex; align-items: center; gap: 9px; }
-.dpeer-name {
+.dpeer-name, .dpeer-pending-name {
   display: inline-flex; align-items: center; padding: 1px 0; border: 0; border-radius: 3px;
   color: var(--text-primary); background: transparent; text-align: left; font: 650 12px var(--font-sans);
-  white-space: nowrap; cursor: pointer;
+  white-space: nowrap;
 }
+.dpeer-name { cursor: pointer; }
 .dpeer-name:hover, .dpeer-name[aria-expanded="true"] { color: var(--brand); }
 .dpeer-icon {
   display: grid; place-items: center; flex: 0 0 30px; height: 30px;
@@ -31,8 +32,6 @@
 .dpeer-path-blue::before { background: var(--brand); }
 .dpeer-path-green::before { background: var(--green); }
 .dpeer-path-amber::before { background: var(--amber); }
-.dpeer-frozen { color: var(--red); }
-.dpeer-custom { color: var(--brand); }
 .dpeer-action-cell { text-align: right; }
 .dpeer-manage { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
 .dpeer-chevron { width: 5px; height: 5px; border: solid currentColor; border-width: 0 1.4px 1.4px 0; transform: rotate(-45deg); }
@@ -42,7 +41,7 @@
 .dpeer-editor {
   position: absolute; z-index: 1; inset-block-start: 0; inset-inline-end: 0;
   width: min(100%, var(--dpeer-editor-width));
-  max-height: min(100%, var(--dpeer-available-height, max(112px, calc(100dvh - 195px))));
+  max-height: var(--dpeer-available-height, max(112px, calc(100dvh - 195px)));
   display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--border-strong);
   border-radius: var(--radius-md); background: var(--bg-card); box-shadow: var(--shadow-float);
 }
@@ -59,9 +58,9 @@
 }
 .dpeer-close:hover { border-color: var(--border); color: var(--text-primary); background: var(--bg-hover); }
 .dpeer-close svg { width: 14px; height: 14px; }
-.dpeer-editor-body { min-height: 0; overflow-y: auto; scrollbar-width: thin; overscroll-behavior: contain; padding: 8px 11px; }
+.dpeer-editor-body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 8px 11px; }
 .dpeer-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px 8px; }
-.dpeer-fields > :first-child { grid-column: 1 / -1; }
+.dpeer-field:has([data-peer-field="route"]) { grid-column: 1 / -1; }
 .dpeer-field { display: grid; align-content: start; gap: 4px; min-width: 0; font-size: 11px; color: var(--text-secondary); }
 .dpeer-field select, .dpeer-field input {
   width: 100%; min-width: 0; height: 30px; padding: 4px 6px; background: var(--bg-card);
@@ -69,30 +68,23 @@
 }
 .dpeer-editor .dpeer-field { gap: 3px; }
 .dpeer-editor .dpeer-field select { height: 27px; }
-.dpeer-tools { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: start; gap: 8px; margin-top: 9px; padding-top: 8px; border-top: 1px solid var(--border); }
-.dpeer-speed { display: grid; justify-items: start; gap: 4px; min-width: 0; }
-.dpeer-tools .btn { white-space: nowrap; }
+.dpeer-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 5px; }
+.dpeer-actions .btn { white-space: nowrap; }
+.dpeer-tools { flex: none; padding: 7px 11px; border-top: 1px solid var(--border); }
 .dpeer-freeze { color: var(--red); }
-.dpeer-resume { color: var(--brand); }
 .dpeer-card button:disabled { opacity: .55; cursor: default; }
 .dpeer-card :focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
-.dpeer-dialog {
-  position: fixed; inset: 0; margin: auto;
-  width: min(420px, calc(100vw - 24px)); height: min(270px, calc(100vh - 24px));
-  padding: 0; border: 1px solid var(--border-strong); border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-float); background: var(--bg-card); color: var(--text-primary);
+.dpeer-path-facts { display: grid; gap: 4px; margin: 0 0 8px; }
+.dpeer-path-facts > div { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 8px; font-size: 11.5px; }
+.dpeer-path-facts dt { color: var(--text-secondary); }
+.dpeer-path-facts dd { margin: 0; text-align: right; }
+.dpeer-path-feedback {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  margin-bottom: 8px; padding: 5px 7px; border-radius: var(--radius-sm);
+  color: var(--text-secondary); background: var(--bg-subtle); font-size: 11px; line-height: 1.45;
 }
-.dpeer-dialog::backdrop { background: rgb(15 23 42 / 42%); }
-.dpeer-dialog-form { display: grid; grid-template-rows: 52px minmax(0, 1fr) 56px; height: 100%; }
-.dpeer-dialog-form header, .dpeer-dialog-form footer { display: flex; align-items: center; padding: 0 18px; }
-.dpeer-dialog-form header { border-bottom: 1px solid var(--border); }
-.dpeer-dialog-form h2 { font-size: 15px; font-weight: 650; }
-.dpeer-dialog-body { display: grid; align-content: start; gap: 6px; overflow-y: auto; padding: 12px 18px; }
-.dpeer-dialog-body p { font-size: 12px; color: var(--text-secondary); line-height: 1.5; }
-.dpeer-dialog-body input[aria-invalid="true"] { border-color: var(--red); }
-.dpeer-error { font-size: 11px; color: var(--red); }
-.dpeer-dialog-form footer { justify-content: flex-end; gap: 8px; border-top: 1px solid var(--border); }
-.dpeer-dialog .dpeer-danger, .dpeer-dialog .dpeer-danger:hover { background: var(--red); border-color: var(--red); color: #fff; }
+.dpeer-path-feedback .btn { flex: none; }
+.dpeer-default-route { margin-top: 5px; }
 
 @container dpeer (min-width: 840px) {
   .dpeer-workspace.is-editing .dpeer-scroll { margin-inline-end: calc(var(--dpeer-editor-width) + 12px); }

@@ -3,7 +3,7 @@
   const ui = global.SyncCatUI;
   const sampleCount = 13;
   const paths = [
-    ['physical', '物理直连'], ['ts-direct', 'Tailscale Direct'],
+    ['physical', '原生同步'], ['ts-direct', 'Tailscale Direct'],
     ['st-relay', 'Syncthing Relay'], ['derp', 'Tailscale DERP']
   ];
 

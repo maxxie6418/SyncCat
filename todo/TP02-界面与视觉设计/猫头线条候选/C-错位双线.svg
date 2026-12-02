@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64"
+     fill="none" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"
+     role="img" aria-label="SyncCat 猫头，C 错位双线">
+  <path stroke="#1E293B"
+        d="M37.5 21 H26 Q24.3 21 23 20 L14.7 13.8 Q12.5 12.2 12.8 15.1
+           L14.4 32 Q14.8 36.3 16.8 39.9 L19.2 44.2"/>
+  <path stroke="#2563EB"
+        d="M44.3 17.5 L49.3 13.8 Q51.5 12.2 51.2 15.1 L49.6 32
+           Q49.2 36.3 47.2 39.9 L44.2 45.2 Q41.8 49.5 36.7 49.5 H29
+           Q26.8 49.5 25.2 48.7"/>
+</svg>

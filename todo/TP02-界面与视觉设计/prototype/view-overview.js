@@ -13,7 +13,10 @@
         <div class="header-actions">
           ${ui.iconBtn({ icon: 'sync', id: 'btnOverviewScan', label: '扫描全部', tip: '扫描全部：扫描所有同步目录，检测差异后自动触发更新队列', onClick: "SyncCatUI.pushToast('已扫描全部空间，差异已加入更新队列')" })}
           ${ui.iconBtn({ icon: 'pause', id: 'btnPauseTransfer', label: '暂停传输', tip: '暂停传输：暂时中止所有网络传输（点击可恢复）', onClick: 'togglePauseTransfer()' })}
-          ${ui.iconBtn({ icon: 'plus', label: '新建空间', tip: '新建空间：添加一个新的本地同步空间', primary: true, onClick: "SyncCatUI.pushToast('准备新建同步空间')" })}
+          ${ui.iconBtn({ icon: 'plus', label: '新建空间', tip: '添加一个新的本地同步空间', primary: true, onClick: 'openNewSpace()' })}
+          <button type="button" class="icon-btn overview-notifications" aria-haspopup="dialog" aria-label="待处理通知" data-tip="待处理通知">
+            ${ui.icons.bell}<span class="overview-notification-count mono" aria-hidden="true" hidden></span>
+          </button>
         </div>`
     });
     const row1Html = `
@@ -74,7 +77,7 @@
       </div>
       <div class="topo-legend">
         <div class="legend-items">
-          <span><span class="legend-dot" style="background:var(--green);"></span>物理直连</span>
+          <span><span class="legend-dot" style="background:var(--green);"></span>原生 TCP/QUIC</span>
           <span><span class="legend-dot" style="background:var(--brand);"></span>Tailscale Direct</span>
           <span><span class="legend-dot" style="background:var(--amber);"></span>中继 (DERP/Relay)</span>
           <span><span class="legend-dot" style="background:var(--text-muted);"></span>离线</span>
@@ -164,6 +167,47 @@
       </div>`;
 
     host.innerHTML = [headerHtml, row1Html, row2Html, row3Html].join('');
+    const notificationButton = host.querySelector('.overview-notifications');
+    const notificationCount = notificationButton.querySelector('.overview-notification-count');
+    let notifications = [];
+    let noticeDialog;
+
+    function setNotifications(items) {
+      notifications = items;
+      notificationCount.textContent = items.length;
+      notificationCount.hidden = !items.length;
+      notificationButton.setAttribute('aria-label', items.length ? `待处理通知，${items.length} 项` : '待处理通知');
+      if (noticeDialog?.open) {
+        const body = noticeDialog.querySelector('.preview-dialog-body');
+        if (body.contains(document.activeElement)) noticeDialog.querySelector('header button').focus();
+        body.innerHTML = noticeListHtml();
+      }
+    }
+
+    function noticeListHtml() {
+      return notifications.length ? `<ul class="overview-notice-list">
+        ${notifications.map((item, index) => `<li class="overview-notice">
+          <span class="overview-notice-icon ${item.icon === 'monitor' ? 'overview-notice-device' : ''}" aria-hidden="true">${ui.icons[item.icon]}</span>
+          <div class="overview-notice-info"><strong>${ui.esc(item.title)}</strong>
+            <span>${ui.esc(item.description)} · <time class="mono" datetime="${ui.esc(item.time)}">${ui.esc(item.time)}</time></span></div>
+          <button type="button" class="btn btn-sm" data-overview-notice="${index}">${ui.esc(item.actionLabel)}</button>
+        </li>`).join('')}
+      </ul>` : '<p class="overview-notice-empty">暂无待处理通知</p>';
+    }
+
+    notificationButton.addEventListener('click', () => {
+      const dialog = ui.previewDialog({ title: '待处理通知', bodyHtml: noticeListHtml(), size: 's' });
+      dialog.classList.add('overview-notice-dialog');
+      noticeDialog = dialog;
+      dialog.addEventListener('close', () => { noticeDialog = null; }, { once: true });
+      dialog.addEventListener('click', event => {
+        const button = event.target.closest('[data-overview-notice]');
+        if (!button) return;
+        const item = notifications[button.dataset.overviewNotice];
+        dialog.addEventListener('close', item.open, { once: true });
+        dialog.close();
+      });
+    });
 
     function setServiceState({ paused, restarting, uptime, queue, upload, download }) {
       const onHold = paused || restarting;
@@ -213,7 +257,7 @@
     }
 
     setServiceState(initialState);
-    return { setServiceState };
+    return { setServiceState, setNotifications };
   }
 
   global.renderOverviewPage = renderOverviewPage;

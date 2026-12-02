@@ -9,7 +9,7 @@
   ];
 
   const pathLabels = {
-    physical: '物理直连',
+    physical: '原生同步',
     'ts-direct': 'Tailscale Direct',
     derp: 'Tailscale DERP',
     'st-relay': 'Syncthing Relay',
@@ -63,11 +63,22 @@
     const toHub = pcUpload.map((rate, i) => Math.min(rate, hubDownload[i]));
     const uploadLink = link('office-a', 'hub', 'ts-direct', 18, !pcState.restarting && !hubState.restarting, toHub);
     const downloadLink = link('office-b', 'office-a', 'physical', 11, !pcState.restarting, pcDownload);
+    uploadLink.requested = 'Tailnet 通道';
+    uploadLink.pathLabel = 'TS Direct';
+    downloadLink.requested = '原生通道';
+    downloadLink.pathLabel = '原生 QUIC';
+    // 只挂接本机对应的连接样本。传输事件与远端视角各自保留原有的观测范围。
+    if (platform === 'pc') {
+      for (const [connection, key] of [[uploadLink, 'tailnet'], [downloadLink, 'quic']]) {
+        const record = global.deviceProxyRecords?.[key];
+        if (connection.connected && record) connection.latestLocalSample = { key, record };
+      }
+    }
     const links = [
       uploadLink,
       downloadLink,
-      link('hub', 'nas', 'derp', 64, !hubState.restarting),
-      link('hub', 'mac', 'offline', null, false)
+      { ...link('hub', 'nas', 'derp', 64, !hubState.restarting), requested: 'Tailnet 通道' },
+      { ...link('hub', 'mac', 'offline', null, false), requested: '原生通道', reason: '对端离线' }
     ];
     const transfers = pcState.queue.filter(task => task.status === 'running').map(task => {
       if (task.direction === 'upload') {

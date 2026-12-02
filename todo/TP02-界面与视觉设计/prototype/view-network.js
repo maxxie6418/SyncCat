@@ -1,12 +1,17 @@
 /* 网络页按同一次采样联动拓扑、速率和记录。 */
 (function (global) {
   const ui = global.SyncCatUI;
-  const tabs = { events: '最近传输', nodes: '节点状态', links: '链路明细' };
+  const tabs = { events: '最近传输', nodes: '节点状态', links: '链路明细', compare: '通道对比' };
   const columns = {
-    events: ['时间', '传输内容', '同步空间', '来源 → 目标', '传输路径', '大小', '状态'],
+    events: ['时间', '传输内容', '同步空间', '来源 → 目标', '同步通道', '大小', '状态'],
     nodes: ['节点 / 角色', '状态', 'Tailnet IP', '发送 / 接收', '在线时长', '最近在线'],
-    links: ['端点 A ⇄ 端点 B', '观测路径', '往返延迟', 'A → B', 'B → A', '链路状态']
+    links: ['端点 A ⇄ 端点 B', '实际路径', '本机出口', '往返延迟', 'A → B', 'B → A', '链路状态'],
+    compare: ['同步通道', '常用路径', '平均发送', '平均接收', '峰值吞吐', '直连占比', '传输样本']
   };
+  const comparison = [
+    { channel: '原生通道', path: 'physical', pathLabel: '原生 QUIC', send: '24.8 MB/s', receive: '21.6 MB/s', peak: '35.4 MB/s', direct: '92%', count: '26 次' },
+    { channel: 'Tailnet 通道', path: 'ts-direct', pathLabel: 'TS Direct', send: '18.1 MB/s', receive: '16.5 MB/s', peak: '27.3 MB/s', direct: '75%', count: '16 次' }
+  ];
   const formatRate = value => (value ? value.toFixed(1) : '0') + ' MB/s';
   const involves = (entry, id) => !id || entry.from === id || entry.to === id;
 
@@ -24,8 +29,8 @@
     });
   }
 
-  function pathLabel(entry) {
-    return `<span class="net-path" data-path="${ui.esc(entry.path)}">${ui.esc(entry.pathLabel)}</span>`;
+  function pathLabel(entry, label = entry.pathLabel) {
+    return `<span class="net-path" data-path="${ui.esc(entry.path)}">${ui.esc(label)}</span>`;
   }
 
   function nodeBadge(node) {
@@ -63,13 +68,45 @@
   function linkRow(link, names) {
     const status = link.connected ? (link.forward + link.reverse > 0 ? '传输中' : '空闲') : (link.path === 'offline' ? '未连接' : '等待重连');
     const tone = { '传输中': 'blue', '空闲': 'green', '未连接': 'gray', '等待重连': 'amber' };
-    return `<tr><td>${endpoints(link, names, '⇄')}</td><td>${link.path === 'offline' ? '—' : pathLabel(link)}</td>
+    const sample = link.latestLocalSample;
+    const exits = { direct: '本机直出（DIRECT）', proxied: '经代理节点转发', unknown: '未知' };
+    let exit = '未知';
+    if (sample) {
+      const { record, key } = sample;
+      const label = exits[record.exit] || '未知';
+      exit = `<span class="net-exit" data-exit="${ui.esc(record.exit)}">${label}</span>
+        <button type="button" class="net-sample-link" data-net-proxy="${ui.esc(key)}"
+          aria-label="查看${ui.esc(record.peer)}的最近采样 ${ui.esc(record.time)}">最近采样 <span class="mono">${ui.esc(record.time)}</span> ›</button>`;
+    }
+    const chosen = link.requested ? `<small>所选 · ${ui.esc(link.requested)}</small>` : '';
+    const reason = link.reason ? `<small>${ui.esc(link.reason)}</small>` : '';
+    return `<tr><td>${endpoints(link, names, '⇄')}</td><td>${link.connected ? pathLabel(link, sample?.record.channel) : '—'}${chosen}</td><td>${exit}</td>
       <td class="mono">${link.latency == null ? '—' : link.latency + ' ms'}</td>
       <td class="mono">${link.connected ? formatRate(link.forward) : '—'}</td><td class="mono">${link.connected ? formatRate(link.reverse) : '—'}</td>
-      <td>${ui.statusBadge(status, tone[status])}</td></tr>`;
+      <td>${ui.statusBadge(status, tone[status])}${reason}</td></tr>`;
   }
 
-  function createNetworkPage(containerId, getSnapshot) {
+  function compareRow(entry) {
+    return `<tr><th scope="row">${entry.channel}</th><td>${pathLabel(entry)}</td>
+      ${[entry.send, entry.receive, entry.peak, entry.direct, entry.count].map(value => `<td class="mono">${value}</td>`).join('')}</tr>`;
+  }
+
+  function openMemoryTest() {
+    ui.previewDialog({
+      title: '内存测速', actionLabel: '开始测速',
+      bodyHtml: `<div class="preview-field-row">
+        <label class="preview-field"><span>目标设备</span><select><option>Office-PC-B</option></select></label>
+        <label class="preview-field"><span>测速通道</span><select><option>原生通道</option><option>Tailnet 通道</option></select></label>
+      </div>
+      <p class="preview-note">两端通过内存传输探测数据，记录该通道的延迟和吞吐。</p>
+      <div class="tbl-scroll"><table aria-label="测速结果">
+        <thead><tr><th scope="col">实际路径</th><th scope="col">往返延迟</th><th scope="col">发送速率</th><th scope="col">接收速率</th></tr></thead>
+        <tbody><tr><td>待测</td><td>—</td><td>—</td><td>—</td></tr></tbody>
+      </table></div>`
+    });
+  }
+
+  function createNetworkPage(containerId, getSnapshot, openProxyConnection) {
     const host = document.getElementById(containerId);
     let selectedId = null;
     let activeTab = 'events';
@@ -77,7 +114,7 @@
     let previousTable = '';
     host.innerHTML = ui.pageHeader({
       title: '网络状态',
-      tip: '这里展示本机和服务节点汇总的观测样例。箭头指向接收端，速率为被动采样。',
+      tip: '箭头指向传输接收端。链路明细的本机出口取自该连接最近一次匹配的样例观测，历史文件传输单独记录。',
       rightHtml: '<div class="segmented net-scopes" role="tablist" aria-label="网络观测范围"></div>'
     }) + `<div class="net-scope-panel" id="net-scope-panel" role="tabpanel">
       <div class="grid-3-2 net-workspace"><div class="net-map"></div><div class="net-metrics"></div></div>
@@ -139,19 +176,29 @@
           .map(e => transferRow(e, names));
       } else if (activeTab === 'nodes') {
         rows = snapshot.nodes.filter(n => !selectedId || n.id === selectedId).map(n => nodeRow(n, snapshot));
-      } else {
+      } else if (activeTab === 'links') {
         rows = snapshot.links.filter(link => involves(link, selectedId)).map(link => linkRow(link, names));
+      } else {
+        const hasComparison = snapshot.localId === 'office-a' && (!selectedId || selectedId === 'office-a' || selectedId === 'office-b');
+        rows = hasComparison ? comparison.map(compareRow) : [];
       }
-      const message = activeTab === 'events' ? '当前范围内没有符合条件的传输记录' : '当前范围内暂无观测记录';
+      const message = { events: '当前范围内没有符合条件的传输记录', compare: '当前范围内暂无同一对设备的双通道样本。' }[activeTab] || '当前范围内暂无观测记录';
       const headers = columns[activeTab];
-      const html = `<table aria-label="${tabs[activeTab]}"><thead><tr>${headers.map(col => `<th scope="col"${col === '同步空间' ? ' class="net-space-col"' : ''}>${col}</th>`).join('')}</tr></thead>
+      const compareTools = activeTab === 'compare' && rows.length ? `<div class="net-compare-tools">
+        <div><strong>Office-PC-A ⇄ Office-PC-B</strong><span>近 24 小时 · 传输样例</span></div>
+        <button type="button" class="btn btn-sm" data-net-memory>内存测速</button>
+      </div>` : '';
+      const html = `${compareTools}<table aria-label="${tabs[activeTab]}"><thead><tr>${headers.map(col => `<th scope="col"${col === '同步空间' ? ' class="net-space-col"' : ''}>${col}</th>`).join('')}</tr></thead>
         <tbody>${rows.join('') || `<tr><td class="net-empty" colspan="${headers.length}">${message}</td></tr>`}</tbody></table>`;
-      host.querySelector('.net-row-count').textContent = `${rows.length} ${activeTab === 'nodes' ? '台' : '条'}`;
+      host.querySelector('.net-row-count').textContent = activeTab === 'compare' ? '' : `${rows.length} ${activeTab === 'nodes' ? '台' : '条'}`;
       if (html === previousTable) return;
-      const focusedNode = table.contains(document.activeElement) && document.activeElement.dataset.netNode;
+      const focused = table.contains(document.activeElement) ? document.activeElement : null;
+      const focusedNode = focused?.dataset.netNode;
+      const focusedSample = focused?.dataset.netProxy;
       table.innerHTML = html;
       previousTable = html;
       if (focusedNode) table.querySelector(`[data-net-node="${focusedNode}"]`)?.focus({ preventScroll: true });
+      if (focusedSample) table.querySelector(`[data-net-proxy="${focusedSample}"]`)?.focus({ preventScroll: true });
     }
 
     function render() {
@@ -182,6 +229,9 @@
 
     filter.addEventListener('change', displayTable);
     table.addEventListener('click', e => {
+      if (e.target.closest('[data-net-memory]')) return openMemoryTest();
+      const sample = e.target.closest('[data-net-proxy]');
+      if (sample) return openProxyConnection(sample.dataset.netProxy);
       const button = e.target.closest('[data-net-node]');
       if (button) { selectNode(button.dataset.netNode); setTab('links'); tabButtons[2].focus({ preventScroll: true }); }
     });

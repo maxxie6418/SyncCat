@@ -1,4 +1,4 @@
-/* 设备管理原型：策略在本次打开页面期间按设备保存。 */
+/* 设备管理原型：本机资料、网络状态和对端策略。 */
 (function (global) {
   const ui = global.SyncCatUI;
   const appVersion = 'v0.1.0-m0';
@@ -39,11 +39,33 @@
       }
     }
   };
-  const routes = {
-    native: ['原生优先', '新连接优先使用 Syncthing 原生通道。'],
-    tailscale: ['Tailscale 优先', '新连接优先使用 Tailscale 尾网通道。'],
-    tailnetOnly: ['仅 Tailscale', '新连接仅使用尾网通道，尾网不可用时等待重连。']
-  };
+  function tailnetCard(profile) {
+    return ui.panelCard({
+      title: 'Tailnet 授权', cls: 'device-tailnet-card',
+      rightHtml: ui.statusBadge('已授权', 'green'),
+      bodyHtml: `<div class="device-tailnet-content">
+        <dl class="device-tailnet-facts">
+          <div><dt>Tailnet 地址</dt><dd class="mono">${ui.esc(profile.ip)}</dd></div>
+          <div><dt>接入方式</dt><dd>SyncCat 内嵌 tsnet</dd></div>
+        </dl>
+        <button type="button" class="btn" data-tailnet-auth-preview>查看浏览器授权</button>
+      </div>`
+    });
+  }
+
+  function openTailnetAuthPreview() {
+    ui.previewDialog({
+      title: 'Tailnet 浏览器授权',
+      bodyHtml: `<div class="device-auth-preview">
+        <section><div class="device-auth-heading"><h3>浏览器授权</h3>${ui.statusBadge('等待授权', 'amber')}</div>
+          <div class="device-auth-action"><p>在 Tailscale 官方浏览器页登录后，回到 SyncCat 查看节点地址。</p>
+            <button type="button" class="btn btn-sm" disabled>打开授权页面</button></div></section>
+        <section><div class="device-auth-heading"><h3>重新授权</h3>${ui.statusBadge('授权链接已过期', 'red')}</div>
+          <div class="device-auth-action"><p>重新获取浏览器授权链接。</p>
+            <button type="button" class="btn btn-sm" disabled>重试授权</button></div></section>
+      </div>`
+    });
+  }
 
   function deviceIcon(isDesktop) {
     const shape = isDesktop
@@ -81,7 +103,7 @@
         <div class="device-identity-text">
           <div class="device-caption">当前设备 <span class="device-online">在线</span></div>
           <h2 aria-label="${ui.esc(profile.name)}">${copyValue('设备名称', profile.name)}</h2>
-          <div class="device-caption">${profile.type} <span class="mono">${copyValue('Tailnet IP', profile.ip)}</span></div>
+          <div class="device-caption">${profile.type} ${profile.ip ? `<span class="mono">${copyValue('Tailnet IP', profile.ip)}</span>` : ''}</div>
         </div>
       </div>
       <div class="device-metrics">
@@ -93,147 +115,149 @@
   }
 
   function deviceDetails(profile, isDesktop) {
-    const pathLabel = isDesktop ? '' : '（容器内）';
     return ui.panelCard({
       title: '本机资料',
-      tip: '本地 IP 和组件版本为原型示例。HomeLab 显示容器网卡地址。点击设备 ID 可复制完整值。',
+      tip: 'HomeLab 显示容器网卡地址。点击设备 ID 可复制完整值。',
       bodyHtml: `<dl class="device-facts">
         <div class="device-fact device-fact-id"><dt>设备 ID</dt><dd class="mono">${copyValue('设备 ID', profile.deviceId)}</dd></div>
         <div class="device-fact"><dt>运行环境</dt><dd>${profile.runtime}</dd></div>
         <div class="device-fact"><dt>节点在线时长</dt><dd>${profile.uptime}</dd></div>
-        <div class="device-fact"><dt>SyncCat 版本</dt><dd class="mono">${copyValue('SyncCat 版本', profile.appVersion)}</dd></div>
-        <div class="device-fact"><dt>Syncthing 版本</dt><dd class="mono">${copyValue('Syncthing 版本', profile.engineVersion)}</dd></div>
-        <div class="device-fact"><dt>Tailscale（tsnet）版本</dt><dd class="mono">${copyValue('Tailscale 版本', profile.tailscaleVersion)}</dd></div>
         <div class="device-fact"><dt>本地 IP${isDesktop ? '' : '（容器网卡）'}</dt><dd class="mono">${copyValue('本地 IP', profile.localIp)}</dd></div>
         <div class="device-fact"><dt>管理界面</dt><dd>${profile.managementUi}</dd></div>
         <div class="device-fact"><dt>网络接口</dt><dd>${profile.networkInterface}</dd></div>
         <div class="device-fact"><dt>组网方式</dt><dd>${profile.network}</dd></div>
         <div class="device-fact"><dt>引擎管理监听</dt><dd class="mono">${copyValue('引擎管理监听', profile.guiAddress)}</dd></div>
         <div class="device-fact"><dt>同步数据端口</dt><dd class="mono">${profile.syncPort} · TCP / QUIC</dd></div>
-        <div class="device-fact"><dt>配置目录${pathLabel}</dt><dd class="mono">${copyValue('配置目录', profile.configDir)}</dd></div>
-        <div class="device-fact"><dt>数据目录${pathLabel}</dt><dd class="mono">${copyValue('数据目录', profile.dataDir)}</dd></div>
       </dl>`
     });
   }
 
-  function rateFields(policy) {
-    return `<div class="device-rate-fields">${[['upload', '上传上限'], ['download', '下载上限']].map(([key, label]) =>
-      `<label>${label}<select class="select-sm" data-local-policy="${key}" aria-label="本机${label}">
-        ${[0, 1, 5, 10, 25, 50].map(rate =>
-          `<option value="${rate}" ${rate === policy[key] ? 'selected' : ''}>${rate ? rate + ' MiB/s' : '不限'}</option>`).join('')}
-      </select></label>`).join('')}</div>`;
-  }
-
-  function pauseSwitch(key, label, detail, checked) {
-    return `<label class="setting-row device-switch-row">
-      <span class="setting-info"><span class="setting-name">${label}</span><span class="setting-desc">${detail}</span></span>
-      <input type="checkbox" role="switch" aria-label="${label}" data-local-policy="${key}" ${checked ? 'checked' : ''}>
-    </label>`;
-  }
-
-  function localPolicies(policy, isDesktop) {
-    const routeChoices = `<div class="segmented device-route-choices" role="radiogroup" aria-label="本机默认路由">
-      ${Object.entries(routes).map(([key, [label]]) =>
-        `<label><input type="radio" name="device-default-route" data-local-policy="route" value="${key}" ${key === policy.route ? 'checked' : ''}><span>${label}</span></label>`).join('')}
-      </div>
-      <p class="device-route-note" aria-live="polite">${routes[policy.route][1]}</p>`;
-    const routeCard = ui.panelCard({
-      title: isDesktop ? '本机传输策略' : '默认路由', tip: '手动选择本机发起新连接时使用的通道。上下行上限适用于本机的总传输量，可为单台远端设备另外设限。',
-      cls: 'device-policy-card', bodyHtml: routeChoices + (isDesktop ? rateFields(policy) : '')
-    });
-    const secondCard = isDesktop ? ui.panelCard({
-      title: '自动暂停', tip: '条件解除后恢复由该条件暂停的同步。手动冻结的设备仍需手动解冻。',
-      cls: 'device-policy-card',
-      bodyHtml: `<div class="setting-list device-switch-list">
-        ${pauseSwitch('metered', '计费网络暂停', '连入标记为计费的网络时暂停同步', policy.metered)}
-        ${pauseSwitch('battery', '低电量暂停', '使用电池且电量低于 20% 时暂停同步', policy.battery)}
-      </div>`
-    }) : ui.panelCard({
-      title: '传输限速', tip: '限制此服务节点的总传输速率。单台远端设备可再设置更低的上限。',
-      cls: 'device-policy-card', bodyHtml: rateFields(policy)
-    });
-    return `<div class="device-policy-grid">${routeCard}${secondCard}</div>`;
-  }
-
-  function renderDevicesPage(containerId) {
-    const host = document.getElementById(containerId);
-    let platform = 'pc';
-    const policies = {
-      pc: { route: 'tailscale', upload: 0, download: 0, metered: true, battery: true },
-      web: { route: 'tailscale', upload: 0, download: 0 }
-    };
-    host.innerHTML = ui.pageHeader({
-      title: '设备管理',
-      tip: '管理当前设备的默认策略，以及它与每台远端设备之间的同步。原型使用示例读数，设置在本次打开期间保留。'
-    }) + `
-      <div role="tablist" class="device-tabs" aria-label="设备管理范围">
-        <button type="button" role="tab" id="tabLocalDevice" aria-controls="panelLocalDevice" aria-selected="true">本机设备</button>
-        <button type="button" role="tab" id="tabCloudDevices" aria-controls="panelCloudDevices" aria-selected="false" tabindex="-1">云端设备</button>
-      </div>
-      <section role="tabpanel" id="panelLocalDevice" aria-labelledby="tabLocalDevice" class="device-local"></section>
-      <section role="tabpanel" id="panelCloudDevices" aria-labelledby="tabCloudDevices" class="device-peers-host" hidden></section>`;
-    const local = host.querySelector('.device-local');
-    const peers = global.renderDevicePeers(host.querySelector('.device-peers-host'), profiles.pc.id, routes[policies.pc.route][0]);
-    const tabs = Array.from(host.querySelectorAll('[role="tab"]'));
-
-    function selectTab(selected) {
-      if (selected.id === 'tabLocalDevice') peers.closeEditor(false);
+  function bindDeviceTabs(list, onSelect) {
+    const tabs = Array.from(list.querySelectorAll('[role="tab"]'));
+    function activate(selected) {
       tabs.forEach(tab => {
         const active = tab === selected;
         tab.setAttribute('aria-selected', String(active));
         tab.tabIndex = active ? 0 : -1;
         document.getElementById(tab.getAttribute('aria-controls')).hidden = !active;
       });
+      onSelect(selected);
     }
-
     tabs.forEach((tab, index) => {
-      tab.addEventListener('click', () => selectTab(tab));
+      tab.addEventListener('click', () => activate(tab));
       tab.addEventListener('keydown', event => {
-        const next = { ArrowLeft: 1 - index, ArrowRight: 1 - index, Home: 0, End: 1 }[event.key];
+        const next = {
+          ArrowLeft: (index + tabs.length - 1) % tabs.length,
+          ArrowRight: (index + 1) % tabs.length,
+          Home: 0, End: tabs.length - 1
+        }[event.key];
         if (next === undefined) return;
         event.preventDefault();
-        selectTab(tabs[next]);
+        activate(tabs[next]);
         tabs[next].focus();
       });
+    });
+  }
+
+  function renderDevicesPage(containerId) {
+    const host = document.getElementById(containerId);
+    let platform = 'pc';
+    let selectedCategory = 'profile';
+    const defaultRoutes = { pc: 'Tailscale 优先', web: 'Tailscale 优先' };
+    host.innerHTML = ui.pageHeader({
+      title: '设备管理',
+      tip: '查看本机资料和网络状态，管理与各对端设备之间的同步。',
+      rightHtml: '<button type="button" class="btn btn-primary device-add-peer">添加设备</button>'
+    }) + `
+      <div class="device-toolbar">
+        <div role="tablist" class="device-function-tabs" aria-label="本机功能"></div>
+        <div role="tablist" class="device-scope-switch" aria-label="设备管理范围">
+          <button type="button" role="tab" id="tabLocalDevice" aria-controls="panelLocalDevice" aria-selected="true">本机设备</button>
+          <button type="button" role="tab" id="tabCloudDevices" aria-controls="panelCloudDevices" aria-selected="false" tabindex="-1">云端设备</button>
+        </div>
+      </div>
+      <section role="tabpanel" id="panelLocalDevice" aria-labelledby="tabLocalDevice" class="device-local"></section>
+      <section role="tabpanel" id="panelCloudDevices" aria-labelledby="tabCloudDevices" class="device-peers-host" hidden></section>`;
+    const local = host.querySelector('.device-local');
+    const functions = host.querySelector('.device-function-tabs');
+    const addPeer = host.querySelector('.device-add-peer');
+    const localTab = host.querySelector('#tabLocalDevice');
+    const cloudTab = host.querySelector('#tabCloudDevices');
+    let selectProxyConnection;
+    const peers = global.renderDevicePeers(host.querySelector('.device-peers-host'), profiles.pc.id,
+      defaultRoutes.pc, profiles.pc.deviceId);
+    bindDeviceTabs(host.querySelector('.device-scope-switch'), selected => {
+      functions.hidden = platform !== 'pc' || selected !== localTab;
+      if (selected === localTab) peers.closeEditor(false);
     });
 
     function renderLocal() {
       const isDesktop = platform === 'pc';
       const profile = profiles[platform];
-      local.innerHTML = summary(profile, isDesktop) + deviceDetails(profile, isDesktop) + localPolicies(policies[platform], isDesktop);
+      addPeer.hidden = !isDesktop;
+      functions.hidden = !isDesktop || localTab.getAttribute('aria-selected') !== 'true';
+      const details = deviceDetails(profile, isDesktop);
+      if (!isDesktop) {
+        functions.replaceChildren();
+        local.innerHTML = summary(profile, false) + `<div class="device-settings-content">${details}</div>`;
+        selectProxyConnection = null;
+        return;
+      }
+
+      const categories = [
+        { id: 'profile', label: '本机资料', content: details + tailnetCard(profile) },
+        { id: 'proxy', label: '代理与 TUN', content: '' }
+      ];
+      const menu = categories.map(({ id, label }) =>
+        `<button type="button" role="tab" id="local-tab-${id}" data-category="${id}"
+          aria-controls="local-panel-${id}" aria-selected="${id === selectedCategory}" tabindex="${id === selectedCategory ? 0 : -1}">${label}</button>`).join('');
+      const panels = categories.map(({ id, content }) =>
+        `<section class="device-settings-pane" role="tabpanel" id="local-panel-${id}"
+          aria-labelledby="local-tab-${id}" ${id === selectedCategory ? '' : 'hidden'}>${content}</section>`).join('');
+      functions.innerHTML = menu;
+      local.innerHTML = summary(profile, true) + `<div class="device-settings-content">${panels}</div>`;
+      selectProxyConnection = global.renderDeviceProxyPanel(local.querySelector('#local-panel-proxy'));
+      bindDeviceTabs(functions, tab => {
+        selectedCategory = tab.dataset.category;
+      });
     }
+
+    addPeer.addEventListener('click', () => {
+      cloudTab.click();
+      peers.addDevice();
+    });
 
     local.addEventListener('click', event => {
       const field = event.target.closest('[data-device-copy]');
       if (field) ui.copyRawText(field.dataset.deviceCopy, `已复制${field.dataset.copyLabel}`);
+      if (event.target.closest('[data-tailnet-auth-preview]')) openTailnetAuthPreview();
     });
 
-    local.addEventListener('change', event => {
-      const control = event.target;
-      const key = control.dataset.localPolicy;
-      if (!key) return;
-      const policy = policies[platform];
-      if (key === 'route') {
-        policy.route = control.value;
-        peers.setDefaultRoute(routes[policy.route][0]);
-        local.querySelector('.device-route-note').textContent = routes[policy.route][1];
-        ui.pushToast(`${profiles[platform].name} 的默认路由已设为${routes[policy.route][0]}`);
-      } else if (control.type === 'checkbox') {
-        policy[key] = control.checked;
-        ui.pushToast(`${control.getAttribute('aria-label')}已${control.checked ? '开启' : '关闭'}`);
-      } else {
-        policy[key] = Number(control.value);
-        ui.pushToast(`${control.getAttribute('aria-label')}已设为${control.selectedOptions[0].textContent}`);
-      }
-    });
     renderLocal();
     return {
       closePeerPolicy: () => peers.closeEditor(false),
+      getPairingNotice: () => peers.getPairingNotice(),
+      focusPairingRequest() {
+        if (platform !== 'pc') return;
+        cloudTab.click();
+        peers.focusPairingRequest();
+      },
+      openProxyConnection(key) {
+        if (!selectProxyConnection?.(key)) return;
+        localTab.click();
+        host.querySelector('#local-tab-proxy').click();
+        local.querySelector('[data-connection][aria-pressed="true"]')?.focus();
+      },
+      setDefaultRoute(label) {
+        defaultRoutes[platform] = label;
+        peers.setDefaultRoute(label);
+      },
       setPlatform(next) {
         if (next !== platform) {
           platform = next;
           renderLocal();
-          peers.setLocalDevice(profiles[platform].id, routes[policies[platform].route][0]);
+          const profile = profiles[platform];
+          peers.setLocalDevice(profile.id, defaultRoutes[platform], profile.deviceId);
         }
         return profiles[platform];
       }

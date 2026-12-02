@@ -2,7 +2,7 @@
 (function (global) {
   const ui = global.SyncCatUI;
   const ns = 'http://www.w3.org/2000/svg';
-  const pathNames = { physical: '局域网直连', 'ts-direct': 'TS Direct', derp: 'DERP 中继', 'st-relay': 'ST Relay', offline: '未连接' };
+  const pathNames = { physical: '原生同步', 'ts-direct': 'TS Direct', derp: 'DERP 中继', 'st-relay': 'ST Relay', offline: '未连接' };
   const layouts = {
     wide: {
       width: 752, height: 324,

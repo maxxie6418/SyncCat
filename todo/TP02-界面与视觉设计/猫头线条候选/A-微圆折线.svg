@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64"
+     fill="none" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"
+     role="img" aria-label="SyncCat 猫头，A 微圆折线">
+  <path stroke="#1E293B"
+        d="M23.5 20.5 L16.5 15 Q14 13 14 16.3 V33.5
+           Q14 37 16 39.8 L21.6 47.6 Q24 51 28.2 51 H35.8"/>
+  <path stroke="#2563EB"
+        d="M30 20.5 H39.3 Q40.5 20.5 41.5 19.7 L47.5 15
+           Q50 13 50 16.3 V33.5 Q50 37 48 39.8 L42 47.8"/>
+</svg>

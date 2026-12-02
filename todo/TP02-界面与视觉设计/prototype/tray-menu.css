@@ -18,9 +18,9 @@
 .tray-panel {
   display: flex; flex-direction: column; min-height: 0; overflow: hidden;
   height: min(455px, calc(var(--tray-height, 100dvh) - 46px));
-  overscroll-behavior: contain; scrollbar-width: thin;
+  overscroll-behavior: contain;
 }
-.tray-info-view, .tray-about { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.tray-info-view, .tray-about { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .tray-info-view { display: flex; flex-direction: column; }
 .tray-panel:focus { outline: none; }
 .tray-preview button:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
@@ -50,7 +50,7 @@
 .tray-queue-title strong { font-weight: 650; }
 .tray-queue-title span { font-size: 10px; color: var(--text-muted); }
 .tray-queue-stage { position: relative; isolation: isolate; overflow: hidden; flex: 1; min-height: 42px; }
-.tray-queue { position: absolute; inset: 0 5px; list-style: none; margin: 0; padding: 0 0 5px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.tray-queue { position: absolute; inset: 0 5px; list-style: none; margin: 0; padding: 0 0 5px; overflow-y: auto; overscroll-behavior: contain; }
 .tray-queue-stage:has(.tray-chart-shelf[aria-hidden="false"]) { min-height: calc(42px + var(--tray-trend-height, 0px)); }
 .tray-queue:has(+ .tray-chart-shelf[aria-hidden="false"]) {
   padding-bottom: calc(var(--tray-trend-height, 0px) + 5px);
