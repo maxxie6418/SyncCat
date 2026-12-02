@@ -1,0 +1,32 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "SyncCat",
+  "identifier": "app.synccat.desktop",
+  "build": {
+    "frontendDist": "../../frontend/dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "SyncCat",
+        "decorations": false,
+        "width": 1160,
+        "height": 760,
+        "minWidth": 760,
+        "minHeight": 540,
+        "center": true,
+        "create": false
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data:; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-src 'none'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "externalBin": ["binaries/synccat-agent", "binaries/syncthing"],
+    "resources": {"binaries/syncthing-notices/": "syncthing-notices/"},
+    "icon": ["icons/icon.png", "icons/icon.ico"]
+  }
+}

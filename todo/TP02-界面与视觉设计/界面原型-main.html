@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SyncCat · 界面原型（落稿版 · 模块化组件架构）</title>
+  <link rel="stylesheet" href="prototype/tokens.css" />
+  <link rel="stylesheet" href="prototype/components.css" />
+  <link rel="stylesheet" href="prototype/network-topology.css" />
+  <link rel="stylesheet" href="prototype/network-metrics.css" />
+  <link rel="stylesheet" href="prototype/view-network.css" />
+  <link rel="stylesheet" href="prototype/view-devices.css" />
+  <link rel="stylesheet" href="prototype/device-peers.css" />
+  <link rel="stylesheet" href="prototype/tray-menu.css" />
+</head>
+<body data-theme="light">
+
+  <div class="global-tooltip" id="globalTooltip"></div>
+  <div class="topo-node-tip" id="topoNodeTip"></div>
+
+  <!-- 顶部原型控制栏 -->
+  <div class="proto-toolbar">
+    <div class="proto-title">
+      <span>SyncCat 落稿版原型</span>
+      <span class="proto-badge">总概览已定稿 · 组件化架构</span>
+      <span class="mode-pill mono" id="winSizeBadge" data-tip="支持拖拽窗口右下角或点击右侧切换不同分辨率画幅">-- × --</span>
+    </div>
+    <div class="proto-controls">
+      <div class="segmented" id="sizeSwitch">
+        <button class="active" data-size="auto">自适应</button>
+        <button data-size="1080p">1080p</button>
+        <button data-size="720p">1280×720</button>
+        <button data-size="narrow">960 窄窗</button>
+      </div>
+      <div class="segmented" id="platformSwitch">
+        <button class="active" data-platform="pc">PC 客户端</button>
+        <button data-platform="web">HomeLab Web 端</button>
+      </div>
+      <button type="button" class="btn" id="btnTrayPreview" aria-haspopup="dialog" aria-expanded="false">托盘菜单</button>
+      <button class="btn" id="btnToggleTheme">深浅色切换</button>
+      <button class="btn" id="btnVisualRules">视觉规则</button>
+    </div>
+  </div>
+
+  <!-- 主应用窗口外壳 -->
+  <div class="app-shell" id="appShell">
+    <div class="toast-stack" id="toastStack"></div>
+
+    <!-- 顶栏：左上角 Logo + 应用版本号 + ST 引擎版本号 -->
+    <header class="window-chrome">
+      <div class="chrome-left">
+        <img class="app-logo" alt="" src="../../src/frontend/src/assets/synccat-logo.svg" />
+        <span class="app-name">SyncCat</span>
+        <span class="chrome-version mono" id="appVersionChip" data-tip="SyncCat 应用版本"></span>
+        <span class="chrome-version mono" id="engineVersionChip" data-tip="Syncthing 引擎版本"></span>
+        <span class="chrome-mode" id="modeLabel" hidden>HomeLab Web 端</span>
+      </div>
+      <div class="win-controls" id="winControls" role="group" aria-label="窗口控制">
+        <button type="button" class="caption-button" title="最小化到托盘" aria-label="最小化到托盘">
+          <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1 6.5h10"/></svg>
+        </button>
+        <button type="button" class="caption-button" title="最大化" aria-label="最大化">
+          <svg viewBox="0 0 12 12" aria-hidden="true"><rect x="1.5" y="1.5" width="9" height="9"/></svg>
+        </button>
+        <button type="button" class="caption-button caption-close" title="关闭至托盘" aria-label="关闭至托盘">
+          <svg viewBox="0 0 12 12" aria-hidden="true"><path d="m1.5 1.5 9 9m0-9-9 9"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <div class="app-body">
+      <!-- 左侧栏 -->
+      <aside class="sidebar">
+        <div class="nav-wrap">
+          <div class="nav-group">
+            <div class="nav-group-label">核心场景</div>
+            <div class="nav-list">
+              <button type="button" class="nav-item active" data-main-view="overview" aria-current="page" onclick="switchMainView('overview')">
+                <span>总概览</span>
+                <span class="badge badge-green" style="font-size:10px;">正常</span>
+              </button>
+              <button type="button" class="nav-item" data-main-view="spaces" onclick="switchMainView('spaces')">同步空间</button>
+              <button type="button" class="nav-item" data-main-view="network" onclick="switchMainView('network')">网络状态</button>
+              <button type="button" class="nav-item" data-main-view="browser" onclick="switchMainView('browser')">内容浏览</button>
+            </div>
+          </div>
+          <div class="nav-group">
+            <div class="nav-group-label">设备与排障</div>
+            <div class="nav-list">
+              <button type="button" class="nav-item" data-main-view="devices" onclick="switchMainView('devices')">设备管理</button>
+            </div>
+          </div>
+          <div class="nav-todo-hint">其余菜单随页面确认逐步加入</div>
+        </div>
+
+        <!-- 设备摘要和浮层从当前节点资料取值。 -->
+        <button type="button" class="identity-card" id="identityTrigger" aria-haspopup="dialog" aria-controls="identityPopover" aria-expanded="false" onclick="toggleIdentityPopover()">
+          <span class="id-card-row">
+            <span class="id-name-wrap">
+              <span class="status-dot"></span>
+              <span class="node-meta-title" id="nodeRoleTitle">Office-PC-A</span>
+            </span>
+            <span class="badge badge-green">在线</span>
+          </span>
+          <span class="id-card-row">
+            <span class="node-meta-sub mono" id="nodeIpSub" title="Tailscale IP"></span>
+            <span class="sync-pill" id="nodeSyncSub">已同步</span>
+          </span>
+        </button>
+
+        <!-- 本机身份详情浮层：点击名称或任意条目即复制（无需多余复制按钮），底栏保留全部复制 -->
+        <div class="identity-popover" id="identityPopover" role="dialog" aria-label="本机身份详情">
+          <div class="pop-head">
+            <button type="button" class="pop-title-btn" onclick="copyField('设备名称', 'id-name', this)" data-tip="点击直接复制设备名称">
+              <span id="id-name">Office-PC-A</span>
+              <span class="badge badge-green" style="font-size:10px;">在线</span>
+              <svg class="kv-copy-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+            </button>
+            <button class="win-btn" onclick="toggleIdentityPopover(false)" aria-label="关闭">✕</button>
+          </div>
+          <div class="pop-body" id="identityFields"></div>
+          <div class="pop-foot">
+            <span style="font-size:11px;color:var(--text-muted);">点击名称或任意条目即可复制</span>
+            <button class="btn btn-primary btn-sm" onclick="copyAllIdentity()">复制全部</button>
+          </div>
+        </div>
+      </aside>
+
+      <!-- 右侧主操作区：由模块化视图填充 -->
+      <main class="main-content" id="mainContent">
+        <div id="viewOverview" class="view-page view-fill"></div>
+        <div id="viewSpaces" class="view-page view-fill hidden"></div>
+        <div id="viewNetwork" class="view-page view-doc hidden"></div>
+        <div id="viewBrowser" class="view-page view-fill hidden"></div>
+        <div id="viewDevices" class="view-page view-doc hidden"></div>
+        <div id="viewRules" class="view-page view-doc hidden"></div>
+      </main>
+    </div>
+  </div>
+
+  <!-- 可复用组件库与分页面脚本（兼容 file:// 直接打开） -->
+  <script src="prototype/components.js"></script>
+  <script src="prototype/service-preview.js"></script>
+  <script src="prototype/tray-menu.js"></script>
+  <script src="prototype/view-overview.js"></script>
+  <script src="prototype/network-preview.js"></script>
+  <script src="prototype/network-topology.js"></script>
+  <script src="prototype/network-metrics.js"></script>
+  <script src="prototype/view-network.js"></script>
+  <script src="prototype/view-spaces.js"></script>
+  <script src="prototype/view-browser.js"></script>
+  <script src="prototype/device-peers.js"></script>
+  <script src="prototype/view-devices.js"></script>
+  <script src="prototype/view-rules.js"></script>
+  <script>
+    // 1. 挂载初始视图
+    let activePlatform = 'pc';
+    const services = {
+      pc: createServicePreview('3 天 14 小时', message => updateService('pc', message)),
+      web: createServicePreview('28 天 6 小时', message => updateService('web', message))
+    };
+    const overviewPage = renderOverviewPage('viewOverview', services.pc.getState());
+    const networkPage = createNetworkPage('viewNetwork', () =>
+      getNetworkSnapshot(activePlatform, services.pc.getState(), services.web.getState()));
+    const spacesPage = renderSpacesPage('viewSpaces');
+    const browserPage = renderBrowserPage('viewBrowser');
+    const devicesPage = renderDevicesPage('viewDevices');
+    renderVisualRulesPage('viewRules');
+    const desktopProfile = devicesPage.setPlatform('pc');
+    const trayButton = document.getElementById('btnTrayPreview');
+    const tray = createTrayPreview(trayButton, {
+      profile: desktopProfile,
+      getState: services.pc.getState,
+      togglePause: services.pc.togglePause,
+      restart: services.pc.restart,
+      openView(view, spaceName) {
+        switchMainView(view);
+        if (view === 'spaces' && spaceName) spacesPage.openSpace(spaceName);
+        document.querySelector('[data-main-view="' + view + '"]').focus();
+      }
+    });
+
+    // 2. 全局 Tooltip 悬停提示
+    const tooltip = document.getElementById('globalTooltip');
+    document.addEventListener('mouseover', (e) => {
+      const target = e.target.closest('[data-tip]');
+      if (!target) return;
+      tooltip.textContent = target.getAttribute('data-tip') || '';
+      const rect = target.getBoundingClientRect();
+      tooltip.style.left = Math.min(window.innerWidth - 280, Math.max(12, rect.left)) + 'px';
+      tooltip.style.top = (rect.bottom + 8) + 'px';
+      tooltip.classList.add('show');
+    });
+    document.addEventListener('mouseout', (e) => {
+      if (e.target.closest('[data-tip]')) tooltip.classList.remove('show');
+    });
+
+    // 3. 拓扑节点悬停详情卡片（在线时长、最近传输时间、上传下载累计量，不含当前速度）
+    const topoNodeTip = document.getElementById('topoNodeTip');
+    document.querySelectorAll('.topo-node-card').forEach(node => {
+      node.addEventListener('mouseenter', () => {
+        const name = node.getAttribute('data-node-name') || '';
+        const status = node.getAttribute('data-node-status') || '';
+        const uptime = node.getAttribute('data-node-uptime') || '';
+        const last = node.getAttribute('data-node-last') || '';
+        const up = node.getAttribute('data-node-up') || '';
+        const down = node.getAttribute('data-node-down') || '';
+        const badgeCls = status === '离线' ? 'badge-gray' : (status === '待机' ? 'badge-amber' : 'badge-green');
+        topoNodeTip.innerHTML = `
+          <div class="tnt-head">
+            <span>${name}</span>
+            <span class="badge ${badgeCls}" style="font-size:10px;">${status}</span>
+          </div>
+          <div class="tnt-rows">
+            <div class="tnt-row"><span class="tnt-label">在线时长</span><span class="tnt-val">${uptime}</span></div>
+            <div class="tnt-row"><span class="tnt-label">最近传输</span><span class="tnt-val">${last}</span></div>
+            <div class="tnt-row"><span class="tnt-label">累计上传</span><span class="tnt-val" style="color:var(--brand);">${up}</span></div>
+            <div class="tnt-row"><span class="tnt-label">累计下载</span><span class="tnt-val" style="color:var(--green);">${down}</span></div>
+          </div>`;
+        const rect = node.getBoundingClientRect();
+        const left = Math.min(window.innerWidth - 236, Math.max(12, rect.left + (rect.width - 224) / 2));
+        const top = (rect.bottom + 145 > window.innerHeight) ? (rect.top - 134) : (rect.bottom + 8);
+        topoNodeTip.style.left = left + 'px';
+        topoNodeTip.style.top = top + 'px';
+        topoNodeTip.classList.add('show');
+      });
+      node.addEventListener('mouseleave', () => topoNodeTip.classList.remove('show'));
+    });
+
+    // 4. 本机身份详情浮层与点击即复制
+    const detailFields = [
+      ['deviceId', 'Device ID'], ['localIp', '本地 IP'], ['ip', 'Tailscale IP'],
+      ['appVersion', 'SyncCat 版本'], ['engineVersion', 'Syncthing 版本'], ['tailscaleVersion', 'Tailscale 版本'],
+      ['portsLabel', '服务端口'], ['configDir', '配置目录']
+    ];
+    const identityFields = document.getElementById('identityFields');
+    identityFields.innerHTML = detailFields.map(([key, label]) => `
+      <button type="button" class="kv-row" data-field="${key}">
+        <span class="kv-label">${label}</span>
+        <span class="kv-right"><span class="kv-val" id="id-${key}"></span>
+          <svg class="kv-copy-ico" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+        </span>
+      </button>`).join('');
+    identityFields.addEventListener('click', event => {
+      const row = event.target.closest('[data-field]');
+      if (row) copyField(row.querySelector('.kv-label').textContent, 'id-' + row.dataset.field, row);
+    });
+
+    function toggleIdentityPopover(force) {
+      const pop = document.getElementById('identityPopover');
+      const card = document.getElementById('identityTrigger');
+      const willOpen = typeof force === 'boolean' ? force : !pop.classList.contains('open');
+      pop.classList.toggle('open', willOpen);
+      card.classList.toggle('active', willOpen);
+      card.setAttribute('aria-expanded', String(willOpen));
+    }
+    document.addEventListener('click', (e) => {
+      const pop = document.getElementById('identityPopover');
+      const card = document.getElementById('identityTrigger');
+      if (pop.classList.contains('open') && !pop.contains(e.target) && !card.contains(e.target)) {
+        toggleIdentityPopover(false);
+      }
+    });
+    function copyField(label, elId, rowEl) {
+      const val = document.getElementById(elId).textContent.trim();
+      if (rowEl && rowEl.classList.contains('kv-row')) {
+        rowEl.classList.add('copied');
+        setTimeout(() => rowEl.classList.remove('copied'), 500);
+      }
+      SyncCatUI.copyRawText(val, `已复制 ${label}：${val}`);
+    }
+    function copyAllIdentity() {
+      const fields = [['name', '设备名称'], ...detailFields];
+      const text = fields.map(([key, label]) => `${label}: ${document.getElementById('id-' + key).textContent.trim()}`).join('\n');
+      SyncCatUI.copyRawText(text, `已复制本机全部身份信息（共 ${fields.length} 项）`);
+    }
+
+    // 5. 暂停/恢复传输切换
+    function togglePauseTransfer() {
+      services[activePlatform].togglePause();
+    }
+    function updateService(platform, message) {
+      if (currentView === 'network' && !document.hidden) networkPage.refresh();
+      if (platform !== activePlatform) return;
+      const state = services[platform].getState();
+      overviewPage.setServiceState(state);
+      const syncLabel = state.restarting ? '服务重启中' : (state.paused ? '已暂停' : '同步中');
+      document.getElementById('nodeSyncSub').textContent = syncLabel;
+      if (platform === 'pc') tray.refresh();
+      if (message) SyncCatUI.pushToast(message);
+    }
+
+    // 6. 平台、分辨率与深浅色切换
+    function showCurrentDevice(profile) {
+      const { name, metrics, appVersion, engineVersion } = profile;
+      document.getElementById('nodeRoleTitle').textContent = name;
+      document.getElementById('nodeIpSub').textContent = profile.ip;
+      document.getElementById('id-name').textContent = name;
+      for (const [key] of detailFields) {
+        const field = document.getElementById('id-' + key);
+        field.textContent = profile[key];
+        field.title = profile[key];
+      }
+      document.getElementById('appVersionChip').textContent = appVersion;
+      document.getElementById('engineVersionChip').textContent = 'ST ' + engineVersion;
+      document.getElementById('currDevBadge').textContent = name;
+      document.querySelectorAll('[data-overview-meter]').forEach(row => {
+        const value = metrics[row.dataset.overviewMeter].current;
+        row.querySelector('.meter-head strong').textContent = value + row.dataset.unit;
+        row.querySelector('.progress-fill').style.width = Math.min(100, value / Number(row.dataset.max) * 100) + '%';
+      });
+    }
+    showCurrentDevice(desktopProfile);
+    document.querySelectorAll('#platformSwitch button').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('#platformSwitch button').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        const isWeb = btn.dataset.platform === 'web';
+        activePlatform = btn.dataset.platform;
+        tray.close();
+        trayButton.classList.toggle('hidden', isWeb);
+        document.getElementById('modeLabel').hidden = !isWeb;
+        document.getElementById('winControls').classList.toggle('hidden', isWeb);
+        showCurrentDevice(devicesPage.setPlatform(btn.dataset.platform));
+        spacesPage.setPlatform(btn.dataset.platform);
+        browserPage.setPlatform(btn.dataset.platform);
+        updateService(activePlatform);
+      });
+    });
+
+    const appShell = document.getElementById('appShell');
+    const winSizeBadge = document.getElementById('winSizeBadge');
+    if (window.ResizeObserver) {
+      new ResizeObserver(() => {
+        winSizeBadge.textContent = `${Math.round(appShell.clientWidth)} × ${Math.round(appShell.clientHeight)}`;
+      }).observe(appShell);
+    }
+    document.querySelectorAll('#sizeSwitch button').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('#sizeSwitch button').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        const mode = btn.dataset.size;
+        if (mode === 'auto' || mode === '1080p') {
+          appShell.style.width = mode === '1080p' ? 'min(1920px, 100%)' : '';
+          appShell.style.height = '';
+        } else if (mode === '720p') {
+          appShell.style.width = 'min(1280px, 100%)';
+          appShell.style.height = '720px';
+        } else if (mode === 'narrow') {
+          appShell.style.width = 'min(960px, 100%)';
+          appShell.style.height = '720px';
+        }
+      });
+    });
+
+    document.getElementById('btnToggleTheme').addEventListener('click', () => {
+      const curr = document.body.getAttribute('data-theme');
+      document.body.setAttribute('data-theme', curr === 'light' ? 'dark' : 'light');
+    });
+
+    // 7. 主区页面切换
+    const mainViews = {
+      overview: document.getElementById('viewOverview'),
+      spaces: document.getElementById('viewSpaces'),
+      network: document.getElementById('viewNetwork'),
+      browser: document.getElementById('viewBrowser'),
+      devices: document.getElementById('viewDevices'),
+      rules: document.getElementById('viewRules')
+    };
+    let currentView = 'overview';
+    let lastContentView = 'overview';
+    updateService('pc');
+    const samples = {
+      overview: () => overviewPage.setServiceState(services[activePlatform].getState()),
+      network: networkPage.refresh
+    };
+    let samplingTimer;
+    function updateViewSampling() {
+      window.clearInterval(samplingTimer);
+      const sample = samples[currentView];
+      if (!sample || document.hidden) return;
+      sample();
+      samplingTimer = window.setInterval(sample, 5000);
+    }
+    document.addEventListener('visibilitychange', updateViewSampling);
+    updateViewSampling();
+    function switchMainView(view) {
+      if (currentView === 'devices' && view !== 'devices') devicesPage.closePeerPolicy();
+      currentView = view;
+      if (view !== 'rules') lastContentView = view;
+      Object.entries(mainViews).forEach(([name, panel]) => panel.classList.toggle('hidden', name !== view));
+      const mc = document.getElementById('mainContent');
+      mc.classList.toggle('is-flush', view === 'spaces' || view === 'browser');
+      mc.scrollTop = 0;
+      document.getElementById('btnVisualRules').classList.toggle('active', view === 'rules');
+      document.querySelectorAll('[data-main-view]').forEach(button => {
+        const selected = button.dataset.mainView === view;
+        button.classList.toggle('active', selected);
+        if (selected) button.setAttribute('aria-current', 'page');
+        else button.removeAttribute('aria-current');
+      });
+      updateViewSampling();
+    }
+    document.getElementById('btnVisualRules').addEventListener('click', () => {
+      switchMainView(currentView === 'rules' ? lastContentView : 'rules');
+    });
+  </script>
+</body>
+</html>

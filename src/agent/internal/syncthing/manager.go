@@ -1,0 +1,297 @@
+package syncthing
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"encoding/json"
+	"encoding/pem"
+	"encoding/xml"
+	"errors"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+type Manager struct {
+	engineAPI
+	root, home, binary, expected, app string
+	device, version                   string
+	lastError                         string
+	cmd                               *exec.Cmd
+	done                              chan struct{}
+	lock                              *os.File
+	started                           time.Time
+	engineMemoryBytes                 *int64
+	verified                          bool
+	scanCtx                           context.Context
+	cancelScans                       context.CancelFunc
+	scans                             map[string]*scanJob
+}
+type engineAPI struct {
+	address, key string
+	client       *http.Client
+}
+type Snapshot struct {
+	AppVersion        string          `json:"appVersion"`
+	Expected          string          `json:"expectedEngineVersion"`
+	EngineVersion     string          `json:"engineVersion"`
+	State             string          `json:"engineState"`
+	Device            string          `json:"deviceId"`
+	DeviceName        string          `json:"deviceName,omitempty"`
+	EngineStartedAt   string          `json:"engineStartedAt,omitempty"`
+	EngineMemoryBytes *int64          `json:"engineMemoryBytes,omitempty"`
+	OnlineDeviceCount *int            `json:"onlineDeviceCount,omitempty"`
+	Traffic           *TransferTotals `json:"traffic,omitempty"`
+	ObservedAt        string          `json:"observedAt"`
+	Error             string          `json:"error"`
+	Spaces            []Space         `json:"spaces"`
+}
+
+type TransferTotals struct {
+	At            string `json:"at"`
+	InBytesTotal  int64  `json:"inBytesTotal"`
+	OutBytesTotal int64  `json:"outBytesTotal"`
+}
+
+var errUnavailable = errors.New("引擎尚未就绪，请刷新或重试启动。")
+
+func New(binary, root, app, expected string) (*Manager, error) {
+	if !filepath.IsAbs(root) || !filepath.IsAbs(binary) {
+		return nil, errors.New("引擎及数据目录必须使用绝对路径。")
+	}
+	if err := os.MkdirAll(root, 0700); err != nil {
+		return nil, errors.New("应用数据目录不可写。")
+	}
+	root, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return nil, errors.New("应用数据目录不可用。")
+	}
+	lock, err := os.OpenFile(filepath.Join(root, "synccat-agent.lock"), os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return nil, errors.New("无法打开应用数据目录锁。")
+	}
+	if err = lockFile(lock); err != nil {
+		lock.Close()
+		return nil, errors.New("已有管理进程使用此应用数据目录。")
+	}
+	return &Manager{binary: binary, root: root, home: filepath.Join(root, "managed-engine"), app: app, expected: expected, lock: lock}, nil
+}
+
+// Start returns after spawning. Snapshot verifies the responding engine before exposing any business action.
+func (m *Manager) Start(ctx context.Context) error {
+	m.stop()
+	m.lastError = ""
+	if err := m.launch(ctx); err != nil {
+		m.lastError = err.Error()
+		return err
+	}
+	return nil
+}
+func (m *Manager) probe(ctx context.Context, args ...string) ([]byte, error) {
+	probe, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	return m.command(probe, args...).Output()
+}
+func (m *Manager) launch(ctx context.Context) error {
+	out, err := m.probe(ctx, "--version")
+	if err != nil {
+		return errors.New("找不到或无法运行随包官方引擎，请检查安装。")
+	}
+	version := strings.Fields(string(out))
+	if len(version) < 2 || version[1] != m.expected {
+		return errors.New("官方引擎版本与应用锁定版本不一致。")
+	}
+	if err = m.prepare(ctx); err != nil {
+		return err
+	}
+	id, err := m.probe(ctx, "device-id", "--home", m.home)
+	if err != nil || len(strings.TrimSpace(string(id))) != 63 {
+		return errors.New("无法核实本机引擎证书身份。")
+	}
+	m.device = strings.TrimSpace(string(id))
+	data, err := os.ReadFile(filepath.Join(m.home, "config.xml"))
+	var cfg struct {
+		GUI guiConfig `xml:"gui"`
+	}
+	if err != nil || xml.Unmarshal(data, &cfg) != nil || cfg.GUI.APIKey == "" || cfg.GUI.User == "" || cfg.GUI.Password == "" {
+		return errors.New("独立引擎配置或授权信息不可用。")
+	}
+	m.key = cfg.GUI.APIKey
+	m.address, err = freeAddress()
+	if err != nil {
+		return errors.New("无法分配本地引擎管理端口。")
+	}
+	transport := &http.Transport{TLSClientConfig: &tls.Config{
+		MinVersion: tls.VersionTLS12,
+		// Syncthing creates its own GUI certificate. Pin the exact leaf before sending any HTTP headers.
+		InsecureSkipVerify: true,
+		VerifyConnection: func(state tls.ConnectionState) error {
+			cert, err := os.ReadFile(filepath.Join(m.home, "https-cert.pem"))
+			block, _ := pem.Decode(cert)
+			if err != nil || block == nil || len(state.PeerCertificates) == 0 || !bytes.Equal(block.Bytes, state.PeerCertificates[0].Raw) {
+				return errors.New("引擎证书不匹配。")
+			}
+			return nil
+		},
+	}}
+	m.client = &http.Client{Transport: transport, Timeout: 8 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	// This pinned engine supports STMONITORED for its single inner process. Go owns restart and cleanup.
+	cmd := m.command(context.Background(), "serve", "--home", m.home, "--no-browser", "--no-upgrade", "--no-restart", "--log-file=-", "--gui-address=https://"+m.address)
+	cmd.Env = append(cmd.Env, "STMONITORED=yes")
+	if err = cmd.Start(); err != nil {
+		return errors.New("无法启动本机同步引擎。")
+	}
+	m.cmd = cmd
+	m.scanCtx, m.cancelScans = context.WithCancel(context.Background())
+	m.scans = make(map[string]*scanJob)
+	done := make(chan struct{})
+	m.done = done
+	m.started = time.Now()
+	go func() { _ = cmd.Wait(); close(done) }()
+	return nil
+}
+
+func (m engineAPI) rest(ctx context.Context, method, path string, body, out any) error {
+	var reader io.Reader
+	if body != nil {
+		data, err := json.Marshal(body)
+		if err != nil {
+			return err
+		}
+		reader = bytes.NewReader(data)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, "https://"+m.address+"/rest/"+path, reader)
+	if err != nil {
+		return errUnavailable
+	}
+	req.Header.Set("X-API-Key", m.key)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	res, err := m.client.Do(req)
+	if err != nil {
+		return errUnavailable
+	}
+	defer res.Body.Close()
+	if res.StatusCode < 200 || res.StatusCode >= 300 {
+		return errors.New("引擎未接受操作，请刷新状态后重试。")
+	}
+	if out == nil {
+		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 4096))
+		return nil
+	}
+	if err = json.NewDecoder(io.LimitReader(res.Body, 16<<20)).Decode(out); err != nil {
+		return errors.New("引擎状态响应不完整。")
+	}
+	return nil
+}
+func (m *Manager) status(ctx context.Context) (state, reason string) {
+	if m.cmd == nil {
+		return "unavailable", m.lastError
+	}
+	select {
+	case <-m.done:
+		return "unavailable", "引擎已退出，可重试启动。"
+	default:
+	}
+	statusCtx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+	defer cancel()
+	var status struct {
+		MyID  string
+		Alloc *int64
+	}
+	if err := m.rest(statusCtx, "GET", "system/status", nil, &status); err != nil {
+		if !m.verified && time.Since(m.started) < 20*time.Second {
+			return "starting", ""
+		}
+		return "unavailable", "本机引擎未响应，可重试启动。"
+	}
+	if status.MyID != m.device {
+		m.verified = false
+		return "unavailable", "本机引擎身份校验失败。"
+	}
+	if !m.verified {
+		var info struct{ Version string }
+		if m.rest(statusCtx, "GET", "system/version", nil, &info) != nil || info.Version != m.expected {
+			return "unavailable", "本机引擎版本核验失败。"
+		}
+		m.version = info.Version
+		m.verified = true
+	}
+	m.engineMemoryBytes = status.Alloc
+	return "ready", ""
+}
+func (m *Manager) Snapshot(ctx context.Context) Snapshot {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	state, reason := m.status(ctx)
+	result := Snapshot{AppVersion: m.app, Expected: m.expected, EngineVersion: m.version, State: state, Error: reason, Spaces: []Space{}, ObservedAt: time.Now().UTC().Format(time.RFC3339Nano)}
+	result.DeviceName, _ = os.Hostname()
+	if state == "ready" {
+		result.Device = m.device
+		result.EngineStartedAt = m.started.UTC().Format(time.RFC3339Nano)
+		spaces, err := m.spaces(ctx, true)
+		if err != nil {
+			result.State = "unavailable"
+			result.Error = err.Error()
+		} else {
+			result.Spaces = spaces
+			result.EngineMemoryBytes = m.engineMemoryBytes
+			// Optional telemetry shares the snapshot deadline and cannot mask folder state.
+			metricsCtx, stop := context.WithTimeout(ctx, 250*time.Millisecond)
+			var connections struct {
+				Total       *TransferTotals
+				Connections map[string]struct{ Connected bool }
+			}
+			if m.rest(metricsCtx, "GET", "system/connections", nil, &connections) == nil {
+				result.Traffic = connections.Total
+				if connections.Connections != nil {
+					online := 1 // The local engine has already passed identity verification.
+					for id, peer := range connections.Connections {
+						if id != m.device && peer.Connected {
+							online++
+						}
+					}
+					result.OnlineDeviceCount = &online
+				}
+			}
+			stop()
+		}
+	}
+	return result
+}
+func (m *Manager) stop() {
+	if m.cancelScans != nil {
+		m.cancelScans()
+		m.cancelScans = nil
+		m.scans = nil
+	}
+	if m.cmd != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		if state, _ := m.status(ctx); state == "ready" {
+			_ = m.rest(ctx, "POST", "system/shutdown", nil, nil)
+		}
+		cancel()
+		select {
+		case <-m.done:
+		case <-time.After(2 * time.Second):
+			_ = m.cmd.Process.Kill()
+			<-m.done
+		}
+	}
+	if m.client != nil {
+		m.client.CloseIdleConnections()
+	}
+	m.cmd = nil
+	m.client = nil
+	m.verified = false
+	m.device = ""
+	m.version = ""
+	m.key = ""
+}
+func (m *Manager) Close() { m.stop(); _ = m.lock.Close() }

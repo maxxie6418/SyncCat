@@ -1,0 +1,100 @@
+#requires -Version 7.0
+[CmdletBinding()]
+param(
+    [switch]$DebugBuild,
+    [switch]$SidecarsOnly
+)
+
+$ErrorActionPreference = 'Stop'
+$sourceDir = Split-Path -Parent $PSScriptRoot
+$frontend = Join-Path $sourceDir 'frontend'
+$agent = Join-Path $sourceDir 'agent'
+$desktop = Join-Path $sourceDir 'desktop/src-tauri'
+$binaries = Join-Path $desktop 'binaries'
+$cache = (New-Item -ItemType Directory -Force (Join-Path $PSScriptRoot '.cache')).FullName
+$version = (Get-Content -Raw -LiteralPath (Join-Path $sourceDir 'VERSION')).Trim()
+$lock = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'syncthing.lock.json') | ConvertFrom-Json -AsHashtable
+$target = ((& rustc -vV | Select-String '^host: (.+)$').Matches.Groups[1].Value).Trim()
+$asset = $lock.assets[$target]
+if (!$asset) { throw "No locked Syncthing asset for host $target." }
+$extension = if ($IsWindows) { '.exe' } else { '' }
+$go = (Get-Command go -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source
+if (!$go) { $go = Join-Path $cache "go/bin/go$extension" }
+if (!(Test-Path -LiteralPath $go -PathType Leaf)) { throw 'Go was not found. Install Go or extract the official toolchain under src/scripts/.cache/go.' }
+
+# The archive is the verified input even on a warm build. Extract each time so
+# edits to a cached executable cannot bypass the digest check.
+$archive = Join-Path $cache $asset.archive
+if (!(Test-Path -LiteralPath $archive -PathType Leaf)) {
+    $download = Join-Path $cache ([guid]::NewGuid().ToString() + '.part')
+    try {
+        $url = "https://github.com/syncthing/syncthing/releases/download/$($lock.version)/$($asset.archive)"
+        $curl = Get-Command curl -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($curl) {
+            & $curl.Source --fail --location --silent --show-error --retry 3 --retry-all-errors --connect-timeout 20 --speed-time 60 --speed-limit 512 --output $download $url
+            if ($LASTEXITCODE -ne 0) { throw "Could not download $($asset.archive)." }
+        } else {
+            Invoke-WebRequest -Uri $url -OutFile $download -MaximumRetryCount 3
+        }
+        if ((Get-FileHash -LiteralPath $download -Algorithm SHA256).Hash -ne $asset.sha256) {
+            throw "Downloaded archive failed SHA256 verification: $($asset.archive)"
+        }
+        [IO.File]::Move($download, $archive, $true)
+    } finally {
+        if (Test-Path -LiteralPath $download) { Remove-Item -LiteralPath $download }
+    }
+}
+if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $asset.sha256) {
+    throw "Cached archive failed SHA256 verification: $archive"
+}
+& tar -xf $archive -C $cache
+if ($LASTEXITCODE -ne 0) { throw 'Could not extract the verified engine archive.' }
+$upstream = Join-Path $cache ($asset.archive -replace '\.(tar\.gz|zip)$','')
+$engine = Join-Path $binaries "syncthing-$target$extension"
+Copy-Item -LiteralPath (Join-Path $upstream "syncthing$extension") -Destination $engine -Force
+if (!$IsWindows) { & chmod +x $engine; if ($LASTEXITCODE -ne 0) { throw 'chmod failed.' } }
+$notices = (New-Item -ItemType Directory -Force (Join-Path $binaries 'syncthing-notices')).FullName
+foreach ($name in 'LICENSE.txt','AUTHORS.txt','README.txt') {
+    Copy-Item -LiteralPath (Join-Path $upstream $name) -Destination $notices -Force
+}
+@(
+    "Syncthing $($lock.version), unmodified official binary from the Syncthing project."
+    "Corresponding source: https://github.com/syncthing/syncthing/tree/$($lock.version)"
+    "Official release: https://github.com/syncthing/syncthing/releases/tag/$($lock.version)"
+    "Archive SHA256: $($asset.sha256)"
+) | Set-Content -LiteralPath (Join-Path $notices 'SOURCE.txt') -Encoding utf8NoBOM
+
+$agentBinary = Join-Path $binaries "synccat-agent-$target$extension"
+Push-Location -LiteralPath $agent
+try {
+    & $go build -trimpath -buildvcs=false -ldflags "-s -w -X main.appVersion=$version -X main.engineVersion=$($lock.version)" -o $agentBinary ./cmd/synccat-agent
+    if ($LASTEXITCODE -ne 0) { throw 'Go build failed.' }
+} finally { Pop-Location }
+if ($SidecarsOnly) { Write-Host "Prepared sidecars for $target."; return }
+
+Push-Location -LiteralPath $frontend
+try {
+    $npm = if ($IsWindows) { 'npm.cmd' } else { 'npm' }
+    & $npm ci --no-audit --no-fund
+    if ($LASTEXITCODE -ne 0) { throw 'npm ci failed.' }
+    & $npm run build
+    if ($LASTEXITCODE -ne 0) { throw 'Frontend build failed.' }
+} finally { Pop-Location }
+$profile = if ($DebugBuild) { 'debug' } else { 'release' }
+Push-Location -LiteralPath $desktop
+try {
+    $cargoArgs = @('build','--locked','--features','custom-protocol')
+    if (!$DebugBuild) { $cargoArgs += '--release' }
+    & cargo @cargoArgs
+    if ($LASTEXITCODE -ne 0) { throw 'Desktop build failed.' }
+    $metadata = & cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json
+    if ($LASTEXITCODE -ne 0) { throw 'Unable to locate the Cargo output.' }
+    $shell = Join-Path $metadata.target_directory "$profile/synccat$extension"
+} finally { Pop-Location }
+
+$out = (New-Item -ItemType Directory -Force (Join-Path $sourceDir "desktop/dist/$target/$profile")).FullName
+Copy-Item -LiteralPath $shell -Destination (Join-Path $out "SyncCat$extension") -Force
+Copy-Item -LiteralPath $engine -Destination (Join-Path $out "syncthing$extension") -Force
+Copy-Item -LiteralPath $agentBinary -Destination (Join-Path $out "synccat-agent$extension") -Force
+Copy-Item -LiteralPath $notices -Destination $out -Recurse -Force
+Write-Host "SyncCat $version with Syncthing $($lock.version): $(Join-Path $out "SyncCat$extension")"

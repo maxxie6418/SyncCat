@@ -1,0 +1,47 @@
+/* 路径以颜色、线型和方向共同编码；节点保留独立键盘焦点。 */
+.ntop-card { min-width: 0; gap: 7px; }
+.ntop-count { color: var(--text-muted); font: 11px var(--font-mono); }
+.ntop-scroll {
+  overflow: auto; scrollbar-width: thin; min-width: 0; border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+}
+.ntop-canvas { display: block; width: 100%; min-width: 345px; height: auto; }
+.ntop-path-physical { --ntop-line: var(--green); }
+.ntop-path-ts-direct { --ntop-line: var(--brand); }
+.ntop-path-derp, .ntop-path-st-relay { --ntop-line: var(--amber); }
+.ntop-path-offline { --ntop-line: var(--text-muted); }
+.ntop-wire { fill: none; stroke: var(--ntop-line); stroke-width: 1.65; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.ntop-path-derp .ntop-wire { stroke-dasharray: 6 4; }
+.ntop-path-st-relay .ntop-wire { stroke-dasharray: 9 3 2 3; }
+.ntop-path-offline .ntop-wire { stroke-width: 1.35; stroke-dasharray: 1 5; opacity: .72; }
+.ntop-muted { opacity: .32; }
+.ntop-link-label { pointer-events: none; }
+.ntop-path-name, .ntop-path-reading {
+  paint-order: stroke fill; stroke: var(--bg-subtle); stroke-width: 3px; stroke-linejoin: round;
+}
+.ntop-path-name { fill: var(--ntop-line); font: 600 11px var(--font-sans); }
+.ntop-path-reading { fill: var(--text-secondary); font: 10.5px var(--font-mono); }
+.ntop-node { cursor: pointer; outline: none; }
+.ntop-node-box { fill: var(--bg-card); stroke: var(--border-strong); stroke-width: 1.25; vector-effect: non-scaling-stroke; }
+.ntop-node:hover .ntop-node-box { stroke: var(--brand); }
+.ntop-node[aria-pressed="true"] .ntop-node-box { fill: var(--brand-soft); stroke: var(--brand); stroke-width: 2; }
+.ntop-node:focus-visible .ntop-node-box { stroke: var(--brand); stroke-width: 3; }
+.ntop-local:not([aria-pressed="true"]) .ntop-node-box { stroke: var(--brand); }
+.ntop-device-icon { color: var(--text-secondary); }
+.ntop-hub .ntop-device-icon { color: var(--purple); }
+.ntop-local .ntop-device-icon { color: var(--brand); }
+.ntop-node-name { fill: var(--text-primary); font: 650 12px var(--font-sans); }
+.ntop-node-meta { fill: var(--text-secondary); font: 10.5px var(--font-sans); }
+.ntop-dot { fill: var(--green); }
+.ntop-idle .ntop-dot { fill: var(--amber); }
+.ntop-offline .ntop-dot { fill: var(--text-muted); }
+.ntop-offline .ntop-node-name, .ntop-offline .ntop-node-meta { fill: var(--text-muted); }
+.ntop-offline .ntop-node-box { stroke-dasharray: 3 2; }
+.ntop-local-tag rect { fill: var(--bg-card); stroke: var(--brand); stroke-width: .7; }
+.ntop-local-tag text { fill: var(--brand); font: 600 9px var(--font-sans); }
+.ntop-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 13px; }
+.ntop-legend-item { display: inline-flex; align-items: center; gap: 5px; color: var(--text-muted); font-size: 10.5px; }
+.ntop-legend-item i { width: 17px; height: 2px; background: var(--ntop-line); }
+.ntop-legend-item.ntop-path-derp i { background: repeating-linear-gradient(to right, var(--ntop-line) 0 5px, transparent 5px 7px); }
+.ntop-legend-item.ntop-path-st-relay i { background: repeating-linear-gradient(to right, var(--ntop-line) 0 7px, transparent 7px 9px, var(--ntop-line) 9px 11px, transparent 11px 14px); }
+.ntop-legend-item.ntop-path-offline i { background: repeating-linear-gradient(to right, var(--ntop-line) 0 2px, transparent 2px 5px); }

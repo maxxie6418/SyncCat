@@ -1,0 +1,615 @@
+/* SyncCat 内容浏览页面（顶部空间标签切换 + 左路径目录树 + 中文件夹内容 + 右详情与常规格式预览/轻编辑） */
+(function (global) {
+  const ui = global.SyncCatUI;
+
+  const BROWSER_SPACES = [
+    {
+      id: 'syncCat',
+      name: 'syncCat',
+      color: 'var(--brand)',
+      pcRoot: 'E:\\SyncCat',
+      webRoot: '/data/synccat/syncCat',
+      folders: [
+        { id: 'root', name: 'syncCat (根目录)', path: '/', depth: 0, count: 3 },
+        { id: 'ob', name: 'ob/', path: '/ob', depth: 1, count: 4 },
+        { id: 'ob-daily', name: '每日复盘/', path: '/ob/每日复盘', depth: 2, count: 2 },
+        { id: 'ob-att', name: 'attachments/', path: '/ob/attachments', depth: 2, count: 2 }
+      ],
+      entries: {
+        root: [
+          { kind: 'dir', target: 'ob', name: 'ob/', meta: '4 项' },
+          { kind: 'file', id: 'sc-readme', name: 'SyncCat-设计备忘.md', ext: 'md', size: '18 KB', createdAt: '2026-11-24 09:12:30', modifiedAt: '2026-12-02 11:15:04', lastSyncedAt: '2026-12-02 11:15:09', synced: '已同步',
+            content: '# SyncCat 核心设计备忘\n\n- 官方 Syncthing v2.0+ 引擎零改动静默托管。\n- Go 服务通过 REST / Events API 接入，本地仅管理已配置空间。\n- Web 端严格限定目录树边界，不暴露全局磁盘。\n\n```json\n{\n  "mode": "independent",\n  "engine": "st-v2.0.7"\n}\n```' },
+          { kind: 'file', id: 'sc-meta', name: 'space.config.json', ext: 'json', size: '1.4 KB', createdAt: '2026-11-23 15:30:00', modifiedAt: '2026-12-01 20:10:32', lastSyncedAt: '2026-12-01 20:10:36', synced: '已同步',
+            content: '{\n  "folderId": "synccat-main-9a2f",\n  "label": "syncCat",\n  "versioning": "staggered-30d",\n  "watchedSubdirs": [\n    "ob/"\n  ],\n  "rescanIntervalS": 60\n}' }
+        ],
+        ob: [
+          { kind: 'dir', target: 'ob-daily', name: '每日复盘/', meta: '2 项' },
+          { kind: 'dir', target: 'ob-att', name: 'attachments/', meta: '2 项' },
+          { kind: 'file', id: 'ob-arch', name: '2026-12-02-架构日志.md', ext: 'md', size: '42 KB', createdAt: '2026-12-02 09:02:10', modifiedAt: '2026-12-02 14:28:03', lastSyncedAt: '2026-12-02 14:28:12', synced: '已同步',
+            content: '# 2026-12-02 架构日志\n\n- 确定总概览三排布局，第二排拓扑与任务队列随窗口高度延伸。\n- 同步空间采用贴边贯通式左列表 + 右详情/同步历史/基础设置。\n- 内容浏览支持常规格式预览与文本轻量编辑（md / txt / json）。' },
+          { kind: 'file', id: 'ob-todo', name: '工作流清单.txt', ext: 'txt', size: '6.2 KB', createdAt: '2026-11-26 10:05:14', modifiedAt: '2026-12-02 14:22:01', lastSyncedAt: '2026-12-02 14:22:05', synced: '已同步',
+            content: '1. 检查 HomeLab-Hub 节点心跳状态\n2. 核验 syncCat/ob 目录同步完成度\n3. 归档本周 UI 原子规范\n4. 准备网络状态观测页原型' }
+        ],
+        'ob-daily': [
+          { kind: 'file', id: 'daily-1', name: '2026-12-01.md', ext: 'md', size: '9.1 KB', createdAt: '2026-12-01 17:30:00', modifiedAt: '2026-12-01 21:40:02', lastSyncedAt: '2026-12-01 21:40:11', synced: '已同步',
+            content: '# 2026-12-01 复盘\n\n完成双端端口隔离设计，明确先完成独立模式再评估兼容模式。' },
+          { kind: 'file', id: 'daily-2', name: '2026-11-30.txt', ext: 'txt', size: '4.5 KB', createdAt: '2026-11-30 18:22:00', modifiedAt: '2026-11-30 22:00:06', lastSyncedAt: '2026-11-30 22:00:10', synced: '已同步',
+            content: '11月收尾记录：同步延迟稳定在 11ms~18ms（物理直连 / TS Direct）。' }
+        ],
+        'ob-att': [
+          { kind: 'file', id: 'att-1', name: '拓扑结构草图.png', ext: 'png', size: '640 KB', createdAt: '2026-11-27 15:46:08', modifiedAt: '2026-12-02 13:50:24', lastSyncedAt: '2026-12-02 13:50:40', synced: '已同步', dims: '1920 × 1080 · PNG (RGBA)' },
+          { kind: 'file', id: 'att-2', name: '设备实拍参考.jpg', ext: 'jpg', size: '1.2 MB', createdAt: '2026-11-30 10:48:08', modifiedAt: '2026-12-01 16:05:08', lastSyncedAt: '2026-12-01 16:05:29', synced: '已同步', dims: '2560 × 1440 · JPEG (sRGB)' }
+        ]
+      }
+    },
+    {
+      id: 'eagle',
+      name: 'Eagle 资源库',
+      color: 'var(--amber)',
+      pcRoot: 'D:\\EagleLibrary',
+      webRoot: '/data/synccat/eagle',
+      folders: [
+        { id: 'root', name: 'EagleLibrary (根目录)', path: '/', depth: 0, count: 3 },
+        { id: 'images', name: 'images/', path: '/images', depth: 1, count: 3 },
+        { id: 'thumb', name: 'thumbnails/', path: '/thumbnails', depth: 1, count: 1 }
+      ],
+      entries: {
+        root: [
+          { kind: 'dir', target: 'images', name: 'images/', meta: '3 项' },
+          { kind: 'dir', target: 'thumb', name: 'thumbnails/', meta: '1 项' },
+          { kind: 'file', id: 'eg-meta', name: 'metadata.json', ext: 'json', size: '4.2 MB', createdAt: '2026-11-21 09:04:01', modifiedAt: '2026-12-02 14:15:05', lastSyncedAt: '2026-12-02 14:15:18', synced: '已同步',
+            content: '{\n  "library": "Eagle 资源库",\n  "totalItems": 24610,\n  "folders": ["UI参考", "图标动效", "海报灵感"],\n  "syncPrioritySubdir": "images/"\n}' }
+        ],
+        images: [
+          { kind: 'file', id: 'eg-ui', name: 'UI主视觉概念图.png', ext: 'png', size: '1.8 MB', createdAt: '2026-12-02 14:28:32', modifiedAt: '2026-12-02 14:29:40', lastSyncedAt: null, synced: '同步中', dims: '1920 × 1080 · PNG' },
+          { kind: 'file', id: 'eg-photo', name: '桌面工作台配色.jpg', ext: 'jpg', size: '2.6 MB', createdAt: '2026-11-29 15:10:49', modifiedAt: '2026-12-02 12:40:07', lastSyncedAt: '2026-12-02 12:40:16', synced: '已同步', dims: '2048 × 1365 · JPEG' },
+          { kind: 'file', id: 'eg-note', name: '素材整理规范.txt', ext: 'txt', size: '3.1 KB', createdAt: '2026-11-24 09:00:00', modifiedAt: '2026-12-01 19:12:02', lastSyncedAt: '2026-12-01 19:12:10', synced: '已同步',
+            content: '命名规则：<模块>-<主题>-<日期>.png\n禁止直接覆盖他人正在修改的 PSD 原文件。' }
+        ],
+        thumb: [
+          { kind: 'file', id: 'eg-th1', name: 'UI参考图_084.png', ext: 'png', size: '210 KB', createdAt: '2026-12-02 13:39:22', modifiedAt: '2026-12-02 13:40:00', lastSyncedAt: '2026-12-02 13:40:02', synced: '已同步', dims: '800 × 450 · PNG' }
+        ]
+      }
+    },
+    {
+      id: 'work',
+      name: '工作资料',
+      color: 'var(--green)',
+      pcRoot: 'D:\\Work\\Docs',
+      webRoot: '/data/synccat/work-docs',
+      folders: [
+        { id: 'root', name: 'Docs (根目录)', path: '/', depth: 0, count: 3 },
+        { id: 'q4', name: '季度报表/', path: '/季度报表', depth: 1, count: 2 },
+        { id: 'meeting', name: '会议纪要/', path: '/会议纪要', depth: 1, count: 1 }
+      ],
+      entries: {
+        root: [
+          { kind: 'dir', target: 'q4', name: '季度报表/', meta: '2 项' },
+          { kind: 'dir', target: 'meeting', name: '会议纪要/', meta: '1 项' },
+          { kind: 'file', id: 'wk-idx', name: '索引说明.md', ext: 'md', size: '2.8 KB', createdAt: '2026-11-19 16:41:42', modifiedAt: '2026-12-02 10:38:12', lastSyncedAt: '2026-12-02 10:38:21', synced: '已同步',
+            content: '# 工作资料目录\n\n- 季度报表/：预算表与核算数据\n- 会议纪要/：产品与技术评审记录' }
+        ],
+        q4: [
+          { kind: 'file', id: 'wk-xlsx', name: '2026Q4-预算表.xlsx', ext: 'other', size: '2.4 MB', createdAt: '2026-11-23 14:07:32', modifiedAt: '2026-12-02 14:10:24', lastSyncedAt: '2026-12-02 14:10:33', synced: '已同步' },
+          { kind: 'file', id: 'wk-cfg', name: 'budget-rules.json', ext: 'json', size: '1.8 KB', createdAt: '2026-11-23 14:41:08', modifiedAt: '2026-12-02 11:20:12', lastSyncedAt: '2026-12-02 11:20:17', synced: '已同步',
+            content: '{\n  "quarter": "2026Q4",\n  "currency": "CNY",\n  "reviewRequired": true\n}' }
+        ],
+        meeting: [
+          { kind: 'file', id: 'wk-m1', name: 'M0原型评审纪要.md', ext: 'md', size: '14 KB', createdAt: '2026-11-30 11:23:54', modifiedAt: '2026-12-02 12:04:08', lastSyncedAt: '2026-12-02 12:04:19', synced: '已同步',
+            content: '# M0 原型评审纪要\n\n1. 确认总概览三排结构与无箭头拓扑。\n2. 确认同步空间贯通左列表 + 右详情/同步历史/基础设置。' }
+        ]
+      }
+    },
+    {
+      id: 'design',
+      name: '设计素材',
+      color: 'var(--purple)',
+      pcRoot: 'E:\\SyncCat\\设计',
+      webRoot: '/data/synccat/design',
+      folders: [
+        { id: 'root', name: '设计 (根目录)', path: '/', depth: 0, count: 2 },
+        { id: 'final', name: '终稿输出/', path: '/终稿输出', depth: 1, count: 2 }
+      ],
+      entries: {
+        root: [
+          { kind: 'dir', target: 'final', name: '终稿输出/', meta: '2 项' },
+          { kind: 'file', id: 'ds-spec', name: '配色参数.json', ext: 'json', size: '2.1 KB', createdAt: '2026-11-25 16:21:03', modifiedAt: '2026-12-02 09:42:05', lastSyncedAt: '2026-12-02 09:42:11', synced: '已同步',
+            content: '{\n  "brand": "#2563eb",\n  "green": "#059669",\n  "amber": "#d97706",\n  "purple": "#7c3aed"\n}' }
+        ],
+        final: [
+          { kind: 'file', id: 'ds-psd', name: '海报-终稿.psd', ext: 'other', size: '184 MB', createdAt: '2026-11-26 10:21:12', modifiedAt: '2026-12-02 10:21:08', lastSyncedAt: '2026-12-01 18:17:40', synced: '1 冲突' },
+          { kind: 'file', id: 'ds-jpg', name: '海报预览.jpg', ext: 'jpg', size: '3.4 MB', createdAt: '2026-11-28 14:56:03', modifiedAt: '2026-12-02 10:18:35', lastSyncedAt: '2026-12-02 10:18:42', synced: '已同步', dims: '2400 × 1350 · JPEG' }
+        ]
+      }
+    }
+  ];
+
+  const TEXT_EXTS = new Set(['md', 'txt', 'json']);
+  const IMG_EXTS = new Set(['png', 'jpg', 'jpeg']);
+  const timestamp = new Intl.DateTimeFormat('sv-SE', {
+    timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23'
+  });
+
+  function fileSize(text) {
+    const bytes = new Blob([text]).size;
+    if (bytes < 1000) return bytes + ' B';
+    if (bytes < 1000000) return Number((bytes / 1000).toFixed(1)) + ' KB';
+    return Number((bytes / 1000000).toFixed(1)) + ' MB';
+  }
+
+  function getEntryIcon(entry) {
+    if (entry.kind === 'dir') {
+      return { html: ui.icons.folderOpen, color: 'var(--brand)' };
+    }
+    if (entry.ext === 'md' || entry.ext === 'txt') {
+      return { html: ui.icons.fileText, color: entry.ext === 'md' ? 'var(--brand)' : 'var(--text-secondary)' };
+    }
+    if (entry.ext === 'json') {
+      return { html: ui.icons.fileCode, color: 'var(--amber)' };
+    }
+    if (IMG_EXTS.has(entry.ext)) {
+      return { html: ui.icons.image, color: 'var(--green)' };
+    }
+    return { html: ui.icons.file, color: 'var(--purple)' };
+  }
+
+  function renderSimpleMarkdown(mdText) {
+    const lines = String(mdText || '').split('\n');
+    let out = [];
+    let inCode = false;
+    let inList = false;
+    let codeBuf = [];
+
+    for (const raw of lines) {
+      if (raw.trim().startsWith('```')) {
+        if (!inCode) {
+          if (inList) { out.push('</ul>'); inList = false; }
+          inCode = true;
+          codeBuf = [];
+        } else {
+          out.push(`<pre>${ui.esc(codeBuf.join('\n'))}</pre>`);
+          inCode = false;
+        }
+        continue;
+      }
+      if (inCode) { codeBuf.push(raw); continue; }
+      const t = raw.trim();
+      if (t.startsWith('# ')) {
+        if (inList) { out.push('</ul>'); inList = false; }
+        out.push(`<h2>${ui.esc(t.slice(2))}</h2>`);
+      } else if (t.startsWith('- ')) {
+        if (!inList) { out.push('<ul>'); inList = true; }
+        out.push(`<li>${ui.esc(t.slice(2))}</li>`);
+      } else if (t === '') {
+        if (inList) { out.push('</ul>'); inList = false; }
+      } else {
+        if (inList) { out.push('</ul>'); inList = false; }
+        out.push(`<p>${ui.esc(t)}</p>`);
+      }
+    }
+    if (inList) out.push('</ul>');
+    if (inCode) out.push(`<pre>${ui.esc(codeBuf.join('\n'))}</pre>`);
+    return out.join('') || '<p style="color:var(--text-muted);">（空文档）</p>';
+  }
+
+  function renderSampleImageSvg(file) {
+    const isJpg = file.ext === 'jpg' || file.ext === 'jpeg';
+    const c1 = isJpg ? '#059669' : '#2563eb';
+    const c2 = isJpg ? '#0ea5e9' : '#7c3aed';
+    return `
+      <svg viewBox="0 0 480 270" width="460" height="258">
+        <defs>
+          <linearGradient id="imgMockGrad" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stop-color="${c1}" stop-opacity="0.22" />
+            <stop offset="100%" stop-color="${c2}" stop-opacity="0.28" />
+          </linearGradient>
+        </defs>
+        <rect width="480" height="270" rx="10" fill="var(--bg-card)" stroke="var(--border)" />
+        <rect x="18" y="18" width="444" height="196" rx="8" fill="url(#imgMockGrad)" />
+        <circle cx="115" cy="90" r="28" fill="${c1}" fill-opacity="0.32" />
+        <path d="M18,214 L145,120 L245,184 L335,102 L462,214 Z" fill="${c2}" fill-opacity="0.22" />
+        <text x="240" y="246" text-anchor="middle" font-size="12" font-family="var(--font-mono)" fill="var(--text-secondary)">${ui.esc(file.name)} · ${ui.esc(file.dims || '只读原图预览')}</text>
+      </svg>`;
+  }
+
+  function renderBrowserPage(containerId) {
+    const host = document.getElementById(containerId);
+    if (!host) return { setPlatform() {} };
+
+    let activeSpaceId = BROWSER_SPACES[0].id;
+    let activeFolderId = BROWSER_SPACES[0].folders[1].id;
+    let activeFileId = BROWSER_SPACES[0].entries.ob[2].id;
+    let searchQuery = '';
+    let viewMode = 'preview'; // 'preview' | 'edit'
+    let platform = 'pc';
+    // 两端保留各自的本地文件与草稿，尚未同步的保存只改变当前节点。
+    const library = { pc: structuredClone(BROWSER_SPACES), web: structuredClone(BROWSER_SPACES) };
+    const drafts = { pc: new Map(), web: new Map() };
+
+    function getSpace() {
+      return library[platform].find(s => s.id === activeSpaceId) || library[platform][0];
+    }
+
+    function getEntries() {
+      const sp = getSpace();
+      const raw = sp.entries[activeFolderId] || [];
+      const q = searchQuery.trim().toLowerCase();
+      if (!q) return raw;
+      return raw.filter(item => item.name.toLowerCase().includes(q));
+    }
+
+    function getActiveFile() {
+      const sp = getSpace();
+      const list = sp.entries[activeFolderId] || [];
+      const found = list.find(e => e.kind === 'file' && e.id === activeFileId);
+      if (found) return found;
+      return list.find(e => e.kind === 'file') || null;
+    }
+
+    function selectSpace(spaceId) {
+      activeSpaceId = spaceId;
+      const sp = getSpace();
+      activeFolderId = sp.folders[0].id;
+      const firstFile = (sp.entries[activeFolderId] || []).find(e => e.kind === 'file');
+      activeFileId = firstFile ? firstFile.id : '';
+      searchQuery = '';
+      viewMode = 'preview';
+      renderAll();
+    }
+
+    function selectFolder(folderId) {
+      activeFolderId = folderId;
+      const sp = getSpace();
+      const firstFile = (sp.entries[activeFolderId] || []).find(e => e.kind === 'file');
+      activeFileId = firstFile ? firstFile.id : '';
+      viewMode = 'preview';
+      renderTreeAndListAndDetail();
+    }
+
+    function buildTopbarHtml() {
+      const sp = getSpace();
+      const tabsHtml = BROWSER_SPACES.map(s => `
+        <button type="button" class="space-tab ${s.id === activeSpaceId ? 'active' : ''}" data-br-space="${ui.esc(s.id)}">
+          <span class="legend-dot" style="background:${s.color};margin:0;"></span>
+          <span>${ui.esc(s.name)}</span>
+        </button>`).join('');
+
+      const rightControls = platform === 'web'
+        ? `${ui.statusBadge('空间路径隔离', 'green')}
+           ${ui.iconBtn({ icon: 'sync', label: '刷新目录', tip: '刷新当前空间目录索引', onClick: "SyncCatUI.pushToast('已刷新当前目录内容')" })}`
+        : `${ui.iconBtn({ icon: 'folderOpen', label: '系统打开目录', tip: '在系统文件管理器中打开当前目录', onClick: `SyncCatUI.pushToast('已定位本机目录：${sp.pcRoot.replace(/\\/g, '\\\\')}')` })}
+           ${ui.iconBtn({ icon: 'sync', label: '刷新目录', tip: '刷新当前空间目录索引', onClick: "SyncCatUI.pushToast('已刷新当前目录内容')" })}`;
+
+      return `
+        <div class="browser-topbar">
+          <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;min-width:0;">
+            <div class="page-title-wrap">
+              <h1 class="page-title" style="font-size:15.5px;">内容浏览</h1>
+              <span class="tip-icon" data-tip="顶部切换同步空间，左栏浏览路径文件夹，中栏查看内容，右栏预览或轻量编辑基础文本（jpg/png/txt/md/json）。">?</span>
+            </div>
+            <div class="browser-space-tabs">${tabsHtml}</div>
+          </div>
+          <div class="header-actions">${rightControls}</div>
+        </div>`;
+    }
+
+    function buildTreeHtml() {
+      const sp = getSpace();
+      return sp.folders.map(f => {
+        const isActive = f.id === activeFolderId;
+        const padLeft = 8 + f.depth * 14;
+        return `
+          <button type="button" class="tree-node-btn ${isActive ? 'active' : ''}" style="padding-left:${padLeft}px;" data-br-folder="${ui.esc(f.id)}">
+            <span class="tree-node-left">
+              <span class="tree-node-ico" style="color:${isActive ? 'var(--brand)' : sp.color};display:inline-flex;">${ui.icons.folderOpen}</span>
+              <span class="tree-node-label mono">${ui.esc(f.name)}</span>
+            </span>
+            <span class="kpi-sub mono">${f.count}</span>
+          </button>`;
+      }).join('');
+    }
+
+    function buildListRowsHtml() {
+      const entries = getEntries();
+      if (!entries.length) {
+        return `<div class="kpi-sub" style="padding:20px 14px;text-align:center;">当前目录暂无匹配项</div>`;
+      }
+      return entries.map(entry => {
+        const ico = getEntryIcon(entry);
+        const isActive = entry.kind === 'file' && entry.id === activeFileId;
+        const rightMeta = entry.kind === 'dir'
+          ? `${entry.meta}`
+          : `${entry.size} · ${entry.modifiedAt.slice(5, 16)}`;
+        return `
+          <button type="button" class="browser-entry ${isActive ? 'active' : ''}" data-entry-kind="${entry.kind}" data-entry-id="${ui.esc(entry.kind === 'dir' ? entry.target : entry.id)}">
+            <span class="browser-entry-ico" style="color:${ico.color};">${ico.html}</span>
+            <span class="browser-entry-name ${entry.kind === 'file' ? 'mono' : ''}">${ui.esc(entry.name)}</span>
+            <span class="browser-entry-meta">${ui.esc(rightMeta)}</span>
+          </button>`;
+      }).join('');
+    }
+
+    function buildDetailHtml() {
+      const file = getActiveFile();
+      if (!file) {
+        return `
+          <div class="browser-detail-body" style="justify-content:center;align-items:center;text-align:center;">
+            <div class="kpi-sub">从中间列表选择一个文件以查看详情、预览或编辑</div>
+          </div>`;
+      }
+
+      const isText = TEXT_EXTS.has(file.ext);
+      const isImg = IMG_EXTS.has(file.ext);
+      const currentText = drafts[platform].get(file.id) ?? file.content ?? '';
+      const syncBadge = file.synced.includes('冲突')
+        ? ui.statusBadge(file.synced, 'red')
+        : ui.statusBadge(file.synced, { 已同步: 'green', 同步中: 'blue', 待同步: 'amber' }[file.synced] || 'gray');
+
+      let bodySection = '';
+      if (isText) {
+        const isDirty = currentText !== file.content;
+        const toolbarHtml = `
+          <div class="browser-foot-bar">
+            <div style="display:flex;align-items:center;gap:8px;">
+              <div class="segmented segmented-xs" id="browserModeSwitch">
+                <button type="button" class="${viewMode === 'preview' ? 'active' : ''}" data-br-mode="preview">预览</button>
+                <button type="button" class="${viewMode === 'edit' ? 'active' : ''}" data-br-mode="edit">编辑</button>
+              </div>
+              <span class="kpi-sub mono" id="browserEditStatus">UTF-8${isDirty ? ' · 未保存' : ''}</span>
+            </div>
+            <div style="display:flex;align-items:center;gap:6px;">
+              ${file.ext === 'json' && viewMode === 'edit' ? '<button type="button" class="btn btn-sm" id="btnFormatJson">格式化</button>' : ''}
+              ${viewMode === 'edit' ? `<button type="button" class="btn btn-primary btn-sm" id="btnSaveFile" ${isDirty ? '' : 'disabled'}>保存改动</button>` : ''}
+            </div>
+          </div>`;
+
+        let viewerHtml = '';
+        if (viewMode === 'edit') {
+          viewerHtml = `<textarea class="browser-editor" id="browserTextEditor">${ui.esc(currentText)}</textarea>`;
+        } else if (file.ext === 'md') {
+          viewerHtml = `<div class="browser-md-render">${renderSimpleMarkdown(currentText)}</div>`;
+        } else {
+          viewerHtml = `<pre class="browser-code-pre">${ui.esc(currentText)}</pre>`;
+        }
+
+        bodySection = `<div class="browser-preview-box">${toolbarHtml}${viewerHtml}</div>`;
+      } else if (isImg) {
+        bodySection = `
+          <div class="browser-preview-box">
+            <div class="browser-img-stage">${renderSampleImageSvg(file)}</div>
+            <div class="browser-foot-bar">
+              <span class="kpi-sub mono">${ui.esc(file.dims || '只读图片预览')} · 保护原图哈希</span>
+              <div style="display:flex;gap:6px;">
+                <button type="button" class="btn btn-sm" onclick="SyncCatUI.pushToast('已下载原图：${ui.esc(file.name)}')">下载原图</button>
+                ${platform === 'pc' ? `<button type="button" class="btn btn-primary btn-sm" onclick="SyncCatUI.pushToast('已调用本机默认图片软件打开：${ui.esc(file.name)}')">本机软件打开</button>` : ''}
+              </div>
+            </div>
+          </div>`;
+      } else {
+        bodySection = `
+          <div class="browser-preview-box" style="justify-content:center;align-items:center;border:1px dashed var(--border-strong);border-radius:var(--radius-sm);padding:20px;text-align:center;">
+            <div class="browser-entry-ico" style="width:28px;height:28px;color:var(--purple);">${ui.icons.file}</div>
+            <strong style="font-size:13px;">${ui.esc(file.name)}</strong>
+            <div class="kpi-sub">${ui.esc(file.size)} · 当前格式不支持在线预览或编辑</div>
+            <div style="display:flex;gap:8px;margin-top:4px;">
+              <button type="button" class="btn btn-primary btn-sm" onclick="SyncCatUI.pushToast('已开始下载：${ui.esc(file.name)}')">下载文件</button>
+              ${platform === 'pc' ? `<button type="button" class="btn btn-sm" onclick="SyncCatUI.pushToast('已调用系统关联程序打开：${ui.esc(file.name)}')">系统打开</button>` : ''}
+            </div>
+          </div>`;
+      }
+
+      const sp = getSpace();
+      const folder = sp.folders.find(f => f.id === activeFolderId) || sp.folders[0];
+      const root = platform === 'web' ? sp.webRoot : sp.pcRoot;
+      const separator = platform === 'web' ? '/' : '\\';
+      const fullPath = [root, ...folder.path.split('/').filter(Boolean), file.name].join(separator);
+
+      return `
+        <div class="browser-pane-head">
+          <span class="card-title mono" style="font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${ui.esc(file.name)}</span>
+          <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+            ${ui.iconBtn({ icon: 'download', label: '下载文件', tip: '下载当前文件', onClick: `SyncCatUI.pushToast('已导出下载：${ui.esc(file.name)}')` })}
+          </div>
+        </div>
+        <div class="browser-detail-body">
+          <section class="browser-properties" aria-labelledby="browserPropertiesHeading">
+            <h2 class="subsec-title" id="browserPropertiesHeading">文件属性</h2>
+            <dl class="browser-property-grid">
+              <div class="browser-path-field"><dt>完整路径</dt><dd>
+                <button type="button" class="browser-property-path mono" id="browserCopyPath" data-copy-path="${ui.esc(fullPath)}" aria-label="复制完整路径 ${ui.esc(fullPath)}" title="点击复制完整路径">
+                  <span>${ui.esc(fullPath)}</span><svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M12 4H5a1 1 0 0 0-1 1v7"/></svg>
+                </button>
+              </dd></div>
+              <div><dt>文件大小</dt><dd class="mono">${ui.esc(file.size)}</dd></div>
+              <div><dt>同步状态</dt><dd>${syncBadge}</dd></div>
+              <div><dt>创建时间</dt><dd class="mono">${ui.esc(file.createdAt)}</dd></div>
+              <div><dt>修改时间</dt><dd class="mono">${ui.esc(file.modifiedAt)}</dd></div>
+              <div><dt>最近成功同步时间</dt><dd class="mono">${ui.esc(file.lastSyncedAt || '尚无成功记录')}</dd></div>
+            </dl>
+          </section>
+          ${bodySection}
+        </div>`;
+    }
+
+    function bindAllEvents() {
+      host.querySelectorAll('[data-br-space]').forEach(btn => {
+        btn.addEventListener('click', () => selectSpace(btn.dataset.brSpace));
+      });
+      const filterEl = host.querySelector('#browserSearchInput');
+      if (filterEl) {
+        filterEl.addEventListener('input', (e) => {
+          searchQuery = e.target.value;
+          const listBox = host.querySelector('#browserListScroll');
+          if (listBox) {
+            listBox.innerHTML = buildListRowsHtml();
+            bindListEvents();
+          }
+        });
+      }
+      bindTreeEvents();
+      bindListEvents();
+      bindDetailEvents();
+    }
+
+    function bindTreeEvents() {
+      host.querySelectorAll('[data-br-folder]').forEach(btn => {
+        btn.addEventListener('click', () => selectFolder(btn.dataset.brFolder));
+      });
+    }
+
+    function bindListEvents() {
+      host.querySelectorAll('[data-entry-id]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          if (btn.dataset.entryKind === 'dir') {
+            selectFolder(btn.dataset.entryId);
+          } else {
+            activeFileId = btn.dataset.entryId;
+            viewMode = 'preview';
+            renderListAndDetail();
+          }
+        });
+      });
+    }
+
+    function bindDetailEvents() {
+      const pathEl = host.querySelector('#browserCopyPath');
+      if (pathEl) {
+        pathEl.addEventListener('click', () => {
+          ui.copyRawText(pathEl.dataset.copyPath, `已复制文件路径：${pathEl.dataset.copyPath}`);
+        });
+      }
+
+      host.querySelectorAll('[data-br-mode]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          viewMode = btn.dataset.brMode;
+          renderDetailOnly();
+        });
+      });
+
+      const editor = host.querySelector('#browserTextEditor');
+      if (editor) {
+        editor.addEventListener('input', (e) => {
+          const file = getActiveFile();
+          const changed = e.target.value !== file.content;
+          if (changed) drafts[platform].set(file.id, e.target.value);
+          else drafts[platform].delete(file.id);
+          host.querySelector('#browserEditStatus').textContent = changed ? 'UTF-8 · 未保存' : 'UTF-8';
+          host.querySelector('#btnSaveFile').disabled = !changed;
+        });
+      }
+
+      const formatBtn = host.querySelector('#btnFormatJson');
+      if (formatBtn) {
+        formatBtn.addEventListener('click', () => {
+          try {
+            const parsed = JSON.parse(editor.value);
+            editor.value = JSON.stringify(parsed, null, 2);
+            editor.dispatchEvent(new Event('input'));
+            ui.pushToast('JSON 已格式化');
+          } catch {
+            ui.pushToast('JSON 语法有误，无法格式化');
+          }
+        });
+      }
+
+      const saveBtn = host.querySelector('#btnSaveFile');
+      if (saveBtn) {
+        saveBtn.addEventListener('click', () => {
+          const file = getActiveFile();
+          if (!file || !drafts[platform].has(file.id)) return;
+          file.content = drafts[platform].get(file.id);
+          file.size = fileSize(file.content);
+          file.modifiedAt = timestamp.format(new Date());
+          file.synced = '待同步';
+          drafts[platform].delete(file.id);
+          viewMode = 'preview';
+          renderListAndDetail();
+          ui.pushToast(`「${file.name}」已保存在当前设备，等待同步`);
+        });
+      }
+    }
+
+    function renderDetailOnly() {
+      const col = host.querySelector('#browserDetailCol');
+      if (col) {
+        col.innerHTML = buildDetailHtml();
+        bindDetailEvents();
+      }
+    }
+
+    function renderListAndDetail() {
+      const listCol = host.querySelector('#browserListScroll');
+      if (listCol) {
+        listCol.innerHTML = buildListRowsHtml();
+        bindListEvents();
+      }
+      renderDetailOnly();
+    }
+
+    function renderTreeAndListAndDetail() {
+      const sp = getSpace();
+      const folder = sp.folders.find(f => f.id === activeFolderId) || sp.folders[0];
+      const treeBox = host.querySelector('#browserTreeScroll');
+      const crumb = host.querySelector('#browserCrumb');
+      if (treeBox) {
+        treeBox.innerHTML = buildTreeHtml();
+        bindTreeEvents();
+      }
+      if (crumb) {
+        crumb.textContent = `${sp.name}${folder.path === '/' ? '' : folder.path}`;
+      }
+      renderListAndDetail();
+    }
+
+    function renderAll() {
+      const sp = getSpace();
+      const folder = sp.folders.find(f => f.id === activeFolderId) || sp.folders[0];
+      host.innerHTML = `
+        <div class="browser-shell">
+          ${buildTopbarHtml()}
+          <div class="browser-split">
+            <aside class="browser-tree-col">
+              <div class="browser-pane-head">
+                <span class="card-title" style="font-size:12.5px;">路径文件夹</span>
+                <span class="kpi-sub mono">${sp.folders.length} 级</span>
+              </div>
+              <div class="browser-tree-scroll" id="browserTreeScroll">${buildTreeHtml()}</div>
+            </aside>
+
+            <section class="browser-list-col">
+              <div class="browser-pane-head" style="gap:10px;">
+                <span class="browser-crumb" id="browserCrumb">${ui.esc(sp.name)}${folder.path === '/' ? '' : ui.esc(folder.path)}</span>
+                <div class="search-box" style="width:146px;flex-shrink:0;">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+                  <input type="text" class="search-input" id="browserSearchInput" style="height:25px;font-size:11.5px;" placeholder="过滤..." value="${ui.esc(searchQuery)}" />
+                </div>
+              </div>
+              <div class="browser-list-scroll" id="browserListScroll">${buildListRowsHtml()}</div>
+            </section>
+
+            <section class="browser-detail-col" id="browserDetailCol">
+              ${buildDetailHtml()}
+            </section>
+          </div>
+        </div>`;
+
+      bindAllEvents();
+    }
+
+    renderAll();
+
+    return {
+      setPlatform(nextPlatform) {
+        const next = nextPlatform === 'web' ? 'web' : 'pc';
+        if (next === platform) return;
+        platform = next;
+        viewMode = drafts[platform].has(activeFileId) ? 'edit' : 'preview';
+        renderAll();
+      }
+    };
+  }
+
+  global.renderBrowserPage = renderBrowserPage;
+})(window);

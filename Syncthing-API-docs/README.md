@@ -11,9 +11,8 @@
 
 ## 当前缓存对应版本
 
-- Syncthing 版本：待锁定（建议与 `syncthing.lock.json` 保持一致）
-- 更新日期：2026-12-01
-- 说明：核心及常用端点文档已较完整缓存，后续按需增量补充。
+- 工程当前使用的官方版本与各平台校验值见[引擎锁](../src/scripts/syncthing.lock.json)。
+- 这些端点摘要于 2026-12-01 收集。单机代码使用的接口以锁定版本的[集成测试](../src/agent/internal/syncthing/manager_test.go)为准，其余条目仍需逐项核对。
 
 ## 已缓存清单
 

@@ -1,0 +1,517 @@
+/* SyncCat 同步空间页面（方案 1：贴边贯通式二级目录列表栏 + 右侧独立滚动详情区） */
+(function (global) {
+  const ui = global.SyncCatUI;
+
+  const SPACES_DATA = [
+    {
+      id: 'synccat-main-9a2f',
+      name: 'syncCat',
+      color: 'blue',
+      pcPath: 'E:\\SyncCat',
+      webPath: '/data/synccat/syncCat',
+      status: '已同步',
+      statusType: 'green',
+      progress: 100,
+      files: '12,480 项',
+      size: '48.6 GB',
+      lastSync: '刚刚',
+      paused: false,
+      mode: 'sendreceive',
+      versioning: 'staggered30',
+      scanMode: 'watch60',
+      ignores: 3,
+      subfolders: [
+        { name: 'ob/', status: '已同步 · 100%', dotColor: 'var(--green)' }
+      ],
+      peers: [
+        { name: 'HomeLab-Hub', tag: 'Docker 服务', link: 'TS Direct', linkColor: 'var(--brand)', pct: 100, rate: '已同步', last: '刚刚' },
+        { name: 'Office-PC-B', tag: '', link: '物理直连', linkColor: 'var(--green)', pct: 100, rate: '已同步', last: '2 分钟前' },
+        { name: 'Old-NAS', tag: '原生 ST', link: 'DERP 中继', linkColor: 'var(--amber)', pct: 100, rate: '已同步', last: '18 分钟前' },
+        { name: 'Mac-mini', tag: '', link: '离线', linkColor: 'var(--text-muted)', pct: 98, rate: '待上线补齐', last: '今天 14:20' }
+      ],
+      history: [
+        { time: '14:28:12', type: 'push', label: '推送', badge: 'blue', path: 'ob/2026-12-02-架构日志.md', peer: 'HomeLab-Hub', size: '42 KB · 成功' },
+        { time: '14:22:05', type: 'pull', label: '接收', badge: 'green', path: 'ob/工作流清单.md', peer: 'Office-PC-B', size: '18 KB · 成功' },
+        { time: '13:50:40', type: 'batch', label: '批量折叠', badge: 'amber', path: 'ob/attachments/ (新增 28 项)', peer: 'HomeLab-Hub', size: '14.6 MB · 成功' },
+        { time: '11:15:09', type: 'push', label: '推送', badge: 'blue', path: 'SyncCat-设计备忘.md', peer: 'Old-NAS', size: '124 KB · 成功' },
+        { time: '昨天 21:40', type: 'pull', label: '接收', badge: 'green', path: 'ob/每日复盘/2026-12-01.md', peer: 'Mac-mini', size: '9 KB · 成功' }
+      ]
+    },
+    {
+      id: 'eagle-lib-4c18',
+      name: 'Eagle 资源库',
+      color: 'amber',
+      pcPath: 'D:\\EagleLibrary',
+      webPath: '/data/synccat/eagle',
+      status: '同步中 94%',
+      statusType: 'blue',
+      progress: 94,
+      files: '24,610 项',
+      size: '86.2 GB',
+      lastSync: '传输中',
+      paused: false,
+      mode: 'sendreceive',
+      versioning: 'simple5',
+      scanMode: 'watch60',
+      ignores: 2,
+      subfolders: [
+        { name: 'images/', status: '同步中 68%', dotColor: 'var(--brand)' }
+      ],
+      peers: [
+        { name: 'HomeLab-Hub', tag: 'Docker 服务', link: 'TS Direct', linkColor: 'var(--brand)', pct: 94, rate: '↑ 18.2 MB/s', last: '传输中' },
+        { name: 'Office-PC-B', tag: '', link: '物理直连', linkColor: 'var(--green)', pct: 100, rate: '已同步', last: '4 分钟前' },
+        { name: 'Mac-mini', tag: '', link: '离线', linkColor: 'var(--text-muted)', pct: 89, rate: '离线挂起', last: '今天 14:20' }
+      ],
+      history: [
+        { time: '14:29:45', type: 'batch', label: '批量折叠', badge: 'amber', path: 'images/ (新增 320 项)', peer: 'HomeLab-Hub', size: '68% 传输中' },
+        { time: '14:15:18', type: 'push', label: '推送', badge: 'blue', path: 'metadata.json', peer: 'Office-PC-B', size: '4.2 MB · 成功' },
+        { time: '13:40:02', type: 'pull', label: '接收', badge: 'green', path: 'thumbnails/UI参考图_084.webp', peer: 'Office-PC-B', size: '860 KB · 成功' },
+        { time: '昨天 19:12', type: 'push', label: '推送', badge: 'blue', path: 'tags.json', peer: 'Mac-mini', size: '1.1 MB · 成功' }
+      ]
+    },
+    {
+      id: 'work-docs-7b03',
+      name: '工作资料',
+      color: 'green',
+      pcPath: 'D:\\Work\\Docs',
+      webPath: '/data/synccat/work-docs',
+      status: '已同步',
+      statusType: 'green',
+      progress: 100,
+      files: '7,420 项',
+      size: '19.8 GB',
+      lastSync: '18 分钟前',
+      paused: false,
+      mode: 'sendreceive',
+      versioning: 'simple5',
+      scanMode: 'watch60',
+      ignores: 4,
+      subfolders: [],
+      peers: [
+        { name: 'HomeLab-Hub', tag: 'Docker 服务', link: 'TS Direct', linkColor: 'var(--brand)', pct: 100, rate: '已同步', last: '18 分钟前' },
+        { name: 'Office-PC-B', tag: '', link: '物理直连', linkColor: 'var(--green)', pct: 100, rate: '已同步', last: '18 分钟前' },
+        { name: 'Old-NAS', tag: '原生 ST', link: 'DERP 中继', linkColor: 'var(--amber)', pct: 100, rate: '已同步', last: '1 小时前' },
+        { name: 'Mac-mini', tag: '', link: '离线', linkColor: 'var(--text-muted)', pct: 100, rate: '已同步', last: '今天 14:20' }
+      ],
+      history: [
+        { time: '14:10:33', type: 'pull', label: '接收', badge: 'green', path: '季度报表/2026Q4-预算表.xlsx', peer: 'Office-PC-B', size: '2.4 MB · 成功' },
+        { time: '12:04:19', type: 'push', label: '推送', badge: 'blue', path: '会议纪要/产品评审记录.docx', peer: 'HomeLab-Hub', size: '310 KB · 成功' },
+        { time: '10:38:01', type: 'push', label: '推送', badge: 'blue', path: '财务归档/报销清单-11月.pdf', peer: 'Old-NAS', size: '5.8 MB · 成功' },
+        { time: '昨天 18:05', type: 'pull', label: '接收', badge: 'green', path: '合同模板/合作协议v3.pdf', peer: 'Office-PC-B', size: '1.9 MB · 成功' }
+      ]
+    },
+    {
+      id: 'design-assets-8e5c',
+      name: '设计素材',
+      color: 'purple',
+      pcPath: 'E:\\SyncCat\\设计',
+      webPath: '/data/synccat/design',
+      status: '1 冲突',
+      statusType: 'amber',
+      progress: 82,
+      files: '3,810 项',
+      size: '31.8 GB',
+      lastSync: '10:21',
+      paused: false,
+      mode: 'sendreceive',
+      versioning: 'staggered30',
+      scanMode: 'scan300',
+      ignores: 1,
+      subfolders: [],
+      peers: [
+        { name: 'HomeLab-Hub', tag: 'Docker 服务', link: 'TS Direct', linkColor: 'var(--brand)', pct: 100, rate: '已同步', last: '10:21' },
+        { name: 'Office-PC-B', tag: '', link: '物理直连', linkColor: 'var(--green)', pct: 82, rate: '↓ 42.1 MB/s', last: '传输中' }
+      ],
+      history: [
+        { time: '10:21:08', type: 'conflict', label: '冲突', badge: 'red', path: '终稿输出/海报-终稿.psd', peer: 'Office-PC-B', size: '184 MB · 待处理' },
+        { time: '10:18:40', type: 'pull', label: '接收', badge: 'green', path: '渲染缓存/预览帧_012.png', peer: 'Office-PC-B', size: '12.4 MB · 成功' },
+        { time: '09:42:11', type: 'push', label: '推送', badge: 'blue', path: '组件库/Icons-v2.fig', peer: 'HomeLab-Hub', size: '28.0 MB · 成功' },
+        { time: '昨天 17:30', type: 'batch', label: '批量折叠', badge: 'amber', path: '字体包/ (更新 14 项)', peer: 'HomeLab-Hub', size: '96.2 MB · 成功' }
+      ]
+    }
+  ];
+
+  const COLOR_MAP = {
+    blue: 'var(--brand)',
+    green: 'var(--green)',
+    amber: 'var(--amber)',
+    purple: 'var(--purple)'
+  };
+
+  function renderSpacesPage(containerId) {
+    const host = document.getElementById(containerId);
+    if (!host) return { setPlatform() {} };
+
+    let activeId = SPACES_DATA[0].id;
+    let platform = 'pc';
+    let historyFilter = 'all';
+    let searchQuery = '';
+
+    function getActiveSpace() {
+      return SPACES_DATA.find(s => s.id === activeId) || SPACES_DATA[0];
+    }
+
+    function buildMasterListRowsHtml() {
+      const q = searchQuery.trim().toLowerCase();
+      const filtered = SPACES_DATA.filter(item => {
+        if (!q) return true;
+        const p = platform === 'web' ? item.webPath : item.pcPath;
+        return item.name.toLowerCase().includes(q) || p.toLowerCase().includes(q);
+      });
+
+      if (!filtered.length) {
+        return `<div class="kpi-sub" style="padding:20px 14px;text-align:center;">未匹配到相关同步文件夹</div>`;
+      }
+
+      return filtered.map(item => {
+        const isActive = item.id === activeId;
+        const itemPath = platform === 'web' ? item.webPath : item.pcPath;
+        const badge = item.paused
+          ? ui.statusBadge('已暂停', 'gray')
+          : ui.statusBadge(item.status, item.statusType);
+        const accent = COLOR_MAP[item.color] || 'var(--brand)';
+
+        const subDockHtml = item.subfolders.length ? `
+          <div class="space-sub-dock">
+            ${item.subfolders.map(sub => `
+              <div class="space-sub-row">
+                <div class="space-sub-left">
+                  <span class="space-sub-glyph">└</span>
+                  <span class="tnc-dot" style="background:${sub.dotColor};width:6px;height:6px;"></span>
+                  <span class="space-sub-name">${ui.esc(sub.name)}</span>
+                  <span class="kpi-sub">${ui.esc(sub.status)}</span>
+                </div>
+                <button type="button" class="icon-btn-xs" data-sub-scan="${ui.esc(item.name)}/${ui.esc(sub.name)}" data-tip="局部快扫此子目录（切换设备前核验）" aria-label="快扫子目录">
+                  ${ui.icons.sync}
+                </button>
+              </div>`).join('')}
+          </div>` : '';
+
+        return `
+          <div class="space-list-row ${isActive ? 'active' : ''}">
+            <button type="button" class="space-item-btn" data-space-id="${ui.esc(item.id)}">
+              <div class="space-item-top">
+                <div class="space-item-name">
+                  <span class="space-row-ico" style="color:${accent};display:inline-flex;">${ui.icons.folderOpen}</span>
+                  <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${ui.esc(item.name)}</span>
+                </div>
+                ${badge}
+              </div>
+              <div class="space-item-meta">
+                <span class="space-item-path">${ui.esc(itemPath)}</span>
+                <span class="mono" style="flex-shrink:0;">${ui.esc(item.files)} · ${ui.esc(item.size)}</span>
+              </div>
+              <div class="space-item-bar">${ui.progressBar(item.progress, item.progress === 100)}</div>
+            </button>
+            ${subDockHtml}
+          </div>`;
+      }).join('');
+    }
+
+    function buildDetailPaneHtml() {
+      const sp = getActiveSpace();
+      const localPath = platform === 'web' ? sp.webPath : sp.pcPath;
+      const statusBadge = sp.paused
+        ? ui.statusBadge('已暂停', 'gray')
+        : ui.statusBadge(sp.status, sp.statusType);
+
+      const openBtnTip = platform === 'web' ? '在受限内容浏览器中打开此空间' : '一键打开本机文件夹';
+      const detailHeaderHtml = `
+        <div class="page-header">
+          <div class="page-title-wrap">
+            <span class="legend-dot" style="background:${COLOR_MAP[sp.color] || 'var(--brand)'};width:9px;height:9px;margin:0;"></span>
+            <h1 class="page-title">${ui.esc(sp.name)}</h1>
+            ${statusBadge}
+          </div>
+          <div class="header-actions">
+            ${ui.iconBtn({ icon: 'sync', label: '扫描此空间', tip: '立即扫描当前空间本地变更', onClick: `SyncCatUI.pushToast('已触发「${sp.name}」增量扫描')` })}
+            ${ui.iconBtn({ icon: 'folderOpen', label: platform === 'web' ? '浏览空间' : '打开目录', tip: openBtnTip, onClick: `SyncCatUI.pushToast('${platform === 'web' ? '进入受限浏览：' : '打开本地目录：'}${localPath.replace(/\\/g, '\\\\')}')` })}
+            ${ui.iconBtn({ icon: sp.paused ? 'play' : 'pause', id: 'btnSpacePause', label: sp.paused ? '恢复同步' : '暂停同步', tip: sp.paused ? '恢复此空间同步' : '暂停此空间同步' })}
+          </div>
+        </div>`;
+
+      const detailCardHtml = ui.panelCard({
+        title: '空间详情',
+        bodyHtml: `
+          <div class="kv-grid-4">
+            <div class="kv-cell">
+              <span class="kv-cell-label">${platform === 'web' ? '容器映射路径' : '本地路径'}（点击复制）</span>
+              <span class="kv-cell-val mono kv-copyable" data-copy-val="${ui.esc(localPath)}" data-copy-label="空间路径" title="${ui.esc(localPath)}">${ui.esc(localPath)}</span>
+            </div>
+            <div class="kv-cell">
+              <span class="kv-cell-label">Folder ID（点击复制）</span>
+              <span class="kv-cell-val mono kv-copyable" data-copy-val="${ui.esc(sp.id)}" data-copy-label="Folder ID">${ui.esc(sp.id)}</span>
+            </div>
+            <div class="kv-cell">
+              <span class="kv-cell-label">目录规模</span>
+              <span class="kv-cell-val mono">${ui.esc(sp.files)} · ${ui.esc(sp.size)}</span>
+            </div>
+            <div class="kv-cell">
+              <span class="kv-cell-label">当前进度 · 最近同步 ${ui.esc(sp.lastSync)}</span>
+              <div style="display:flex;align-items:center;gap:8px;margin-top:2px;">
+                <div style="flex:1;">${ui.progressBar(sp.progress, sp.progress === 100)}</div>
+                <span class="mono" style="font-size:11.5px;font-weight:650;">${sp.progress}%</span>
+              </div>
+            </div>
+          </div>`
+      });
+
+      const peersRowsHtml = sp.peers.map(p => `
+        <tr>
+          <td>
+            <strong>${ui.esc(p.name)}</strong>
+            ${p.tag ? ` <span class="badge badge-gray" style="font-size:10px;padding:1px 6px;">${ui.esc(p.tag)}</span>` : ''}
+          </td>
+          <td>
+            <span style="display:inline-flex;align-items:center;gap:6px;">
+              <span class="legend-dot" style="background:${p.linkColor};margin:0;"></span>
+              <span>${ui.esc(p.link)}</span>
+            </span>
+          </td>
+          <td style="min-width:130px;">
+            <div style="display:flex;align-items:center;gap:7px;">
+              <div style="flex:1;">${ui.progressBar(p.pct, p.pct === 100)}</div>
+              <span class="kpi-sub mono" style="width:68px;text-align:right;">${ui.esc(p.rate)}</span>
+            </div>
+          </td>
+          <td class="kpi-sub mono">${ui.esc(p.last)}</td>
+        </tr>`).join('');
+
+      const filteredHistory = sp.history.filter(h => {
+        if (historyFilter === 'all') return true;
+        if (historyFilter === 'push') return h.type === 'push' || h.type === 'batch';
+        return h.type === historyFilter;
+      });
+
+      const historyRowsHtml = filteredHistory.length
+        ? filteredHistory.map(h => `
+            <tr>
+              <td class="kpi-sub mono" style="white-space:nowrap;">${ui.esc(h.time)}</td>
+              <td>${ui.statusBadge(h.label, h.badge)}</td>
+              <td class="mono" style="max-width:240px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="${ui.esc(h.path)}">${ui.esc(h.path)}</td>
+              <td class="kpi-sub">${ui.esc(h.peer)}</td>
+              <td class="kpi-sub mono">${ui.esc(h.size)}</td>
+            </tr>`).join('')
+        : `<tr><td colspan="5" class="kpi-sub" style="text-align:center;padding:14px 6px;">当前筛选条件下暂无同步历史记录</td></tr>`;
+
+      const syncInfoCardHtml = ui.panelCard({
+        title: '同步信息',
+        tip: '包含共享此空间的远端设备连接状态，以及此空间内的完整同步流水历史（同目录高频变动自动折叠）。',
+        rightHtml: `<span class="kpi-sub mono">${sp.peers.length} 台关联设备</span>`,
+        bodyHtml: `
+          <div class="tbl-scroll">
+            <table>
+              <thead><tr><th>关联设备</th><th>连接方式</th><th>完成度 / 速率</th><th>最近同步</th></tr></thead>
+              <tbody>${peersRowsHtml}</tbody>
+            </table>
+          </div>
+          <div class="state-divider"></div>
+          <div class="subsec-head">
+            <span class="subsec-title">同步历史 <span class="kpi-sub mono">(${filteredHistory.length} 条)</span></span>
+            <div class="segmented segmented-xs" data-history-filter>
+              <button type="button" class="${historyFilter === 'all' ? 'active' : ''}" data-filter="all">全部</button>
+              <button type="button" class="${historyFilter === 'push' ? 'active' : ''}" data-filter="push">推送/批量</button>
+              <button type="button" class="${historyFilter === 'pull' ? 'active' : ''}" data-filter="pull">接收</button>
+              <button type="button" class="${historyFilter === 'conflict' ? 'active' : ''}" data-filter="conflict">冲突</button>
+            </div>
+          </div>
+          <div class="history-scroll tbl-scroll">
+            <table>
+              <thead><tr><th style="width:92px;">时间</th><th style="width:76px;">操作</th><th>文件 / 目录路径</th><th style="width:105px;">对端设备</th><th style="width:110px;">体积 / 结果</th></tr></thead>
+              <tbody>${historyRowsHtml}</tbody>
+            </table>
+          </div>`
+      });
+
+      const settingsCardHtml = ui.panelCard({
+        title: '基础设置',
+        rightHtml: '<span class="kpi-sub">修改即生效</span>',
+        bodyHtml: `
+          <div class="setting-list">
+            <div class="setting-row">
+              <div class="setting-info">
+                <span class="setting-name">同步模式</span>
+                <span class="setting-desc">控制本机目录与远端节点的读写方向</span>
+              </div>
+              <select class="select-sm" data-setting="mode">
+                <option value="sendreceive" ${sp.mode === 'sendreceive' ? 'selected' : ''}>双向同步 (发送与接收)</option>
+                <option value="sendonly" ${sp.mode === 'sendonly' ? 'selected' : ''}>仅发送 (本地作为主副本)</option>
+                <option value="receiveonly" ${sp.mode === 'receiveonly' ? 'selected' : ''}>仅接收 (只读同步副本)</option>
+              </select>
+            </div>
+            <div class="setting-row">
+              <div class="setting-info">
+                <span class="setting-name">历史版本保留 <span class="tip-icon" style="width:14px;height:14px;font-size:9px;" data-tip="封装 Syncthing File Versioning，防止误删或覆盖。">?</span></span>
+                <span class="setting-desc">远端覆盖或删除文件时在本机留存旧版本</span>
+              </div>
+              <select class="select-sm" data-setting="versioning">
+                <option value="simple5" ${sp.versioning === 'simple5' ? 'selected' : ''}>简洁保留 (最近 5 个版本)</option>
+                <option value="staggered30" ${sp.versioning === 'staggered30' ? 'selected' : ''}>阶段清理 (保留 30 天)</option>
+                <option value="none" ${sp.versioning === 'none' ? 'selected' : ''}>关闭版本保留</option>
+              </select>
+            </div>
+            <div class="setting-row">
+              <div class="setting-info">
+                <span class="setting-name">扫描与监听策略</span>
+                <span class="setting-desc">文件系统监听与后台全盘扫描兜底频率</span>
+              </div>
+              <select class="select-sm" data-setting="scanMode">
+                <option value="watch60" ${sp.scanMode === 'watch60' ? 'selected' : ''}>实时监听 + 每 60s 校验</option>
+                <option value="scan300" ${sp.scanMode === 'scan300' ? 'selected' : ''}>实时监听 + 每 5 分钟校验</option>
+                <option value="manual" ${sp.scanMode === 'manual' ? 'selected' : ''}>仅手动触发扫描</option>
+              </select>
+            </div>
+            <div class="setting-row">
+              <div class="setting-info">
+                <span class="setting-name">忽略规则 (.stignore)</span>
+                <span class="setting-desc">排除临时文件或缓存目录，避免无效同步</span>
+              </div>
+              <button type="button" class="btn btn-sm" onclick="SyncCatUI.pushToast('「${sp.name}」当前生效 ${sp.ignores} 条 .stignore 忽略规则')">已配置 ${sp.ignores} 条</button>
+            </div>
+          </div>`
+      });
+
+      return `${detailHeaderHtml}<div class="spaces-col-stack">${detailCardHtml}${syncInfoCardHtml}${settingsCardHtml}</div>`;
+    }
+
+    function selectSpace(id) {
+      activeId = id;
+      historyFilter = 'all';
+      refreshListAndDetail();
+      host.querySelector('#spacesDetailPane').scrollTop = 0;
+    }
+
+    function bindListEvents() {
+      const listEl = host.querySelector('#spaceListScroll');
+      if (!listEl) return;
+      listEl.querySelectorAll('[data-space-id]').forEach(btn => {
+        btn.addEventListener('click', () => selectSpace(btn.dataset.spaceId));
+      });
+      listEl.querySelectorAll('[data-sub-scan]').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          ui.pushToast(`已触发子目录局部快扫：${btn.dataset.subScan}`);
+        });
+      });
+    }
+
+    function bindDetailEvents() {
+      const detailEl = host.querySelector('#spacesDetailPane');
+      if (!detailEl) return;
+
+      detailEl.querySelectorAll('[data-filter]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          historyFilter = btn.dataset.filter;
+          refreshDetailOnly();
+        });
+      });
+
+      detailEl.querySelectorAll('[data-copy-val]').forEach(el => {
+        el.addEventListener('click', () => {
+          ui.copyRawText(el.dataset.copyVal, `已复制${el.dataset.copyLabel}：${el.dataset.copyVal}`);
+        });
+      });
+
+      const pauseBtn = detailEl.querySelector('#btnSpacePause');
+      if (pauseBtn) {
+        if (getActiveSpace().paused) pauseBtn.classList.add('paused');
+        pauseBtn.addEventListener('click', () => {
+          const sp = getActiveSpace();
+          sp.paused = !sp.paused;
+          ui.pushToast(sp.paused ? `已暂停同步空间「${sp.name}」` : `已恢复同步空间「${sp.name}」`);
+          refreshListAndDetail();
+        });
+      }
+
+      detailEl.querySelectorAll('[data-setting]').forEach(sel => {
+        sel.addEventListener('change', () => {
+          const sp = getActiveSpace();
+          sp[sel.dataset.setting] = sel.value;
+          const label = sel.options[sel.selectedIndex].textContent;
+          ui.pushToast(`「${sp.name}」已更新设置：${label}`);
+        });
+      });
+    }
+
+    function refreshListOnly() {
+      const listEl = host.querySelector('#spaceListScroll');
+      if (!listEl) return;
+      listEl.innerHTML = buildMasterListRowsHtml();
+      bindListEvents();
+    }
+
+    function refreshDetailOnly() {
+      const detailEl = host.querySelector('#spacesDetailPane');
+      if (!detailEl) return;
+      detailEl.innerHTML = buildDetailPaneHtml();
+      bindDetailEvents();
+    }
+
+    function refreshListAndDetail() {
+      refreshListOnly();
+      refreshDetailOnly();
+    }
+
+    function renderShell() {
+      const syncedCount = SPACES_DATA.filter(s => !s.paused && s.progress === 100).length;
+      host.innerHTML = `
+        <div class="spaces-split">
+          <aside class="spaces-master-col">
+            <div class="spaces-master-top">
+              <div class="spaces-master-title-row">
+                <div class="page-title-wrap">
+                  <h1 class="page-title" style="font-size:15px;">同步文件夹</h1>
+                  <span class="tip-icon" data-tip="左侧为所有已加入同步的文件夹，个别重点关注子目录内嵌于所属空间下；点击查看右侧详情与同步历史。">?</span>
+                </div>
+                <div class="header-actions">
+                  ${ui.iconBtn({ icon: 'sync', label: '扫描全部空间', tip: '扫描全部空间并触发更新队列', onClick: "SyncCatUI.pushToast('已扫描全部同步空间，差异已加入队列')" })}
+                  ${ui.iconBtn({ icon: 'plus', label: '新建同步空间', tip: '添加一个新的同步空间', primary: true, onClick: "SyncCatUI.pushToast('准备选择本地目录新建同步空间')" })}
+                </div>
+              </div>
+              <div class="search-box">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+                <input type="text" class="search-input" id="spaceSearchInput" placeholder="搜索空间名称或路径..." value="${ui.esc(searchQuery)}" />
+              </div>
+            </div>
+            <div class="space-list-scroll" id="spaceListScroll">${buildMasterListRowsHtml()}</div>
+            <div class="spaces-master-foot mono">
+              <span>${SPACES_DATA.length} 个空间 · ${syncedCount} 已同步</span>
+              <span>186.4 GB</span>
+            </div>
+          </aside>
+
+          <section class="spaces-detail-pane" id="spacesDetailPane">
+            ${buildDetailPaneHtml()}
+          </section>
+        </div>`;
+
+      const searchInput = host.querySelector('#spaceSearchInput');
+      if (searchInput) {
+        searchInput.addEventListener('input', (e) => {
+          searchQuery = e.target.value;
+          refreshListOnly();
+        });
+      }
+      bindListEvents();
+      bindDetailEvents();
+    }
+
+    renderShell();
+
+    return {
+      openSpace(name) {
+        const space = SPACES_DATA.find(item => item.name === name);
+        if (!space) return;
+        searchQuery = '';
+        host.querySelector('#spaceSearchInput').value = '';
+        selectSpace(space.id);
+      },
+      setPlatform(nextPlatform) {
+        platform = nextPlatform === 'web' ? 'web' : 'pc';
+        refreshListAndDetail();
+      }
+    };
+  }
+
+  global.renderSpacesPage = renderSpacesPage;
+})(window);
