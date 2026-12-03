@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net/url"
 	"slices"
-	"sort"
 	"strings"
 	"unicode"
 )
@@ -69,11 +68,6 @@ type ignoredFolder struct {
 	ID    string `json:"id"`
 	Label string `json:"label"`
 	Time  string `json:"time"`
-}
-
-type pendingDevice struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
 }
 
 func normalizeDeviceID(value string) (string, error) {
@@ -171,17 +165,4 @@ func (m *Manager) changeDevice(ctx context.Context, req Request, id string) erro
 		return errors.New("缺少设备暂停状态。")
 	}
 	return m.rest(ctx, "PATCH", endpoint, map[string]bool{"paused": *req.Paused}, nil)
-}
-
-func (m *Manager) pendingDevices(ctx context.Context) ([]pendingDevice, error) {
-	var raw map[string]struct{ Name string }
-	if err := m.rest(ctx, "GET", "cluster/pending/devices", nil, &raw); err != nil {
-		return nil, err
-	}
-	out := make([]pendingDevice, 0, len(raw))
-	for id, device := range raw {
-		out = append(out, pendingDevice{ID: id, Name: device.Name})
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
-	return out, nil
 }

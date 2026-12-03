@@ -31,6 +31,7 @@ type Manager struct {
 	nativeSync, networkPrepared       bool
 	markerReviews                     map[string]markerReview
 	peerProgress                      map[folderPeerKey]PeerProgress
+	pairingUntil                      time.Time
 	scanCtx                           context.Context
 	cancelScans                       context.CancelFunc
 	scans                             map[string]*scanJob
@@ -59,6 +60,7 @@ type Snapshot struct {
 	Spaces            []Space         `json:"spaces"`
 	Devices           []Device        `json:"devices"`
 	PendingDevices    []pendingDevice `json:"pendingDevices"`
+	PairingClosesAt   int64           `json:"pairingClosesAt,omitempty"`
 	Invitations       []Invitation    `json:"invitations"`
 }
 
@@ -249,6 +251,12 @@ func (m *Manager) Snapshot(ctx context.Context) Snapshot {
 	}
 	result := Snapshot{AppVersion: m.app, Expected: m.expected, EngineVersion: m.version, State: state, Error: reason, Spaces: []Space{}, ObservedAt: time.Now().UTC().Format(time.RFC3339Nano)}
 	result.DeviceName, _ = os.Hostname()
+	if m.pairingOpen() {
+		result.PairingClosesAt = m.pairingUntil.UnixMilli()
+		if state == "ready" {
+			result.PendingDevices, _ = m.pendingDevices(ctx)
+		}
+	}
 	if state == "ready" {
 		result.Device = m.device
 		result.EngineStartedAt = m.started.UTC().Format(time.RFC3339Nano)
@@ -265,6 +273,7 @@ func (m *Manager) Snapshot(ctx context.Context) Snapshot {
 	return result
 }
 func (m *Manager) stop() {
+	m.pairingUntil = time.Time{}
 	if m.cancelScans != nil {
 		m.cancelScans()
 		m.cancelScans = nil

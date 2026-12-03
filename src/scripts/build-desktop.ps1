@@ -2,7 +2,8 @@
 [CmdletBinding()]
 param(
     [switch]$DebugBuild,
-    [switch]$SidecarsOnly
+    [switch]$SidecarsOnly,
+    [switch]$WindowsBundles
 )
 
 $ErrorActionPreference = 'Stop'
@@ -16,9 +17,13 @@ $cache = (New-Item -ItemType Directory -Force (Join-Path $PSScriptRoot '.cache')
 $version = (Get-Content -Raw -LiteralPath (Join-Path $sourceDir 'VERSION')).Trim()
 $lock = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'syncthing.lock.json') | ConvertFrom-Json -AsHashtable
 $target = ((& rustc -vV | Select-String '^host: (.+)$').Matches.Groups[1].Value).Trim()
+if ($WindowsBundles -and (!$IsWindows -or $target -ne 'x86_64-pc-windows-msvc' -or $DebugBuild -or $SidecarsOnly)) {
+    throw 'Windows bundles require a Windows x64 release build.'
+}
 $asset = $lock.assets[$target]
 if (!$asset) { throw "No locked Syncthing asset for host $target." }
 $extension = if ($IsWindows) { '.exe' } else { '' }
+$null = New-Item -ItemType Directory -Force $binaries
 $go = (Get-Command go -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source
 if (!$go) { $go = Join-Path $cache "go/bin/go$extension" }
 if (!(Test-Path -LiteralPath $go -PathType Leaf)) { throw 'Go was not found. Install Go or extract the official toolchain under src/scripts/.cache/go.' }
@@ -66,10 +71,15 @@ foreach ($name in 'LICENSE.txt','AUTHORS.txt','README.txt') {
 ) | Set-Content -LiteralPath (Join-Path $notices 'SOURCE.txt') -Encoding utf8NoBOM
 
 $agentBinary = Join-Path $binaries "synccat-agent-$target$extension"
+$updaterBinary = Join-Path $binaries "synccat-updater-$target$extension"
+$updatePublicKey = (Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'desktop-update-public-key.txt')).Trim()
+if ($updatePublicKey -notmatch '^[A-Za-z0-9+/]{43}=$') { throw 'Invalid desktop update public key.' }
 Push-Location -LiteralPath $agent
 try {
     & $go build -trimpath -buildvcs=false -ldflags "-s -w -X main.appVersion=$version -X main.engineVersion=$($lock.version)" -o $agentBinary ./cmd/synccat-agent
     if ($LASTEXITCODE -ne 0) { throw 'Go build failed.' }
+    & $go build -trimpath -buildvcs=false -ldflags "-s -w -X main.appVersion=$version -X main.publicKey=$updatePublicKey" -o $updaterBinary ./cmd/synccat-updater
+    if ($LASTEXITCODE -ne 0) { throw 'Updater build failed.' }
 } finally { Pop-Location }
 if ($SidecarsOnly) { Write-Host "Prepared sidecars for $target."; return }
 
@@ -101,5 +111,30 @@ $out = (New-Item -ItemType Directory -Force (Join-Path $releaseRoot "v$version/$
 Copy-Item -LiteralPath $shell -Destination (Join-Path $out "SyncCat$extension") -Force
 Copy-Item -LiteralPath $engine -Destination (Join-Path $out "syncthing$extension") -Force
 Copy-Item -LiteralPath $agentBinary -Destination (Join-Path $out "synccat-agent$extension") -Force
+Copy-Item -LiteralPath $updaterBinary -Destination (Join-Path $out "synccat-updater$extension") -Force
 Copy-Item -LiteralPath $notices -Destination $out -Recurse -Force
 Write-Host "SyncCat $version with Syncthing $($lock.version): $(Join-Path $out "SyncCat$extension")"
+
+if ($WindowsBundles) {
+    $packageRoot = Join-Path $releaseRoot "v$version"
+    $prefix = "SyncCat-v$version-windows-x64"
+    $zip = Join-Path $packageRoot "$prefix-portable.zip"
+    $files = @('SyncCat.exe','synccat-agent.exe','syncthing.exe','synccat-updater.exe','syncthing-notices')
+    Compress-Archive -LiteralPath ($files | ForEach-Object { Join-Path $out $_ }) -DestinationPath $zip -Force
+
+    $config = Join-Path $cache ("installer-" + [guid]::NewGuid() + '.json')
+    @{ version = $version } | ConvertTo-Json | Set-Content -LiteralPath $config -Encoding utf8NoBOM
+    Push-Location -LiteralPath (Split-Path -Parent $desktop)
+    try {
+        & npx.cmd --yes '@tauri-apps/cli@2.13.0' bundle --bundles nsis --features custom-protocol --config $config --ci --no-sign
+        if ($LASTEXITCODE -ne 0) { throw 'NSIS installer bundling failed.' }
+    } finally {
+        Pop-Location
+        Remove-Item -LiteralPath $config
+    }
+    $installer = Join-Path (Split-Path -Parent $shell) "bundle/nsis/SyncCat_${version}_x64-setup.exe"
+    $destination = Join-Path $packageRoot "$prefix-setup.exe"
+    Copy-Item -LiteralPath $installer -Destination $destination -Force
+    Write-Host "Windows installer: $destination"
+    Write-Host "Portable package: $zip"
+}

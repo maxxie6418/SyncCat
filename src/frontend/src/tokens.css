@@ -25,6 +25,8 @@
   --shadow-shell: 0 20px 50px -12px rgba(15, 23, 42, 0.14), 0 0 0 1px rgba(15, 23, 42, 0.06);
   --shadow-float: 0 12px 32px -4px rgba(15, 23, 42, 0.18), 0 0 0 1px rgba(15, 23, 42, 0.08);
   --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04);
+  --shadow-raised: 0 2px 5px -2px rgb(15 23 42 / 12%), 0 6px 16px -5px rgb(15 23 42 / 16%);
+  --modal-scrim: rgb(15 23 42 / 26%);
   --radius-lg: 14px;
   --radius-md: 10px;
   --radius-sm: 7px;
@@ -32,10 +34,11 @@
   --font-mono: "JetBrains Mono", "Cascadia Code", ui-monospace, SFMono-Regular, Menlo, monospace;
   --sidebar-width: 236px;
   --gutter: 10px;
+  --titlebar-height: 32px;
+  --ease-out: cubic-bezier(.22, 1, .36, 1);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
+:root[data-theme="dark"] {
     color-scheme: dark;
     --bg-canvas: #090d13;
     --bg-shell: #11161f;
@@ -61,5 +64,6 @@
     --shadow-shell: 0 24px 60px -12px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(255, 255, 255, 0.07);
     --shadow-float: 0 14px 36px -4px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.1);
     --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.25);
-  }
+    --shadow-raised: 0 2px 5px -2px rgb(0 0 0 / 40%), 0 6px 16px -5px rgb(0 0 0 / 48%);
+    --modal-scrim: rgb(3 7 13 / 52%);
 }

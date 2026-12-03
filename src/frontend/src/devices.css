@@ -1,11 +1,34 @@
-.devices-view { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.devices-view, .device-pane { display: flex; flex-direction: column; gap: var(--gutter); min-width: 0; }
+.devices-view .page-actions { flex-wrap: wrap; justify-content: flex-end; }
+.device-pairing-time { color: var(--text-secondary); min-width: 5ch; text-align: center; }
 .device-tabs { display: flex; justify-content: space-between; align-items: end; border-bottom: 1px solid var(--border); gap: 8px; }
+.device-scope { flex: none; margin: 0 0 5px auto; }
+.devices-view .device-summary { display: grid; grid-template-columns: minmax(145px, 1fr) minmax(260px, 1.5fr); align-items: center; gap: 12px; }
+.device-identity { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.device-identity .folder-mark { width: 34px; height: 34px; }
+.device-identity h2 { margin: 3px 0; }
+.device-summary-caption { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; }
+.device-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.device-metrics > div { min-width: 0; padding: 7px 8px; border-radius: var(--radius-sm); background: var(--bg-subtle); }
+.device-metrics dt { color: var(--text-secondary); font-size: 11.5px; }
+.device-metrics dd { margin-top: 3px; font-weight: 600; }
+.device-facts.device-local-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr)); gap: 8px; }
+.device-local-facts > div { padding: 8px 10px; background: var(--bg-subtle); border-radius: var(--radius-sm); min-width: 0; }
 .device-local-tabs { display: flex; flex-wrap: wrap; gap: 8px; }
 .device-local-tabs button { font-size: 13px; padding: 8px 4px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--text-secondary); }
 .device-local-tabs button[aria-pressed='true'] { font-weight: 600; border-bottom-color: var(--brand); color: var(--text-primary); }
-.device-exit-details { display: grid; gap: 12px; max-width: 760px; }
-.device-exit-details .app-modal-field { max-width: 320px; }
-.device-exit-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.device-exit-workspace { display: grid; grid-template-columns: minmax(150px, 24%) minmax(0, 1fr); gap: 12px; }
+.device-exit-picker { display: grid; align-content: start; gap: 6px; }
+.device-exit-picker .btn { justify-content: space-between; flex-wrap: wrap; min-width: 0; text-align: start; overflow-wrap: anywhere; }
+.device-exit-picker .btn[aria-pressed="true"] { border-color: var(--brand); background: var(--brand-soft); }
+.device-exit-details { display: grid; gap: 12px; min-width: 0; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-md); }
+.device-exit-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.device-exit-actions h3 { margin-top: 3px; font-size: 14px; }
+.device-route-diagram { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto minmax(0, 1fr); gap: 6px; align-items: center; }
+.device-route-diagram > div { height: 100%; display: grid; align-content: center; padding: 8px; border-radius: var(--radius-sm); background: var(--bg-subtle); overflow-wrap: anywhere; }
+.device-route-diagram dt { font-size: 11px; color: var(--text-muted); }
+.device-route-diagram dd { margin-top: 5px; font-size: 12px; font-weight: 600; }
+.device-route-diagram .icon { width: 12px; color: var(--text-muted); }
 .device-exit-guide { justify-self: start; }
 .device-exit-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr)); }
 .device-segment, .peer-buttons { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
@@ -26,11 +49,15 @@
 .peer-name strong { font-size: 13px; }
 .peer-name .sp-copy { font-size: 11px; }
 .peer-path { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.share-form { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.share-form select { min-width: 110px; max-width: 100%; flex: 1 1 140px; }
-.space-invitations { flex: 0 1 auto; max-height: 40%; overflow: auto; border-top: 1px solid var(--border); padding: 8px 12px; }
-.space-invitations h3 { font-size: 13px; margin: 0 0 4px; }
-.space-invitations .peer-buttons > .btn { min-height: 25px; padding: 2px 7px; }
+.device-peer-workspace { position: relative; min-width: 0; }
+.device-peer-workspace.has-policy { display: grid; grid-template-columns: minmax(0, 1fr) minmax(290px, 39%); gap: var(--gutter); align-items: start; }
+.device-policy { display: flex; flex-direction: column; min-width: 0; max-height: min(480px, 62dvh); overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg-card); box-shadow: var(--shadow-raised); }
+.device-policy > :is(header, footer) { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; background: var(--bg-sidebar); }
+.device-policy > header { border-bottom: 1px solid var(--border); }
+.device-policy > header h3 { margin-top: 3px; font-size: 14px; overflow-wrap: anywhere; }
+.device-policy > footer { justify-content: flex-end; border-top: 1px solid var(--border); }
+.device-policy-body { display: grid; flex: 1; align-content: start; gap: 9px; overflow: auto; padding: 10px; }
+.device-policy-option { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 7px; border-top: 1px solid var(--border); }
 .spaces-view .sharing-detail { color: var(--text-muted); font-size: 12px; }
 .device-tailnet-content,
 .device-tailnet-facts,
@@ -59,4 +86,14 @@
 .device-tailnet-checkbox input {
   margin: 0;
   accent-color: var(--brand);
+}
+
+@media (max-width: 1199px) {
+  .device-peer-workspace.has-policy { display: block; min-height: min(330px, 55dvh); }
+  .device-policy { position: absolute; inset: 0 0 0 auto; z-index: 2; width: min(360px, 100%); max-height: none; }
+}
+@media (max-width: 780px) {
+  .devices-view .device-summary { grid-template-columns: minmax(0, 1fr); }
+  .device-tabs { flex-wrap: wrap; }
+  .device-exit-workspace { grid-template-columns: minmax(0, 1fr); }
 }

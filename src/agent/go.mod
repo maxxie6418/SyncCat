@@ -3,6 +3,7 @@ module synccat/agent
 go 1.27.4
 
 require (
+	golang.org/x/mod v0.41.0
 	golang.org/x/net v0.60.0
 	golang.org/x/sys v0.49.0
 	tailscale.com v1.104.7

@@ -3,8 +3,11 @@ import { formatBytes } from './model';
 import type { Snapshot } from './model';
 import { Card } from './ui';
 
-interface Sample { engine: string; time: number; received: number; sent: number }
+interface Counter { received: number; sent: number }
+interface PeerCounter extends Counter { connections: string }
+interface Sample extends Counter { engine: string; time: number; peers: Record<string, PeerCounter> }
 interface Rate { time: number; incoming: number; outgoing: number }
+const memoryScaleBytes = 256_000_000;
 
 export function useTrafficHistory(snapshot: Snapshot | null) {
   const [samples, setSamples] = useState<Sample[]>([]);
@@ -14,8 +17,16 @@ export function useTrafficHistory(snapshot: Snapshot | null) {
       setSamples(previous => previous.length ? [] : previous);
       return;
     }
+    const peers: Sample['peers'] = Object.fromEntries(snapshot.devices?.flatMap(device => {
+      const connections = device.connections;
+      return device.connected && connections?.length && connections.every(link => link.startedAt) ? [[device.id, {
+        connections: JSON.stringify(connections.map(link => [link.path, link.startedAt]).sort()),
+        received: connections.reduce((total, link) => total + link.inBytesTotal, 0),
+        sent: connections.reduce((total, link) => total + link.outBytesTotal, 0),
+      }]] : [];
+    }) ?? []);
     const sample = { engine: `${snapshot.deviceId}/${snapshot.engineStartedAt ?? ''}`, time: Date.parse(traffic.at),
-      received: traffic.inBytesTotal, sent: traffic.outBytesTotal };
+      received: traffic.inBytesTotal, sent: traffic.outBytesTotal, peers };
     if (!Number.isFinite(sample.time)) return;
     setSamples(previous => {
       const last = previous.at(-1);
@@ -27,10 +38,11 @@ export function useTrafficHistory(snapshot: Snapshot | null) {
   return samples;
 }
 
-function RateChart({ rates }: { rates: Rate[] }) {
+export function RateChart({ rates, windowMs }: { rates: Rate[]; windowMs?: number }) {
   if (!rates.length) return <div className="chart-empty">等待读取连续流量样本</div>;
-  const first = rates[0].time;
-  const duration = rates[rates.length - 1].time - first;
+  const end = rates[rates.length - 1].time;
+  const first = windowMs ? end - windowMs : rates[0].time;
+  const duration = end - first;
   const peak = Math.max(1, ...rates.map(rate => Math.max(rate.incoming, rate.outgoing)));
   const x = (time: number) => duration ? 2 + 316 * (time - first) / duration : 160;
   const y = (value: number) => 58 - value / peak * 52;
@@ -44,28 +56,49 @@ function RateChart({ rates }: { rates: Rate[] }) {
   </svg>;
 }
 
-export function EngineActivity({ title, snapshot, samples }: { title: string, snapshot: Snapshot | null, samples: Sample[] }) {
+export function trafficRates(snapshot: Snapshot | null, samples: Sample[], peerId?: string, windowMs = Infinity) {
   const traffic = snapshot?.engineState === 'ready' ? snapshot.traffic : undefined;
   const rates: Rate[] = [];
-  if (traffic && samples.at(-1)?.time === Date.parse(traffic.at)) {
+  const end = samples.at(-1)?.time;
+  if (traffic && end === Date.parse(traffic.at)) {
     for (let index = 1; index < samples.length; index++) {
       const now = samples[index], before = samples[index - 1];
+      if (end - now.time > windowMs) continue;
+      const a = peerId ? before.peers[peerId] : before;
+      const b = peerId ? now.peers[peerId] : now;
+      if (!a || !b || ('connections' in a && 'connections' in b && a.connections !== b.connections) ||
+          b.received < a.received || b.sent < a.sent) {
+        rates.length = 0;
+        continue;
+      }
       const seconds = (now.time - before.time) / 1000;
-      rates.push({ time: now.time, incoming: (now.received - before.received) / seconds, outgoing: (now.sent - before.sent) / seconds });
+      rates.push({ time: now.time, incoming: (b.received - a.received) / seconds, outgoing: (b.sent - a.sent) / seconds });
     }
   }
+  return rates;
+}
+
+export function SpeedReadings({ rates }: { rates: Rate[] }) {
   const latest = rates.at(-1);
+  return <div className="speed-row">
+    <span>下载 <strong className="mono incoming">{latest ? formatBytes(latest.incoming) + '/s' : '—'}</strong></span>
+    <span>上传 <strong className="mono outgoing">{latest ? formatBytes(latest.outgoing) + '/s' : '—'}</strong></span>
+  </div>;
+}
+
+export function EngineActivity({ title, snapshot, samples }: { title: string, snapshot: Snapshot | null, samples: Sample[] }) {
+  const traffic = snapshot?.engineState === 'ready' ? snapshot.traffic : undefined;
+  const rates = trafficRates(snapshot, samples);
+  const memory = snapshot?.engineState === 'ready' ? snapshot.engineMemoryBytes : undefined;
   return <Card title={title} action={<span className="device-tag">{snapshot?.deviceName || '本机'}</span>}>
-    <div className="speed-row">
-      <span>接收 <strong className="mono incoming">{latest ? formatBytes(latest.incoming) + '/s' : '—'}</strong></span>
-      <span>发送 <strong className="mono outgoing">{latest ? formatBytes(latest.outgoing) + '/s' : '—'}</strong></span>
-    </div>
+    <SpeedReadings rates={rates} />
     <RateChart rates={rates} />
     <div className="total-pair"><span>累计接收 <strong>{traffic ? formatBytes(traffic.inBytesTotal) : '—'}</strong></span>
       <span>累计发送 <strong>{traffic ? formatBytes(traffic.outBytesTotal) : '—'}</strong></span></div>
-    <dl className="facts engine-facts">
-      <div><dt>引擎已分配内存</dt><dd className="mono">{snapshot?.engineState === 'ready' && snapshot.engineMemoryBytes != null ? formatBytes(snapshot.engineMemoryBytes) : '—'}</dd></div>
-      <div><dt>实测引擎版本</dt><dd className="mono">{snapshot?.engineVersion || '—'}</dd></div>
+    <dl className="resource-meters">
+      <div title="图表量程 0–256 MB"><dt>引擎已分配内存</dt><dd className="mono">{memory == null ? '—' : formatBytes(memory)}</dd>
+        <div className="meter-track" aria-hidden="true"><i style={{ width: Math.min((memory ?? 0) * 100 / memoryScaleBytes, 100) + '%' }} /></div></div>
+      <div><dt>CPU 占用</dt><dd className="muted">暂未采集</dd><div className="meter-track" aria-hidden="true" /></div>
     </dl>
   </Card>;
 }

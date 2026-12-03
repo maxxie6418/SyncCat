@@ -325,6 +325,10 @@ func (m *Manager) Action(ctx context.Context, req Request) (any, error) {
 	if action == "snapshot" {
 		return m.Snapshot(ctx), nil
 	}
+	if action == "close_pairing" {
+		m.pairingUntil = time.Time{}
+		return m.Snapshot(ctx), nil
+	}
 	if action == "restart_engine" {
 		if err := m.Start(ctx); err != nil {
 			return nil, err
@@ -343,7 +347,12 @@ func (m *Manager) Action(ctx context.Context, req Request) (any, error) {
 		return m.observeExit(ctx, req.DeviceID)
 	}
 	switch action {
-	case "add_device", "remove_device", "set_device_paused", "share_space", "stop_sharing", "accept_space", "reject_space":
+	case "open_pairing":
+		if !m.pairingOpen() {
+			m.pairingUntil = time.Now().Add(pairingDuration)
+		}
+		return m.Snapshot(ctx), nil
+	case "add_device", "confirm_device", "remove_device", "set_device_paused", "share_space", "stop_sharing", "accept_space", "reject_space":
 		return m.peerAction(ctx, req)
 	}
 	if action == "add_space" {

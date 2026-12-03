@@ -60,9 +60,11 @@ function WindowControls({ reportError }: Pick<ChromeProps, 'reportError'>) {
   }
   const sizeLabel = maximized ? '还原' : '最大化';
   return <div className="win-controls" role="group" aria-label="窗口控制">
-    <button type="button" className="win-btn" title="最小化到托盘" aria-label="最小化到托盘" onClick={toTray}>—</button>
-    <button type="button" className="win-btn" title={sizeLabel} aria-label={sizeLabel} onClick={toggleSize}>{maximized ? '❐' : '□'}</button>
-    <button type="button" className="win-btn" title="关闭至托盘" aria-label="关闭至托盘" onClick={toTray}>✕</button>
+    <button type="button" className="caption-button" title="最小化到托盘" aria-label="最小化到托盘" onClick={toTray}><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1 6.5h10" /></svg></button>
+    <button type="button" className="caption-button" title={sizeLabel} aria-label={sizeLabel} onClick={toggleSize}><svg viewBox="0 0 12 12" aria-hidden="true">
+      {maximized ? <path d="M4 3V1.5h6.5V8H9M1.5 4h7v6.5h-7z" /> : <rect x="1.5" y="1.5" width="9" height="9" />}
+    </svg></button>
+    <button type="button" className="caption-button caption-close" title="关闭至托盘" aria-label="关闭至托盘" onClick={toTray}><svg viewBox="0 0 12 12" aria-hidden="true"><path d="m1.5 1.5 9 9m0-9-9 9" /></svg></button>
   </div>;
 }
 
@@ -74,9 +76,9 @@ export function WindowChrome({ desktop, appVersion, engineVersion, reportError }
       <img className="app-logo" src={logo} alt="" draggable={false} {...dragRegion} />
       <div className="app-brand" {...dragRegion}>
         <strong className="app-name" {...dragRegion}>SyncCat</strong>
-        {appVersion ? <span className="ver-chip" title={`SyncCat ${appVersion}`} {...dragRegion}>{/^\d/.test(appVersion) ? `v${appVersion}` : appVersion}</span> : null}
-        {engineVersion ? <span className="st-ver-chip" title={`锁定的 Syncthing 版本 ${engineVersion}`} {...dragRegion}>ST {engineVersion}</span> : null}
-        <span className="mode-pill" {...dragRegion}>{desktop ? '桌面端' : '网页预览'}</span>
+        {appVersion ? <span className="chrome-version mono" title={`SyncCat ${appVersion}`} {...dragRegion}>{/^\d/.test(appVersion) ? `v${appVersion}` : appVersion}</span> : null}
+        {engineVersion ? <span className="chrome-version mono" title={`锁定的 Syncthing 版本 ${engineVersion}`} {...dragRegion}>ST {engineVersion}</span> : null}
+        {!desktop && <span className="chrome-mode">网页预览</span>}
       </div>
     </div>
     {desktop ? <WindowControls reportError={reportError} /> : null}

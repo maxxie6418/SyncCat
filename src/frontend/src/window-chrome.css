@@ -1,22 +1,24 @@
 .window-chrome {
-  height: 48px; flex-shrink: 0; background: var(--bg-sidebar); border-bottom: 1px solid var(--border);
-  display: flex; align-items: center; justify-content: space-between; padding: 0 14px; user-select: none; gap: 12px;
+  height: var(--titlebar-height); flex-shrink: 0; background: var(--bg-sidebar); box-shadow: inset 0 -1px var(--border);
+  display: flex; align-items: center; justify-content: space-between; padding-left: 9px; user-select: none; gap: 12px;
 }
-.chrome-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.chrome-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .app-logo {
-  display: block; width: 26px; height: 26px; flex-shrink: 0;
+  display: block; width: 26px; height: 26px; margin-right: -5px; flex-shrink: 0;
 }
-@media (prefers-color-scheme: dark) {
-  .app-logo { filter: brightness(0) invert(.92); }
-}
+:root[data-theme="dark"] .app-logo { filter: brightness(0) invert(.92); }
 .app-brand { min-width: 0; display: flex; align-items: center; gap: 8px; white-space: nowrap; }
-.app-name { font-size: 13.5px; font-weight: 700; letter-spacing: -0.01em; }
-.ver-chip, .st-ver-chip, .mode-pill { padding: 2px 7px; border-radius: 5px; font-size: 11px; font-weight: 500; }
-.ver-chip, .st-ver-chip { font-family: var(--font-mono); overflow: hidden; text-overflow: ellipsis; }
-.ver-chip { background: var(--brand-soft); color: var(--brand); border: 1px solid rgba(37, 99, 235, 0.2); font-weight: 600; }
-.st-ver-chip { background: var(--green-soft); color: var(--green); border: 1px solid rgba(5, 150, 105, 0.2); }
-.mode-pill { background: var(--bg-subtle); color: var(--text-muted); border: 1px solid var(--border); }
-.win-controls { display: flex; flex-shrink: 0; gap: 4px; margin-left: 4px; }
+.app-name { font-size: 13px; font-weight: 650; letter-spacing: -.01em; }
+.chrome-version, .chrome-mode { color: var(--text-muted); font-size: 10.5px; line-height: 14px; }
+.chrome-mode { border-left: 1px solid var(--border-strong); padding-left: 8px; }
+.chrome-version { overflow: hidden; text-overflow: ellipsis; }
+.win-controls { display: flex; flex: none; align-self: stretch; }
+.caption-button { width: 44px; display: grid; place-items: center; padding: 0; border: 0; background: transparent; color: var(--text-secondary); }
+.caption-button svg { width: 12px; height: 12px; fill: none; stroke: currentColor; }
+.caption-button:hover { background: var(--bg-hover); color: var(--text-primary); }
+.caption-button:active { background: var(--border-strong); }
+.caption-close:hover, .caption-close:active { background: var(--red); color: white; }
+.caption-button:focus-visible { outline-offset: -3px; }
 .win-btn {
   width: 26px; height: 22px; padding: 0; border-radius: 5px; border: none; background: transparent;
   color: var(--text-muted); cursor: pointer; display: grid; place-items: center; font-size: 12px;

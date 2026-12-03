@@ -1,0 +1,24 @@
+.settings-view { display: grid; gap: var(--gutter); min-width: 0; padding-bottom: 14px; }
+.settings-tabs .tab-list { gap: 22px; }
+.settings-tabs .tab-list > button { font-size: 13px; }
+.settings-tabs .tab-pane:not([hidden]) { display: grid; align-items: start; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: var(--gutter); padding-top: var(--gutter); }
+.settings-stack { display: grid; gap: var(--gutter); min-width: 0; }
+.setting-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-width: 0; padding: 7px 0; font-size: 12px; }
+.setting-row + .setting-row { border-top: 1px solid var(--border); }
+.setting-row strong { display: block; font-weight: 600; }
+.setting-row small { display: block; margin-top: 3px; }
+.setting-select { flex: none; min-height: 28px; padding: 0 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg-subtle); font-size: 11.5px; }
+.setting-switch { appearance: none; flex: none; width: 32px; height: 18px; margin: 0; padding: 2px; border: 1px solid var(--border-strong); border-radius: 999px; background: var(--bg-subtle); }
+.setting-switch::after { content: ''; display: block; width: 12px; height: 12px; border-radius: 50%; background: var(--text-muted); }
+.settings-facts dt { flex: none; max-width: 48%; color: var(--text-secondary); }
+.settings-facts dd { min-width: 0; text-align: end; overflow-wrap: anywhere; }
+.setting-copy { padding: 0; border: 0; background: transparent; text-align: end; overflow-wrap: anywhere; }
+.setting-copy:hover { color: var(--brand); }
+.about-update { display: grid; min-width: 0; gap: 2px; }
+.about-update-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; flex-wrap: wrap; }
+.about-check-update { display: grid; place-items: center; width: 27px; height: 29px; padding: 0; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-secondary); }
+.about-check-update:hover:enabled { color: var(--brand); background: var(--bg-hover); }
+.about-download { min-width: 75px; white-space: nowrap; }
+.about-update-option { display: inline-flex; align-items: center; gap: 4px; color: var(--text-secondary); font-size: 11px; white-space: nowrap; }
+.about-update-option input { margin: 0; accent-color: var(--brand); }
+.about-update-message { display: block; min-height: 15px; text-align: end; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }

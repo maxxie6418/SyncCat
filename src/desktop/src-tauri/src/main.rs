@@ -1,6 +1,7 @@
 #![windows_subsystem = "windows"]
 
 mod sidecar;
+mod update;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -80,9 +81,16 @@ async fn add_space(window: WebviewWindow, backend: State<'_, Backend>) -> Comman
 }
 
 #[derive(Deserialize, Serialize)]
-#[serde(tag = "action", rename_all = "snake_case", rename_all_fields = "camelCase")]
+#[serde(
+    tag = "action",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase"
+)]
 enum PeerRequest {
     AddDevice { device_id: String, label: String },
+    ConfirmDevice { device_id: String, label: String },
+    OpenPairing,
+    ClosePairing,
     RemoveDevice { device_id: String },
     SetDevicePaused { device_id: String, paused: bool },
     ShareSpace { id: String, device_id: String },
@@ -117,12 +125,18 @@ async fn accept_space(
         return Ok(Value::Null);
     };
     let path = folder.path().to_str().ok_or("目录路径无法表示为 UTF-8")?;
-    backend.request(json!({"action":"accept_space","id":id,"deviceId":device_id,"path":path,"mode":mode})).await
+    backend
+        .request(
+            json!({"action":"accept_space","id":id,"deviceId":device_id,"path":path,"mode":mode}),
+        )
+        .await
 }
 
 #[tauri::command]
 async fn set_space_mode(id: String, mode: String, backend: State<'_, Backend>) -> CommandResult {
-    backend.request(json!({"action":"set_space_mode","id":id,"mode":mode})).await
+    backend
+        .request(json!({"action":"set_space_mode","id":id,"mode":mode}))
+        .await
 }
 
 #[tauri::command]
@@ -215,7 +229,12 @@ fn main() {
             set_paused,
             scan,
             open_space,
-            restart_engine
+            restart_engine,
+            update::update_status,
+            update::update_auto,
+            update::update_check,
+            update::update_download,
+            update::update_install
         ])
         .setup(|app| {
             let exe = std::env::current_exe()?;
@@ -224,6 +243,7 @@ fn main() {
                 Some(path) => PathBuf::from(path),
                 None => app.path().app_data_dir()?,
             };
+            app.manage(update::Updater::new(&bin_dir, &data_dir));
             app.manage(Backend::new(bin_dir, data_dir));
             let show = MenuItem::with_id(app, "open", "打开 SyncCat", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "exit", "退出 SyncCat", true, None::<&str>)?;

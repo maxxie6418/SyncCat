@@ -1,23 +1,27 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { Device, DeviceNetwork } from './model';
 import { formatBytes, nativePathLabel } from './model';
-import { Modal } from './Modal';
+import { DisabledAction } from './ui';
 import { desktop } from './runtime';
 import type { DeviceNetworkRequest } from './runtime';
 
-export function DeviceNetworkDialog({ device, dismiss, refresh }: {
+export function DeviceNetworkDialog({ device, dismiss, refresh, busy, setBusy }: {
   device: Device;
   dismiss: () => void;
   refresh: () => Promise<void>;
+  busy: boolean;
+  setBusy: (value: boolean) => void;
 }) {
   const id = device.id;
   const [current, setCurrent] = useState<DeviceNetwork>();
   const [node, setNode] = useState('');
   const [showAllPeers, setShowAllPeers] = useState(false);
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const close = useRef<HTMLButtonElement>(null);
+  const title = useId();
 
   useEffect(() => {
+    close.current?.focus({ preventScroll: true });
     let cancelled = false;
     void desktop.deviceNetwork({ action: 'device_network', deviceId: id }).then(
       value => { if (!cancelled) setCurrent(value); },
@@ -27,6 +31,7 @@ export function DeviceNetworkDialog({ device, dismiss, refresh }: {
   }, [id]);
 
   async function apply(request: DeviceNetworkRequest) {
+    if (busy) return;
     setBusy(true);
     setError('');
     try {
@@ -50,16 +55,18 @@ export function DeviceNetworkDialog({ device, dismiss, refresh }: {
     ? '本机 Tailnet 未就绪。请在本机资料查看授权状态，或切回原生通道。'
     : !current.bound ? '当前绑定节点不可用。可切回原生通道后重新绑定。'
       : '等待 Tailnet 连接。请确认对端已绑定本机。';
-  return <Modal title={`${device.name || device.id.split('-')[0]} · 通道设置`} size="medium" fitContent busy={busy} onCancel={dismiss}
-    onSubmit={event => event.preventDefault()}
-    actions={<>
-      <button type="button" className="btn" disabled={busy} onClick={() => void apply({ action: 'device_network', deviceId: id })}>刷新节点</button>
-      <button type="button" className="btn" disabled={busy} onClick={dismiss}>关闭</button>
-    </>}>
+  return <section id="device-policy-panel" className="device-policy" role="dialog" aria-labelledby={title} aria-busy={busy}
+    onKeyDown={event => {
+      if (event.key === 'Escape' && !event.defaultPrevented && !busy) { event.preventDefault(); dismiss(); }
+    }}>
+    <header><div><small>设备策略</small><h3 id={title}>{device.name || device.id.split('-')[0]}</h3></div>
+      <button ref={close} type="button" className="win-btn" aria-label="关闭策略面板" disabled={busy} onClick={dismiss}>×</button>
+    </header>
+    <div className="device-policy-body">
     {!current && !error && <p role="status">正在读取设备通道</p>}
     {current && <>
       <dl className="device-tailnet-facts">
-        <div><dt>当前连接</dt><dd>{paths.length ? paths.map(nativePathLabel).join(' / ') : device.connected ? '未知' : '未连接'}</dd></div>
+        <div><dt>实际路径</dt><dd>{paths.length ? paths.map(nativePathLabel).join(' / ') : device.connected ? '未知' : '未连接'}</dd></div>
         {current.name && <div><dt>绑定节点</dt><dd>{current.name}</dd></div>}
       </dl>
       <div className="device-tailnet-actions">
@@ -82,7 +89,7 @@ export function DeviceNetworkDialog({ device, dismiss, refresh }: {
         <dl className="device-tailnet-facts">
           {device.connections.map((connection, index) => <div key={index}>
             <dt>{nativePathLabel(connection.path) || '未知'} · {index === 0 ? '主连接' : `次连接 ${index}`}</dt>
-            <dd>收 {formatBytes(connection.inBytesTotal)} · 发 {formatBytes(connection.outBytesTotal)}</dd>
+            <dd className="mono">收 {formatBytes(connection.inBytesTotal)} · 发 {formatBytes(connection.outBytesTotal)}</dd>
           </div>)}
         </dl>
       </details>}
@@ -110,6 +117,10 @@ export function DeviceNetworkDialog({ device, dismiss, refresh }: {
           onClick={() => void apply({ action: 'tailnet_unbind', deviceId: id })}>解除绑定</button>}
       </div>}
     </>}
+    <div className="device-policy-option"><span>收发限速</span><DisabledAction>设置限速</DisabledAction></div>
+    <div className="device-policy-option"><span>设备冻结</span><DisabledAction>冻结设备</DisabledAction></div>
     {error && <p className="app-modal-problem" role="alert">{error}</p>}
-  </Modal>;
+    </div>
+    <footer><button type="button" className="btn" disabled={busy} onClick={() => void apply({ action: 'device_network', deviceId: id })}>刷新节点</button></footer>
+  </section>;
 }

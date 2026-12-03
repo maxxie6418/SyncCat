@@ -4,8 +4,8 @@ import './modal.css';
 
 interface Props {
   title: string;
+  className?: string;
   size?: 'small' | 'medium';
-  fitContent?: boolean;
   busy: boolean;
   onCancel: () => void;
   onSubmit: FormEventHandler<HTMLFormElement>;
@@ -13,7 +13,7 @@ interface Props {
   actions: ReactNode;
 }
 
-export function Modal({ title, size = 'small', fitContent, busy, onCancel, onSubmit, children, actions }: Props) {
+export function Modal({ title, className, size = 'small', busy, onCancel, onSubmit, children, actions }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   useEffect(() => {
@@ -22,10 +22,10 @@ export function Modal({ title, size = 'small', fitContent, busy, onCancel, onSub
     return () => element?.close();
   }, []);
 
-  return <dialog ref={dialog} className="app-modal" data-size={size} data-fit-content={fitContent} aria-labelledby={titleId}
+  return <dialog ref={dialog} className={className ? `app-modal ${className}` : 'app-modal'} data-size={size} aria-labelledby={titleId}
     onCancel={event => { event.preventDefault(); if (!busy) onCancel(); }}>
     <form className="app-modal-frame" onSubmit={onSubmit}>
-      <header><h2 id={titleId}>{title}</h2></header>
+      <header><h2 id={titleId}>{title}</h2><button type="button" className="win-btn" aria-label="关闭弹窗" disabled={busy} onClick={onCancel}>×</button></header>
       <div className="app-modal-body">{children}</div>
       <footer>{actions}</footer>
     </form>

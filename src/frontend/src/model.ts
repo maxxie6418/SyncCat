@@ -85,6 +85,7 @@ export interface Snapshot {
   spaces: Space[];
   devices?: Device[] | null;
   pendingDevices?: PendingDevice[] | null;
+  pairingClosesAt?: number;
   invitations?: Invitation[] | null;
 }
 

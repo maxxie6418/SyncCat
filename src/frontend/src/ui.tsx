@@ -1,4 +1,6 @@
-import type { ReactNode } from 'react';
+import { useEffect, useId, useState } from 'react';
+import type { KeyboardEvent, ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import type { Status } from './model';
 
 const paths = {
@@ -9,6 +11,13 @@ const paths = {
   overview: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
   monitor: 'M3 4h18v13H3zM12 17v3M8 20h8',
   next: 'm9 5 7 7-7 7',
+  search: 'M21 21l-4.4-4.4M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0',
+  pause: 'M8 5v14M16 5v14',
+  play: 'M7 4l12 8-12 8z',
+  bell: 'M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4',
+  mail: 'M3 5h18v14H3zM3 6l9 7 9-7',
+  file: 'M6 3h8l4 4v14H6zM14 3v5h4',
+  download: 'M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4',
 };
 export type IconName = keyof typeof paths;
 
@@ -20,15 +29,86 @@ export function Badge({ status }: { status: Status }) {
   return <span className={`badge tone-${status.tone}`}><i aria-hidden="true" />{status.label}</span>;
 }
 
-export function DeviceIdButton({ id, copy, className, children }: {
-  id?: string, copy: () => Promise<void>, className: string, children: ReactNode
-}) {
-  if (!id) return <span className={className}>{children}</span>;
-  return <button type="button" className={`copy-id ${className}`} aria-label="复制本机 Device ID" title="复制本机 Device ID" onClick={() => void copy()}>{children}</button>;
+export function Card({ title, action, children, tip }: { title: string, action?: ReactNode, children: ReactNode, tip?: string }) {
+  return <section className="card"><div className="card-head"><div className="page-title-wrap"><h2>{title}</h2>{tip && <Tip text={tip} />}</div>{action}</div>{children}</section>;
 }
 
-export function Card({ title, action, children }: { title: string, action?: ReactNode, children: ReactNode }) {
-  return <section className="card"><div className="card-head"><h2>{title}</h2>{action}</div>{children}</section>;
+export function Tip({ text }: { text: string }) {
+  const id = useId();
+  const [position, setPosition] = useState<{ left: number; top: number; above: boolean } | null>(null);
+  function show(element: HTMLElement) {
+    const rect = element.getBoundingClientRect();
+    const above = rect.bottom + 104 > window.innerHeight;
+    setPosition({
+      left: Math.max(12, Math.min(rect.left, window.innerWidth - 276)),
+      top: above ? rect.top - 8 : rect.bottom + 8,
+      above,
+    });
+  }
+
+  const visible = Boolean(position);
+  useEffect(() => {
+    if (!visible) return;
+    const hide = () => setPosition(null);
+    function escape(event: globalThis.KeyboardEvent) { if (event.key === 'Escape') hide(); }
+    window.addEventListener('scroll', hide, true);
+    window.addEventListener('resize', hide);
+    window.addEventListener('keydown', escape);
+    return () => {
+      window.removeEventListener('scroll', hide, true);
+      window.removeEventListener('resize', hide);
+      window.removeEventListener('keydown', escape);
+    };
+  }, [visible]);
+
+  return <>
+    <span className="tip-icon" aria-label="帮助" aria-describedby={visible ? id : undefined} tabIndex={0}
+      onPointerEnter={event => show(event.currentTarget)} onPointerLeave={() => setPosition(null)}
+      onFocus={event => show(event.currentTarget)} onBlur={() => setPosition(null)}>?</span>
+    {position && createPortal(<span id={id} className="global-tooltip" role="tooltip" data-above={position.above}
+      style={{ left: position.left, top: position.top }}>{text}</span>, document.body)}
+  </>;
+}
+
+export function Placeholder({ children }: { children: ReactNode }) {
+  return <p className="feature-placeholder">{children}</p>;
+}
+
+export function DisabledAction({ children, label }: { children: ReactNode; label?: string }) {
+  return <button type="button" className={label ? 'icon-btn' : 'btn'} disabled aria-label={label} title={label ? label + '（暂未接入）' : '暂未接入'}>{children}</button>;
+}
+
+export function Tabs({ label, items, className = '' }: {
+  label: string;
+  items: { id: string; label: string; content: ReactNode; actions?: ReactNode }[];
+  className?: string;
+}) {
+  const prefix = useId();
+  const [selected, setSelected] = useState(items[0].id);
+  const current = items.find(item => item.id === selected) ?? items[0];
+
+  function move(event: KeyboardEvent<HTMLButtonElement>, index: number) {
+    const count = items.length;
+    const positions: Record<string, number> = { ArrowLeft: (index + count - 1) % count, ArrowRight: (index + 1) % count, Home: 0, End: count - 1 };
+    const next = positions[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    setSelected(items[next].id);
+    document.getElementById(`${prefix}-tab-${items[next].id}`)?.focus();
+  }
+
+  return <div className={`tabs ${className}`}>
+    <div className="tabs-bar">
+      <div className="tab-list" role="tablist" aria-label={label}>
+        {items.map((item, index) => <button type="button" role="tab" key={item.id} id={`${prefix}-tab-${item.id}`}
+          aria-controls={`${prefix}-pane-${item.id}`} aria-selected={item === current} tabIndex={item === current ? 0 : -1}
+          onKeyDown={event => move(event, index)} onClick={() => setSelected(item.id)}>{item.label}</button>)}
+      </div>
+      {current.actions}
+    </div>
+    {items.map(item => <section key={item.id} className="tab-pane" id={`${prefix}-pane-${item.id}`} role="tabpanel"
+      aria-labelledby={`${prefix}-tab-${item.id}`} tabIndex={0} hidden={item !== current}>{item === current ? item.content : null}</section>)}
+  </div>;
 }
 
 export function Blank({ title, detail }: { title: string, detail?: string }) {

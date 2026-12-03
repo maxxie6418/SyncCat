@@ -1,0 +1,59 @@
+name: Windows desktop updates
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  windows-x64:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: src/frontend/package-lock.json
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: src/agent/go.mod
+          cache-dependency-path: src/agent/go.sum
+      - name: Test the update and sync gate
+        working-directory: src/agent
+        run: go test ./cmd/synccat-updater ./internal/syncthing
+      - name: Build installer and portable ZIP
+        run: ./src/scripts/build-desktop.ps1 -WindowsBundles
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64
+          if-no-files-found: error
+          path: |
+            releases/v*/SyncCat-*-windows-x64-setup.exe
+            releases/v*/SyncCat-*-windows-x64-portable.zip
+
+  publish:
+    needs: windows-x64
+    runs-on: windows-2025
+    permissions:
+      contents: write
+    concurrency:
+      group: desktop-update-release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: src/agent/go.mod
+          cache-dependency-path: src/agent/go.sum
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-x64
+          path: .desktop-release
+      - name: Sign and publish a newer version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SYNCCAT_UPDATE_SIGNING_KEY: ${{ secrets.SYNCCAT_UPDATE_SIGNING_KEY }}
+        run: ./src/scripts/publish-desktop.ps1 -Artifacts .desktop-release

@@ -238,6 +238,8 @@ func (m *Manager) peerAction(ctx context.Context, req Request) (Snapshot, error)
 		return Snapshot{}, err
 	}
 	switch req.Action {
+	case "confirm_device":
+		err = m.confirmDevice(ctx, req, id)
 	case "add_device", "remove_device", "set_device_paused":
 		err = m.changeDevice(ctx, req, id)
 	default:

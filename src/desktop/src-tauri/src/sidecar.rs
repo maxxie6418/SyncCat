@@ -181,4 +181,39 @@ impl Backend {
             session.stop().await;
         }
     }
+
+    pub async fn prepare_update(&self) -> Result<bool, String> {
+        let mut session = timeout(WAIT, self.session.lock())
+            .await
+            .map_err(|_| "后台仍在处理其他操作".to_owned())?;
+        if self.closing.load(Ordering::Acquire) {
+            return Err("应用正在退出".into());
+        }
+        if let Some(connection) = session.as_mut() {
+            // The agent bounds its own observation. Keep the live pipe if it
+            // cannot prove idleness so a missing reply never stops a transfer.
+            let observation = connection
+                .exchange(serde_json::json!({"action":"prepare_update"}))
+                .await;
+            match observation {
+                Ok(reply) if reply.ok && reply.data == Some(Value::Bool(false)) => {
+                    return Ok(false)
+                }
+                Ok(reply) if reply.ok && reply.data == Some(Value::Bool(true)) => {}
+                Ok(reply) if !reply.ok => {
+                    return Err(reply.error.unwrap_or_else(|| "无法确认同步状态".into()))
+                }
+                _ => return Err("无法确认同步状态，暂缓安装".into()),
+            }
+        }
+        self.closing.store(true, Ordering::Release);
+        if let Some(connection) = session.take() {
+            connection.stop().await;
+        }
+        Ok(true)
+    }
+
+    pub fn resume_after_update_error(&self) {
+        self.closing.store(false, Ordering::Release);
+    }
 }

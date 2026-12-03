@@ -110,8 +110,6 @@ func (m *Manager) observePeers(ctx context.Context, network NetworkProvider, res
 			}
 		}
 	}
-	result.PendingDevices, _ = m.pendingDevices(ctx)
-
 	if m.peerProgress == nil {
 		m.peerProgress = make(map[folderPeerKey]PeerProgress)
 	}

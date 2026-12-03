@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { displayTime, nativePathLabel } from './model';
 import type { Device, ExitObservation } from './model';
 import { desktop } from './runtime';
-import { Blank, Card } from './ui';
+import { Badge, Blank, Card, Icon } from './ui';
 import type { Workspace } from './useWorkspace';
 
 const exitLabels = { unknown: '出口未知', 'explicit-proxy': '已连接显式代理', loopback: '本机环回' };
@@ -32,16 +32,24 @@ function ExitDetails({ ws, device }: { ws: Workspace; device: Device }) {
     }
   }
 
-  return <>
+  const channel = active?.tailnetTransport ? tailnetLabels[active.tailnetTransport] : nativePathLabel(active?.channel || device.path);
+  return <section className="device-exit-details" aria-label="所选连接的线路与操作">
     <div className="device-exit-actions">
-      <strong>{active ? exitLabels[active.exit] : '出口待读取'}</strong>
+      <div><small>{device.name || device.id.split('-')[0]} · {channel}</small>
+        <h3>{active ? exitLabels[active.exit] : '出口待读取'}</h3></div>
       <button className="btn" disabled={checking || !!ws.pending} onClick={() => void inspect()}>{checking ? '正在核对…' : '核对当前连接'}</button>
     </div>
+    <dl className="device-route-diagram">
+      <div><dt>主机环境</dt><dd>{active?.systemProxy == null ? '系统代理待读取' : active.systemProxy ? '系统代理已开启' : '系统代理已关闭'}</dd></div>
+      <Icon name="next" />
+      <div><dt>同步通道</dt><dd>{channel}</dd></div>
+      <Icon name="next" />
+      <div><dt>本机出口</dt><dd>{active ? exitLabels[active.exit] : '待读取'}</dd></div>
+    </dl>
     {error ? <p className="app-modal-problem" role="alert">{error}</p> : null}
     {record && !active ? <p role="status">连接已有变化，请重新核对。</p> : null}
     {active ? <>
       <dl className="device-facts device-exit-facts">
-        <div><dt>同步通道</dt><dd>{active.tailnetTransport ? tailnetLabels[active.tailnetTransport] : nativePathLabel(active.channel || undefined)}</dd></div>
         <div><dt>{active.channel === 'tailnet' ? 'Tailnet 外层目标' : '引擎报告的连接目标'}</dt><dd className="mono">{active.target || active.tailnetRegion || '未知'}</dd></div>
         <div><dt>联网进程</dt><dd className="mono">{active.executable} · PID {active.pid}</dd></div>
         <div><dt>Windows 路由接口</dt><dd>{active.routeInterface || '未知'}</dd></div>
@@ -62,20 +70,21 @@ function ExitDetails({ ws, device }: { ws: Workspace; device: Device }) {
         {guide ? <p>在代理客户端核对该进程与原始对端或中继目标。按需要设置该进程或原始目标的直出规则，重连并传输文件后，以客户端出站记录复核。上方连接目标为代理地址时，请以客户端记录的原始目标生成目标规则。</p> : null}
       </>}
     </> : null}
-  </>;
+  </section>;
 }
 
-export function DeviceExitView({ ws }: { ws: Workspace }) {
-  const [selected, setSelected] = useState('');
+export function DeviceExitView({ ws, initialDevice }: { ws: Workspace; initialDevice?: string }) {
+  const [selected, setSelected] = useState(initialDevice ?? '');
   const connected = (ws.snapshot?.devices ?? []).filter(device => device.connected);
   const device = connected.find(node => node.id === selected) ?? connected[0];
-  return <Card title="代理与 TUN">
-    {device ? <div className="device-exit-details">
-      <label className="app-modal-field">已连接设备
-        <select value={device.id} onChange={event => setSelected(event.currentTarget.value)}>
-          {connected.map(node => <option key={node.id} value={node.id}>{node.name || node.id.split('-')[0]}</option>)}
-        </select>
-      </label>
+  return <Card title="本机同步线路" tip="同步通道与本机出口分别显示。选择连接后可以核对本机出口。">
+    {device ? <div className="device-exit-workspace">
+      <div className="device-exit-picker" role="group" aria-label="已连接设备">
+        <small>已连接设备</small>
+        {connected.map(node => <button key={node.id} type="button" className="btn" aria-pressed={node.id === device.id} onClick={() => setSelected(node.id)}>
+          <strong>{node.name || node.id.split('-')[0]}</strong><Badge status={{ label: nativePathLabel(node.path), tone: 'neutral' }} />
+        </button>)}
+      </div>
       <ExitDetails key={device.id} ws={ws} device={device} />
     </div> : <Blank title="暂无已连接设备" />}
   </Card>;

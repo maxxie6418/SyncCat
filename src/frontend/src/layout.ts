@@ -2,7 +2,10 @@
 export const navigation = [
   { id: 'overview', title: '总概览', group: '核心场景' },
   { id: 'spaces', title: '同步空间', group: '核心场景' },
+  { id: 'network', title: '网络状态', group: '核心场景' },
+  { id: 'browser', title: '内容浏览', group: '核心场景' },
   { id: 'devices', title: '设备管理', group: '设备与排障' },
+  { id: 'settings', title: '系统设置', group: '服务与系统' },
 ] as const;
 export type Page = typeof navigation[number]['id'];
 

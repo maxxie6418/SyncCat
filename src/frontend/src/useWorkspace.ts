@@ -148,6 +148,12 @@ export function useWorkspace() {
     copyDeviceId: () => copyValue(snapshot?.deviceId ?? '', '本机 Device ID'), reportError,
     add: () => run('选择本地目录', desktop.add, result => result.created ? '已新建同步空间。' : '已定位到此目录的现有同步空间。'),
     addDevice: (deviceId: string, label: string) => run('正在登记设备', () => desktop.peer({ action: 'add_device', deviceId, label }), '已登记设备，连接状态以实际观测为准。', true),
+    confirmDevice: (deviceId: string, label: string) => run('正在确认配对', () => desktop.peer({ action: 'confirm_device', deviceId, label }), '已确认设备。', true),
+    setPairingOpen: (open: boolean) => run(
+      open ? '正在开放配对' : '正在关闭配对',
+      () => desktop.peer({ action: open ? 'open_pairing' : 'close_pairing' }),
+      open ? '已允许新设备配对 10 分钟。' : '已关闭配对。',
+    ),
     removeDevice: (deviceId: string) => run('正在移除设备', () => desktop.peer({ action: 'remove_device', deviceId }), '已移除此设备。', true),
     setDevicePaused: (deviceId: string, paused: boolean) => run('正在更新设备状态', () => desktop.peer({ action: 'set_device_paused', deviceId, paused }), paused ? '已暂停设备。' : '已恢复设备。'),
     share: (action: Extract<PeerRequest, { id: string }>['action'], id: string, deviceId: string) => {

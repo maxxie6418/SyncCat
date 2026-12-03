@@ -1,0 +1,36 @@
+.main-content > :first-child, .tab-pane:not([hidden]), .device-pane {
+  animation: page-in 160ms var(--ease-out);
+}
+
+:is(.app-modal[open], .space-invitations, .identity-popover, .device-policy, .global-tooltip, .live-feedback, .feedback) {
+  animation: overlay-in 180ms var(--ease-out);
+}
+
+.app-modal[open]::backdrop { animation: backdrop-in 160ms var(--ease-out); }
+
+:is(.btn, .icon-btn, .nav-item, .segmented > button, .tab-list > button, .identity) {
+  transition: background-color 140ms var(--ease-out), border-color 140ms var(--ease-out),
+    color 140ms var(--ease-out), box-shadow 140ms var(--ease-out), translate 140ms var(--ease-out);
+}
+
+:is(.btn, .icon-btn, .nav-item, .segmented > button):enabled:active { translate: 0 2px; }
+
+@keyframes page-in {
+  from { opacity: .9; }
+  to { opacity: 1; }
+}
+
+@keyframes overlay-in {
+  from { opacity: .82; translate: 0 3px; }
+  to { opacity: 1; translate: 0 0; }
+}
+
+@keyframes backdrop-in {
+  from { background-color: transparent; }
+  to { background-color: var(--modal-scrim); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+  :is(.btn, .icon-btn, .nav-item, .segmented > button):enabled:active { translate: none; }
+}

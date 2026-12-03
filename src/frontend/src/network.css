@@ -1,0 +1,29 @@
+.network-view { display: grid; gap: var(--gutter); min-width: 0; padding-bottom: 14px; }
+.network-view .page-header { flex-wrap: wrap; }
+.network-scopes { margin-left: auto; flex-wrap: wrap; max-width: 100%; }
+.network-workspace { display: grid; gap: var(--gutter); grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
+.network-workspace > .card { min-height: 340px; }
+.network-metrics { display: grid; grid-template-rows: auto 1fr; gap: var(--gutter); min-width: 0; }
+.network-time-axis { display: flex; justify-content: space-between; gap: 4px; color: var(--text-muted); font: 10px var(--font-mono); }
+.network-paths { list-style: none; padding: 0; margin: 0; display: grid; gap: 9px; }
+.network-paths li { display: grid; grid-template-columns: minmax(92px, auto) 1fr auto minmax(27px, auto); align-items: center; gap: 6px; color: var(--text-secondary); font-size: 11px; }
+.network-paths .meter-track > i { background: var(--tone); }
+.network-paths strong { text-align: right; }
+.network-records .tab-list { flex-wrap: wrap; }
+.network-table-scroll { overflow: auto; max-height: 330px; }
+.network-table { width: 100%; border-collapse: collapse; white-space: nowrap; font-size: 12px; }
+.network-table :is(th, td) { padding: 7px; text-align: left; border-bottom: 1px solid var(--border); }
+.network-table th { position: sticky; top: 0; background: var(--bg-card); color: var(--text-muted); font-size: 11px; }
+.network-table tr:last-child > td { border-bottom: 0; }
+.network-table .network-empty { padding: 22px 8px; text-align: center; color: var(--text-muted); }
+.network-compare { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; padding: 8px 0; }
+
+@media (max-width: 1059px) {
+  .network-workspace { grid-template-columns: minmax(0, 1fr); }
+  .network-workspace > .card { min-height: 0; }
+  .network-metrics { grid-template: auto / repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 780px) {
+  .network-metrics { grid-template-columns: minmax(0, 1fr); }
+  .network-scopes > button { padding-inline: 7px; }
+}

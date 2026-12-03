@@ -3,13 +3,13 @@ import type { FormEvent } from 'react';
 import { Modal } from './Modal';
 import { displayTime, formatBytes, spaceStatus } from './model';
 import type { Space } from './model';
-import { Badge, Blank, Card, Icon } from './ui';
+import { Badge, Blank, Card, DisabledAction, Icon, Placeholder, Tip } from './ui';
 import type { Workspace } from './useWorkspace';
 import { SpaceInvitations, SpaceSharing } from './SpaceSharing';
 import { SyncModeSettings } from './SyncModeSettings';
 import './spaces.css';
 
-type Props = { ws: Workspace; selectedId: string | null; onSelect: (id: string | null) => void };
+type Props = { ws: Workspace; selectedId: string | null; onSelect: (id: string | null) => void; focusInvitations?: boolean; startCreating?: boolean };
 type Change = { kind: 'rename' | 'remove'; space: Space };
 
 function indexedSize(space: Space) {
@@ -17,16 +17,6 @@ function indexedSize(space: Space) {
     space.localFiles == null ? '' : space.localFiles.toLocaleString('zh-CN') + ' 个文件',
     space.localBytes == null ? '' : formatBytes(space.localBytes),
   ].filter(Boolean).join(' · ');
-}
-
-const symbols = {
-  search: 'M21 21l-4.4-4.4M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0',
-  pause: 'M8 5v14M16 5v14',
-  play: 'M7 4l12 8-12 8z',
-};
-
-function SymbolIcon({ name }: { name: keyof typeof symbols }) {
-  return <svg className="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={symbols[name]} /></svg>;
 }
 
 function ChangeDialog({ change, ws, dismiss }: { change: Change; ws: Workspace; dismiss: () => void }) {
@@ -90,7 +80,7 @@ function Details({ space, ws, change }: { space: Space; ws: Workspace; change: (
       <div className="sp-tools">
         <button className="btn sp-square" title="扫描此空间" aria-label="扫描此空间" disabled={disabled || space.paused} onClick={() => void ws.scan(space.id)}><Icon name="refresh" /></button>
         <button className="btn sp-square" title="打开目录" aria-label="打开目录" disabled={disabled} onClick={() => void ws.open(space.id)}><Icon name="folder" /></button>
-        <button className="btn sp-square" title={space.paused ? '恢复同步' : '暂停同步'} aria-label={space.paused ? '恢复同步' : '暂停同步'} disabled={disabled} onClick={() => void ws.togglePause(space)}><SymbolIcon name={space.paused ? 'play' : 'pause'} /></button>
+        <button className="btn sp-square" title={space.paused ? '恢复同步' : '暂停同步'} aria-label={space.paused ? '恢复同步' : '暂停同步'} disabled={disabled} onClick={() => void ws.togglePause(space)}><Icon name={space.paused ? 'play' : 'pause'} /></button>
       </div>
     </header>
     <Card title="空间详情">
@@ -103,6 +93,9 @@ function Details({ space, ws, change }: { space: Space; ws: Workspace; change: (
       {(space.issue || status.tone === 'error' || space.state === 'unknown' && !space.paused) && <p className="sp-inline-issue" role="status">{space.issue || (status.tone === 'error' ? '引擎报告空间异常，未返回详细原因。' : '尚未取得此空间的引擎状态。')}</p>}
     </Card>
     <SpaceSharing space={space} ws={ws} />
+    <Card title="附属重点关注" action={<DisabledAction>离开前一键核验</DisabledAction>}>
+      <Placeholder>重点关注暂未接入</Placeholder>
+    </Card>
     <Card title="基础设置">
       <div className="sp-settings">
         <div><div><strong>空间名称</strong><small>{space.label || space.id}</small></div>
@@ -115,10 +108,11 @@ function Details({ space, ws, change }: { space: Space; ws: Workspace; change: (
   </section>;
 }
 
-export function SpacesView({ ws, selectedId, onSelect }: Props) {
+export function SpacesView({ ws, selectedId, onSelect, focusInvitations, startCreating }: Props) {
   const selectedEntry = useRef<HTMLButtonElement>(null);
   const [query, setQuery] = useState('');
   const [change, setChange] = useState<Change | null>(null);
+  const [creating, setCreating] = useState(Boolean(startCreating));
   const ready = ws.snapshot?.engineState === 'ready';
   const spaces = ready ? ws.snapshot!.spaces : [];
   const term = query.trim().toLowerCase();
@@ -138,6 +132,7 @@ export function SpacesView({ ws, selectedId, onSelect }: Props) {
   async function addSpace() {
     const result = await ws.add();
     if (!result.ok) return;
+    setCreating(false);
     setQuery('');
     const { spaceId } = result.snapshot;
     if (selected?.id === spaceId) selectedEntry.current?.scrollIntoView({ block: 'nearest' });
@@ -163,11 +158,11 @@ export function SpacesView({ ws, selectedId, onSelect }: Props) {
   return <div className="spaces-view">
     <aside className="sp-master" aria-label="空间目录">
       <div className="sp-master-top">
-        <div className="sp-head"><div className="sp-title"><h2>同步文件夹</h2><span className="sp-tip" tabIndex={0} aria-label="按名称、路径或 Folder ID 搜索；点击加号添加本地目录。" data-tip="按名称、路径或 Folder ID 搜索；点击加号添加本地目录。">?</span></div><div className="sp-tools">
+        <div className="sp-head"><div className="sp-title"><h2>同步文件夹</h2><Tip text="按名称、路径或 Folder ID 搜索。点击加号添加本地目录。" /></div><div className="sp-tools">
           <button className="btn sp-square" title="刷新空间列表" aria-label="刷新空间列表" disabled={inactive} onClick={() => void ws.refresh()}><Icon name="refresh" /></button>
-          <button className="btn primary sp-square" title="新建同步空间" aria-label="新建同步空间" disabled={inactive || !ready} onClick={() => void addSpace()}><Icon name="plus" /></button>
+          <button className="btn primary sp-square" title="新建同步空间" aria-label="新建同步空间" disabled={inactive || !ready} onClick={() => setCreating(true)}><Icon name="plus" /></button>
         </div></div>
-        <label className="sp-search"><SymbolIcon name="search" /><input type="search" aria-label="搜索空间名称或路径" placeholder="搜索空间名称或路径…" value={query} onChange={e => setQuery(e.currentTarget.value)} /></label>
+        <label className="sp-search"><Icon name="search" /><input type="search" aria-label="搜索空间名称或路径" placeholder="搜索空间名称或路径…" value={query} onChange={e => setQuery(e.currentTarget.value)} /></label>
       </div>
       <div className="sp-list">
         {visible.map(item => <button key={item.id} type="button" className="sp-entry" ref={selected?.id === item.id ? selectedEntry : undefined} aria-current={selected?.id === item.id ? 'true' : undefined} onClick={() => onSelect(item.id)}>
@@ -176,11 +171,24 @@ export function SpacesView({ ws, selectedId, onSelect }: Props) {
         </button>)}
         {!visible.length && <div className="sp-list-empty">{ready ? spaces.length ? '未找到匹配项' : '尚未添加文件夹' : '暂无可显示的目录'}</div>}
       </div>
-      <SpaceInvitations ws={ws} onAccepted={id => { setQuery(''); onSelect(id); }} />
+      <SpaceInvitations ws={ws} focusOnOpen={focusInvitations} onAccepted={id => { setQuery(''); onSelect(id); }} />
       <footer className="sp-count mono"><span>{ready ? term ? visible.length + ' / ' + spaces.length + ' 个空间' : spaces.length + ' 个空间' : '空间数待获取'}</span><span>{sum}</span></footer>
     </aside>
     {selected ? <Details key={selected.id} space={selected} ws={ws} change={setChange} /> :
       <section className="sp-empty"><Blank title={emptyTitle} detail={emptyDetail} />{ready && !!term && <button className="text-btn" onClick={() => setQuery('')}>清除搜索</button>}</section>}
+    {creating && <Modal title="新建同步空间" size="medium" busy={Boolean(ws.pending)} onCancel={() => setCreating(false)}
+      onSubmit={event => {
+        event.preventDefault();
+        if (ready && !inactive) void addSpace();
+      }} actions={<>
+        <button type="button" className="btn" disabled={Boolean(ws.pending)} onClick={() => setCreating(false)}>取消</button>
+        <button type="submit" autoFocus className="btn primary" disabled={!ready || inactive}>选择目录并创建</button>
+      </>}>
+      <label className="app-modal-field">空间名称<input placeholder="使用所选目录的名称" disabled /></label>
+      <label className="app-modal-field">本机目录<input placeholder="通过目录选择器指定" disabled /></label>
+      <label className="app-modal-field">同步模式<select disabled><option>双向同步</option></select></label>
+      <small>创建后可在基础设置中重命名或修改同步模式。</small>
+    </Modal>}
     {change && <ChangeDialog change={change} ws={ws} dismiss={() => setChange(null)} />}
   </div>;
 }

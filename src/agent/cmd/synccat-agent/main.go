@@ -35,6 +35,8 @@ type request struct {
 
 func execute(ctx context.Context, manager *syncthing.Manager, network *tailnet.Manager, req request) (any, error) {
 	switch req.Action {
+	case "prepare_update":
+		return manager.PrepareUpdate(ctx)
 	case "tailnet_status":
 		return network.Status(ctx), nil
 	case "tailnet_logout":
