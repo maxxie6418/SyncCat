@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"synccat/agent/internal/syncthing"
 	"synccat/agent/internal/tailnet"
@@ -27,12 +28,19 @@ type response struct {
 
 type request struct {
 	syncthing.Request
-	Enabled *bool `json:"enabled"`
+	Enabled *bool  `json:"enabled"`
+	Node    string `json:"node"`
+	Route   string `json:"route"`
 }
 
 func execute(ctx context.Context, manager *syncthing.Manager, network *tailnet.Manager, req request) (any, error) {
 	switch req.Action {
 	case "tailnet_status":
+		return network.Status(ctx), nil
+	case "tailnet_logout":
+		if err := network.Logout(ctx); err != nil {
+			return nil, err
+		}
 		return network.Status(ctx), nil
 	case "tailnet_change":
 		if req.Enabled == nil {
@@ -44,6 +52,56 @@ func execute(ctx context.Context, manager *syncthing.Manager, network *tailnet.M
 		return network.Status(ctx), nil
 	case "tailnet_authorization_url":
 		return network.AuthorizationURL(ctx)
+	case "inspect_exit":
+		result, err := manager.Action(ctx, req.Request)
+		if observation, ok := result.(syncthing.ExitObservation); err == nil && ok && observation.Channel == "tailnet" {
+			device, _ := manager.DeviceID(req.DeviceID)
+			path := network.ObservedPath(ctx, device)
+			observation.AddTailnetPath(ctx, path.Transport, path.Endpoint, path.Region)
+			return observation, nil
+		}
+		return result, err
+	case "device_network", "tailnet_bind", "tailnet_unbind", "device_route":
+		device, err := manager.DeviceID(req.DeviceID)
+		if err != nil {
+			return nil, err
+		}
+		req.DeviceID = device
+		if _, _, err := manager.PeerRouting(ctx, req.DeviceID); err != nil {
+			return nil, err
+		}
+		switch req.Action {
+		case "tailnet_bind":
+			err = network.Bind(ctx, req.DeviceID, req.Node)
+		case "tailnet_unbind":
+			if err = network.SetRoute(ctx, manager, req.DeviceID, "native"); err == nil {
+				err = network.Forget(req.DeviceID)
+			}
+		case "device_route":
+			err = network.SetRoute(ctx, manager, req.DeviceID, req.Route)
+		}
+		if err != nil {
+			return nil, err
+		}
+		return network.DeviceNetwork(ctx, req.DeviceID)
+	case "remove_device":
+		device, _ := manager.DeviceID(req.DeviceID)
+		result, err := manager.Action(ctx, req.Request)
+		if err == nil && device != "" {
+			_ = network.Forget(device)
+		}
+		return result, err
+	case "set_device_paused":
+		device, err := manager.DeviceID(req.DeviceID)
+		if err != nil {
+			return nil, err
+		}
+		if req.Paused != nil && *req.Paused {
+			if err := network.PreserveUserPause(device); err != nil {
+				return nil, err
+			}
+		}
+		return manager.Action(ctx, req.Request)
 	default:
 		return manager.Action(ctx, req.Request)
 	}
@@ -68,11 +126,18 @@ func run(ctx context.Context, manager *syncthing.Manager, network *tailnet.Manag
 	}()
 	_ = manager.Start(ctx)
 	network.Restore()
+	manager.SetTailnetPathProbe(network.HasBridgeSession)
+	maintenance := time.NewTicker(2500 * time.Millisecond)
+	defer maintenance.Stop()
 	enc := json.NewEncoder(output)
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case <-maintenance.C:
+			maintenanceCtx, done := context.WithTimeout(ctx, 2*time.Second)
+			network.MaintainRoutes(maintenanceCtx, manager)
+			done()
 		case line, ok := <-lines:
 			if !ok {
 				return

@@ -19,11 +19,16 @@ import (
 
 // Manager owns one application node. The agent request loop serializes its calls.
 type Manager struct {
-	root    string
-	server  *tsnet.Server
-	client  *local.Client
-	enabled bool
-	problem string
+	root         string
+	server       *tsnet.Server
+	client       *local.Client
+	enabled      bool
+	problem      string
+	bindings     map[string]binding
+	bindingError error
+	inbound      *relayListener
+	outbound     map[string]*relayListener
+	bridgePolicy *bridgePolicy
 }
 
 type Status struct {
@@ -36,7 +41,9 @@ type Status struct {
 }
 
 func New(appData string) *Manager {
-	return &Manager{root: filepath.Join(appData, "tailnet")}
+	m := &Manager{root: filepath.Join(appData, "tailnet"), outbound: make(map[string]*relayListener), bridgePolicy: newBridgePolicy()}
+	m.loadBindings()
+	return m
 }
 
 func (m *Manager) enabledFile() string { return filepath.Join(m.root, "enabled") }
@@ -66,7 +73,7 @@ func (m *Manager) start() error {
 	configureControlProxy()
 	server := &tsnet.Server{
 		Dir:        m.root,
-		Hostname:   "synccat",
+		Hostname:   localNodeName(),
 		ControlURL: ipn.DefaultControlURL,
 		Logf:       logger.Discard,
 		UserLogf:   logger.Discard,
@@ -77,6 +84,42 @@ func (m *Manager) start() error {
 	}
 	m.server, m.client = server, client
 	m.problem = ""
+	return nil
+}
+
+func localNodeName() string {
+	host, _ := os.Hostname()
+	return nodeNameForHost(host)
+}
+
+func nodeNameForHost(host string) string {
+	const prefix = "synccat-"
+	const maxHostLength = 63 - len(prefix)
+	parts := strings.FieldsFunc(strings.ToLower(host), func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9')
+	})
+	name := strings.Join(parts, "-")
+	if len(name) > maxHostLength {
+		name = strings.TrimRight(name[:maxHostLength], "-")
+	}
+	if name == "" {
+		name = "device"
+	}
+	return prefix + name
+}
+
+func (m *Manager) Logout(ctx context.Context) error {
+	if m.client == nil {
+		return errors.New("请先启用 Tailnet，再注销本机节点。")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	defer cancel()
+	if err := m.client.Logout(ctx); err != nil {
+		return errors.New("无法确认本机节点已注销，请检查网络或 Tailnet 策略后重试。")
+	}
+	if err := m.SetEnabled(ctx, false); err != nil {
+		return errors.New("本机节点已注销，停用设置未保存，请重试停用。")
+	}
 	return nil
 }
 
@@ -188,6 +231,10 @@ func validAuthorizationURL(value string) (string, bool) {
 }
 
 func (m *Manager) Close() {
+	m.closeInbound()
+	for device := range m.outbound {
+		m.closeDeviceBridge(device)
+	}
 	if m.server != nil {
 		_ = m.server.Close()
 		m.server, m.client = nil, nil

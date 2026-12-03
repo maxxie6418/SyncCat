@@ -47,3 +47,16 @@
 .device-tailnet-facts dt { color: var(--text-muted); flex: none; }
 .device-tailnet-facts dd { margin: 0; overflow-wrap: anywhere; }
 .device-tailnet-feedback { color: var(--text-muted); margin: 10px 0 0; }
+.device-route-segment { padding-bottom: 0; }
+.device-network-selection-label { color: var(--text-muted); }
+.device-tailnet-checkbox {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.device-tailnet-checkbox input {
+  margin: 0;
+  accent-color: var(--brand);
+}

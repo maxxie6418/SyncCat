@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { Status, TailnetStatus } from './model';
+import { Modal } from './Modal';
 import { desktop } from './runtime';
 import { Badge, Card } from './ui';
 
@@ -17,6 +18,8 @@ export function TailnetCard({ desktopConnected }: { desktopConnected: boolean })
   const [current, setCurrent] = useState<TailnetStatus>();
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState('');
+  const [confirmingStop, setConfirmingStop] = useState(false);
+  const [logout, setLogout] = useState(false);
 
   useEffect(() => {
     if (!desktopConnected || busy) return;
@@ -42,7 +45,7 @@ export function TailnetCard({ desktopConnected }: { desktopConnected: boolean })
     };
   }, [desktopConnected, busy]);
 
-  async function change(operation: 'enable' | 'disable' | 'authorize') {
+  async function change(operation: 'enable' | 'disable' | 'authorize' | 'logout') {
     setBusy(true);
     setFeedback('');
     try {
@@ -50,7 +53,11 @@ export function TailnetCard({ desktopConnected }: { desktopConnected: boolean })
         const opened = await desktop.authorizeTailnet();
         if (!opened) setFeedback('授权链接正在准备，请稍后重试。');
       } else {
-        setCurrent(await desktop.setTailnetEnabled(operation === 'enable'));
+        const next = operation === 'logout'
+          ? await desktop.logoutTailnet()
+          : await desktop.setTailnetEnabled(operation === 'enable');
+        setCurrent(next);
+        setConfirmingStop(false);
       }
     } catch (error) {
       setFeedback(error instanceof Error ? error.message : String(error));
@@ -73,7 +80,15 @@ export function TailnetCard({ desktopConnected }: { desktopConnected: boolean })
         {needsAuthorization && <button type="button" className="btn primary" disabled={disabled} onClick={() => void change('authorize')}>
           {current.authorizationReady ? '打开浏览器授权' : '获取授权链接'}
         </button>}
-        {current?.enabled && <button type="button" className="btn" disabled={disabled} onClick={() => void change('disable')}>
+        {current?.enabled && <button type="button" className="btn" disabled={disabled} onClick={() => {
+          if (current.state === 'connected') {
+            setLogout(false);
+            setFeedback('');
+            setConfirmingStop(true);
+          } else {
+            void change('disable');
+          }
+        }}>
           {current.state === 'connected' ? '停用接入' : '取消接入'}
         </button>}
         {(!current?.enabled || current.state === 'unavailable') && <button type="button" className="btn" disabled={disabled} onClick={() => void change('enable')}>
@@ -81,6 +96,23 @@ export function TailnetCard({ desktopConnected }: { desktopConnected: boolean })
         </button>}
       </div>
     </div>
-    {(current?.problem || feedback) && <p className="device-tailnet-feedback" role="status">{current?.problem || feedback}</p>}
+    {!confirmingStop && (current?.problem || feedback) ? <p className="device-tailnet-feedback" role="status">{current?.problem || feedback}</p> : null}
+    {confirmingStop ? <Modal title="停用 Tailnet 接入" busy={busy} onCancel={() => setConfirmingStop(false)}
+      onSubmit={event => {
+        event.preventDefault();
+        if (!busy) void change(logout ? 'logout' : 'disable');
+      }}
+      actions={<>
+        <button className="btn" type="button" disabled={busy} onClick={() => setConfirmingStop(false)}>取消</button>
+        <button className="btn primary" type="submit" disabled={busy}>停用接入</button>
+      </>}>
+      <p>停用后，经此节点的 Tailnet 同步连接会断开。</p>
+      <label className="device-tailnet-checkbox">
+        <input type="checkbox" checked={logout} disabled={busy} onChange={event => setLogout(event.target.checked)} />
+        同时注销本机的 SyncCat 节点
+      </label>
+      {logout ? <small>下次启用需要重新授权。设备条目的移除可在 Tailscale 后台操作。</small> : null}
+      {feedback ? <p className="app-modal-problem" role="alert">{feedback}</p> : null}
+    </Modal> : null}
   </Card>;
 }

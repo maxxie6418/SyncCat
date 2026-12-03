@@ -23,6 +23,21 @@ func TestDisabledProfileDoesNotStartOrCreateState(t *testing.T) {
 	}
 }
 
+func TestTailnetNodeNameFitsDNSLabel(t *testing.T) {
+	for _, test := range []struct {
+		host string
+		want string
+	}{
+		{"Studio_PC 01", "synccat-studio-pc-01"},
+		{"工作站", "synccat-device"},
+		{strings.Repeat("a", 54) + "-b", "synccat-" + strings.Repeat("a", 54)},
+	} {
+		if got := nodeNameForHost(test.host); got != test.want {
+			t.Errorf("nodeNameForHost(%q) = %q, want %q", test.host, got, test.want)
+		}
+	}
+}
+
 func TestStatusOmitsBrowserAuthorizationLink(t *testing.T) {
 	expired := time.Now().Add(-time.Hour)
 	current := &ipnstate.Status{

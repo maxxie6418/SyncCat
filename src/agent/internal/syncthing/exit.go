@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/netip"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -25,6 +26,17 @@ type ExitObservation struct {
 	SystemProxy       *bool     `json:"systemProxy,omitempty"`
 	ExplicitProxy     string    `json:"explicitProxy,omitempty"`
 	Exit              string    `json:"exit"`
+	TailnetTransport  string    `json:"tailnetTransport,omitempty"`
+	TailnetRegion     string    `json:"tailnetRegion,omitempty"`
+}
+
+func (result *ExitObservation) AddTailnetPath(ctx context.Context, transport, endpoint, region string) {
+	result.TailnetTransport, result.Target, result.TailnetRegion = transport, endpoint, region
+	if target, err := netip.ParseAddrPort(endpoint); err == nil {
+		result.TargetIP = target.Addr().Unmap().String()
+		observed := checkHostRoute(ctx, result.PID, target)
+		result.RouteInterface, result.SystemProxy = observed.Interface, observed.SystemProxy
+	}
 }
 
 type hostRoute struct {
@@ -112,9 +124,17 @@ func (m *Manager) observeExit(ctx context.Context, id string) (ExitObservation, 
 	if err != nil {
 		return ExitObservation{}, err
 	}
-	connection := connections.Connections[peer]
-	if !connection.Connected {
+	device := connections.Connections[peer]
+	if !device.Connected {
 		return ExitObservation{}, errors.New("设备尚未连接，请在传输期间重新核对。")
+	}
+	connection := device.mainConnection()
+	if m.devicePath(peer, connection.Address, connection.Type) == "tailnet" {
+		executable, _ := os.Executable()
+		return ExitObservation{
+			Channel: "tailnet", Executable: executable, PID: os.Getpid(),
+			ObservedAt: time.Now().UTC(), ConnectionStarted: connection.StartedAt, Exit: "unknown",
+		}, nil
 	}
 	env := m.cmd.Environ()
 	result := ExitObservation{
@@ -147,8 +167,9 @@ func (m *Manager) observeExit(ctx context.Context, id string) (ExitObservation, 
 	if err != nil {
 		return ExitObservation{}, err
 	}
-	confirmed := current.Connections[peer]
-	if !confirmed.Connected || confirmed.Address != connection.Address || confirmed.Type != connection.Type || confirmed.StartedAt != connection.StartedAt {
+	currentDevice := current.Connections[peer]
+	confirmed := currentDevice.mainConnection()
+	if !currentDevice.Connected || confirmed.Address != connection.Address || confirmed.Type != connection.Type || !confirmed.StartedAt.Equal(connection.StartedAt) {
 		return ExitObservation{}, errors.New("核对期间连接已变化，请重新核对。")
 	}
 	result.RouteInterface, result.SystemProxy, result.TCP = host.Interface, host.SystemProxy, host.TCP

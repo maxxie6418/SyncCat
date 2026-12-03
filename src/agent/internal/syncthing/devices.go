@@ -4,25 +4,65 @@ import (
 	"context"
 	"errors"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
 )
 
 type Device struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	Paused    bool   `json:"paused"`
-	Connected *bool  `json:"connected,omitempty"`
-	Path      string `json:"path,omitempty"`
-	Address   string `json:"address,omitempty"`
+	ID          string             `json:"id"`
+	Name        string             `json:"name"`
+	Paused      bool               `json:"paused"`
+	Connected   *bool              `json:"connected,omitempty"`
+	Path        string             `json:"path,omitempty"`
+	Paths       []string           `json:"paths,omitempty"`
+	Address     string             `json:"address,omitempty"`
+	Connections []DeviceConnection `json:"connections,omitempty"`
 }
 
 type deviceConfig struct {
 	ID             string          `json:"deviceID"`
 	Name           string          `json:"name"`
 	Paused         bool            `json:"paused"`
+	Addresses      []string        `json:"addresses"`
 	IgnoredFolders []ignoredFolder `json:"ignoredFolders"`
+}
+
+func (m *Manager) PeerRouting(ctx context.Context, device string) ([]string, bool, error) {
+	if state, _ := m.status(ctx); state != "ready" {
+		return nil, false, errUnavailable
+	}
+	id, err := m.peerID(device)
+	if err != nil {
+		return nil, false, err
+	}
+	config, err := m.deviceConfig(ctx, id)
+	return config.Addresses, config.Paused, err
+}
+
+// DeviceID normalizes a peer identity at the application boundary.
+func (m *Manager) DeviceID(value string) (string, error) { return m.peerID(value) }
+
+func (m *Manager) WritePeerRouting(ctx context.Context, id string, addresses []string, pause *bool) error {
+	patch := make(map[string]any, 2)
+	if addresses != nil {
+		patch["addresses"] = addresses
+	}
+	if pause != nil {
+		patch["paused"] = *pause
+	}
+	if err := m.rest(ctx, "PATCH", "config/devices/"+url.PathEscape(id), patch, nil); err != nil {
+		return err
+	}
+	updated, err := m.deviceConfig(ctx, id)
+	if err != nil {
+		return err
+	}
+	if addresses != nil && !slices.Equal(addresses, updated.Addresses) || pause != nil && *pause != updated.Paused {
+		return errors.New("同步引擎尚未应用设备通道设置。")
+	}
+	return nil
 }
 
 type ignoredFolder struct {

@@ -1,0 +1,115 @@
+import { useEffect, useState } from 'react';
+import type { Device, DeviceNetwork } from './model';
+import { formatBytes, nativePathLabel } from './model';
+import { Modal } from './Modal';
+import { desktop } from './runtime';
+import type { DeviceNetworkRequest } from './runtime';
+
+export function DeviceNetworkDialog({ device, dismiss, refresh }: {
+  device: Device;
+  dismiss: () => void;
+  refresh: () => Promise<void>;
+}) {
+  const id = device.id;
+  const [current, setCurrent] = useState<DeviceNetwork>();
+  const [node, setNode] = useState('');
+  const [showAllPeers, setShowAllPeers] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    let cancelled = false;
+    void desktop.deviceNetwork({ action: 'device_network', deviceId: id }).then(
+      value => { if (!cancelled) setCurrent(value); },
+      reason => { if (!cancelled) setError(String(reason)); },
+    );
+    return () => { cancelled = true; };
+  }, [id]);
+
+  async function apply(request: DeviceNetworkRequest) {
+    setBusy(true);
+    setError('');
+    try {
+      setCurrent(await desktop.deviceNetwork(request));
+      setNode('');
+      await refresh();
+    } catch (reason) {
+      setError(String(reason));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const paths = device.paths ?? (device.path ? [device.path] : []);
+  const tailnetConnected = paths.includes('tailnet');
+  const pending = current?.route === 'tailnet' && !tailnetConnected;
+  const onlyTailnet = paths.length === 1 && tailnetConnected;
+  const peers = current?.peers ?? [];
+  const boundPeer = current?.bound ? peers.find(peer => peer.id === current.node) : undefined;
+  const waitingMessage = device.paused ? '设备已暂停。' : !current?.authorized
+    ? '本机 Tailnet 未就绪。请在本机资料查看授权状态，或切回原生通道。'
+    : !current.bound ? '当前绑定节点不可用。可切回原生通道后重新绑定。'
+      : '等待 Tailnet 连接。请确认对端已绑定本机。';
+  return <Modal title={`${device.name || device.id.split('-')[0]} · 通道设置`} size="medium" fitContent busy={busy} onCancel={dismiss}
+    onSubmit={event => event.preventDefault()}
+    actions={<>
+      <button type="button" className="btn" disabled={busy} onClick={() => void apply({ action: 'device_network', deviceId: id })}>刷新节点</button>
+      <button type="button" className="btn" disabled={busy} onClick={dismiss}>关闭</button>
+    </>}>
+    {!current && !error && <p role="status">正在读取设备通道</p>}
+    {current && <>
+      <dl className="device-tailnet-facts">
+        <div><dt>当前连接</dt><dd>{paths.length ? paths.map(nativePathLabel).join(' / ') : device.connected ? '未知' : '未连接'}</dd></div>
+        {current.name && <div><dt>绑定节点</dt><dd>{current.name}</dd></div>}
+      </dl>
+      <div className="device-tailnet-actions">
+        <span className="device-network-selection-label">所选通道</span>
+        <div className="device-segment device-route-segment" role="group" aria-label="所选通道">
+          <button type="button" aria-pressed={current.route === 'native'} disabled={busy} onClick={() => {
+            if (current.route !== 'native') void apply({ action: 'device_route', deviceId: id, route: 'native' });
+          }}>原生通道</button>
+          <button type="button" aria-pressed={current.route === 'tailnet'} disabled={busy || !current.bound && current.route !== 'tailnet'} onClick={() => {
+            if (current.route !== 'tailnet') void apply({ action: 'device_route', deviceId: id, route: 'tailnet' });
+          }}>Tailnet 通道</button>
+        </div>
+        {pending && current.bound && <button type="button" className="btn" disabled={busy || device.paused}
+          onClick={() => void apply({ action: 'device_route', deviceId: id, route: 'tailnet' })}>重试连接</button>}
+      </div>
+      {pending && <small role="status">{waitingMessage}</small>}
+      {current.route === 'native' && onlyTailnet && <small role="status">当前仍经 Tailnet 连接。可以在对端也选择原生通道。</small>}
+      {device.connections && device.connections.length > 1 && <details>
+        <summary>各连接收发流量</summary>
+        <dl className="device-tailnet-facts">
+          {device.connections.map((connection, index) => <div key={index}>
+            <dt>{nativePathLabel(connection.path) || '未知'} · {index === 0 ? '主连接' : `次连接 ${index}`}</dt>
+            <dd>收 {formatBytes(connection.inBytesTotal)} · 发 {formatBytes(connection.outBytesTotal)}</dd>
+          </div>)}
+        </dl>
+      </details>}
+      {current.authorized && peers.length > 0 ? <>
+        {!boundPeer && !showAllPeers ? <small>暂无已绑定的可见节点。</small> : null}
+        {peers.length > (boundPeer ? 1 : 0) || showAllPeers ? <label className="device-tailnet-checkbox">
+          <input type="checkbox" checked={showAllPeers} disabled={busy} onChange={event => {
+            setShowAllPeers(event.target.checked);
+            setNode('');
+          }} />
+          显示全部可见 Tailnet 节点
+        </label> : null}
+        {showAllPeers ? <label className="app-modal-field">
+          Tailnet 对端节点
+          <select value={node} disabled={busy || current.route === 'tailnet'} onChange={event => setNode(event.target.value)}>
+            <option value="">选择与对端本机资料一致的节点</option>
+            {peers.map(peer => <option key={peer.id} value={peer.id}>{peer.name} · {peer.address}</option>)}
+          </select>
+        </label> : null}
+      </> : <small>{current.authorized ? '当前 Tailnet 没有可见的对端节点。' : '请先在本机资料中完成 Tailnet 授权。'}</small>}
+      {(node || current.node) && <div className="device-tailnet-actions">
+        {node && <button type="button" className="btn" disabled={busy}
+          onClick={() => void apply({ action: 'tailnet_bind', deviceId: id, node })}>确认绑定</button>}
+        {current.node && <button type="button" className="btn" disabled={busy}
+          onClick={() => void apply({ action: 'tailnet_unbind', deviceId: id })}>解除绑定</button>}
+      </div>}
+    </>}
+    {error && <p className="app-modal-problem" role="alert">{error}</p>}
+  </Modal>;
+}

@@ -34,7 +34,11 @@ type Manager struct {
 	scanCtx                           context.Context
 	cancelScans                       context.CancelFunc
 	scans                             map[string]*scanJob
+	tailnetPath                       func(device, address string) bool
 }
+
+func (m *Manager) SetTailnetPathProbe(probe func(device, address string) bool) { m.tailnetPath = probe }
+
 type engineAPI struct {
 	address, key string
 	client       *http.Client

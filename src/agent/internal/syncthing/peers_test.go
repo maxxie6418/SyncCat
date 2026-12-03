@@ -106,10 +106,12 @@ func TestNativePeerLifecycle(t *testing.T) {
 	}
 	waitForPeer(t, "native TCP pairing", connected)
 	if runtime.GOOS == "windows" {
-		evidence := action(a, Request{Action: "inspect_exit", DeviceID: b.device}).(ExitObservation)
-		if evidence.Channel != "tcp" || evidence.TargetIP != "127.0.0.1" || !evidence.TCP || evidence.Exit != "loopback" || evidence.PID == 0 {
-			t.Fatalf("the real Windows socket was not matched: %+v", evidence)
-		}
+		waitForPeer(t, "the native TCP connection to match a real Windows socket", func() bool {
+			result, err := a.Action(ctx, Request{Action: "inspect_exit", DeviceID: b.device})
+			evidence, ok := result.(ExitObservation)
+			return err == nil && ok && evidence.Channel == "tcp" && evidence.TargetIP == "127.0.0.1" &&
+				evidence.TCP && evidence.Exit == "loopback" && evidence.PID != 0
+		})
 	}
 	newOffer := func(path string) string {
 		t.Helper()

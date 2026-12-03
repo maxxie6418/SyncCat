@@ -32,6 +32,11 @@ async fn tailnet_change(enabled: bool, backend: State<'_, Backend>) -> CommandRe
 }
 
 #[tauri::command]
+async fn tailnet_logout(backend: State<'_, Backend>) -> CommandResult {
+    backend.request(json!({"action":"tailnet_logout"})).await
+}
+
+#[tauri::command]
 async fn authorize_tailnet(backend: State<'_, Backend>) -> Result<bool, String> {
     let current = backend
         .request(json!({"action":"tailnet_authorization_url"}))
@@ -84,6 +89,10 @@ enum PeerRequest {
     StopSharing { id: String, device_id: String },
     RejectSpace { id: String, device_id: String },
     InspectExit { device_id: String },
+    DeviceNetwork { device_id: String },
+    TailnetBind { device_id: String, node: String },
+    TailnetUnbind { device_id: String },
+    DeviceRoute { device_id: String, route: String },
 }
 
 #[tauri::command]
@@ -195,6 +204,7 @@ fn main() {
             snapshot,
             tailnet_status,
             tailnet_change,
+            tailnet_logout,
             authorize_tailnet,
             add_space,
             peer_action,

@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"net"
+	"net/url"
+	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -11,11 +14,115 @@ import (
 
 const publicRelayPool = "dynamic+https://relays.syncthing.net/endpoint"
 
-type peerConnection struct {
-	Connected bool      `json:"connected"`
+func (m *Manager) BridgeTargets(ctx context.Context) (string, []string, error) {
+	if state, _ := m.status(ctx); state != "ready" {
+		return "", nil, errUnavailable
+	}
+	if err := m.prepareNetwork(ctx); err != nil {
+		return "", nil, err
+	}
+	var current struct {
+		ConnectionServiceStatus map[string]struct {
+			Error string   `json:"error"`
+			LAN   []string `json:"lanAddresses"`
+		} `json:"connectionServiceStatus"`
+	}
+	if err := m.rest(ctx, "GET", "system/status", nil, &current); err != nil {
+		return "", nil, err
+	}
+	_, managementPort, _ := net.SplitHostPort(m.address)
+	var endpoints []string
+	for _, service := range current.ConnectionServiceStatus {
+		if service.Error != "" {
+			continue
+		}
+		for _, address := range service.LAN {
+			endpoint, err := url.Parse(address)
+			if err != nil || endpoint.Scheme != "tcp" {
+				continue
+			}
+			port, err := strconv.ParseUint(endpoint.Port(), 10, 16)
+			if err != nil || port == 0 || endpoint.Port() == managementPort {
+				continue
+			}
+			switch endpoint.Hostname() {
+			case "", "0.0.0.0", "127.0.0.1":
+				endpoints = append(endpoints, net.JoinHostPort("127.0.0.1", endpoint.Port()))
+			case "::", "::1":
+				endpoints = append(endpoints, net.JoinHostPort("::1", endpoint.Port()))
+			}
+		}
+	}
+	if len(endpoints) == 0 {
+		return "", nil, errors.New("受管引擎的本机 TCP 同步端口尚未就绪。")
+	}
+	sort.Strings(endpoints)
+	devices, err := m.devices(ctx)
+	if err != nil {
+		return "", nil, err
+	}
+	peers := make([]string, 0, len(devices))
+	for _, device := range devices {
+		if device.ID != m.device {
+			peers = append(peers, device.ID)
+		}
+	}
+	return endpoints[0], peers, nil
+}
+
+type connectionInfo struct {
 	Address   string    `json:"address"`
 	Type      string    `json:"type"`
 	StartedAt time.Time `json:"startedAt"`
+	InBytes   int64     `json:"inBytesTotal"`
+	OutBytes  int64     `json:"outBytesTotal"`
+}
+
+type peerConnection struct {
+	connectionInfo
+	Connected bool             `json:"connected"`
+	Primary   *connectionInfo  `json:"primary"`
+	Secondary []connectionInfo `json:"secondary"`
+}
+
+func (connection peerConnection) mainConnection() connectionInfo {
+	if connection.Primary != nil && connection.Primary.Address != "" {
+		return *connection.Primary
+	}
+	return connection.connectionInfo
+}
+
+type DeviceConnection struct {
+	Path      string    `json:"path,omitempty"`
+	StartedAt time.Time `json:"startedAt"`
+	InBytes   int64     `json:"inBytesTotal"`
+	OutBytes  int64     `json:"outBytesTotal"`
+}
+
+func (m *Manager) devicePath(device, address, kind string) string {
+	if connectionPath(kind) == "tcp" && m.tailnetPath != nil && m.tailnetPath(device, address) {
+		return "tailnet"
+	}
+	return connectionPath(kind)
+}
+
+func (m *Manager) deviceConnections(device string, connection peerConnection) ([]string, []DeviceConnection) {
+	var paths []string
+	var evidence []DeviceConnection
+	appendConnection := func(info connectionInfo, hasIndividualStats bool) {
+		path := m.devicePath(device, info.Address, info.Type)
+		if path != "" && !slices.Contains(paths, path) {
+			paths = append(paths, path)
+		}
+		if hasIndividualStats {
+			evidence = append(evidence, DeviceConnection{Path: path, StartedAt: info.StartedAt, InBytes: info.InBytes, OutBytes: info.OutBytes})
+		}
+	}
+	appendConnection(connection.mainConnection(), connection.Primary != nil && connection.Primary.Address != "")
+	for _, secondary := range connection.Secondary {
+		appendConnection(secondary, true)
+	}
+	return paths, evidence
 }
 
 type networkSnapshot struct {

@@ -24,17 +24,22 @@ export interface Device {
   name: string;
   paused: boolean;
   connected?: boolean;
-  path?: 'tcp' | 'quic' | 'relay';
+  path?: 'tcp' | 'quic' | 'relay' | 'tailnet';
+  paths?: NonNullable<Device['path']>[];
   address?: string;
+  connections?: { path?: Device['path']; startedAt: string; inBytesTotal: number; outBytesTotal: number }[];
 }
 
 export interface ExitObservation {
-  channel: 'tcp' | 'quic' | 'relay' | '';
+  channel: NonNullable<Device['path']> | '';
   target: string;
   targetIp?: string;
+  tailnetTransport?: 'direct' | 'peer-relay' | 'derp';
+  tailnetRegion?: string;
   executable: string;
   pid: number;
   observedAt: string;
+  connectionStarted: string;
   tcpSocketMatched: boolean;
   proxySocketMatched?: boolean;
   routeInterface?: string;
@@ -97,6 +102,15 @@ export interface TailnetStatus {
   problem?: string;
 }
 
+export interface DeviceNetwork {
+  authorized: boolean;
+  node?: string;
+  name?: string;
+  bound: boolean;
+  route: 'native' | 'tailnet';
+  peers: { id: string; name: string; address: string; online: boolean }[];
+}
+
 export type Tone = 'neutral' | 'good' | 'active' | 'warning' | 'error';
 export interface Status {
   label: string;
@@ -115,6 +129,7 @@ export function nativePathLabel(path?: Device['path']) {
     case 'tcp': return 'TCP 直连';
     case 'quic': return 'QUIC 直连';
     case 'relay': return 'Syncthing 中继';
+    case 'tailnet': return 'Tailnet';
     default: return '未知';
   }
 }

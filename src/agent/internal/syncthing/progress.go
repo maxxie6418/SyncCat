@@ -85,9 +85,11 @@ func (m *Manager) observePeers(ctx context.Context, network NetworkProvider, res
 				connection := observed.Connections[cfg.ID]
 				device.Connected = &connection.Connected
 				if connection.Connected {
-					device.Path = connectionPath(connection.Type)
-					if _, _, err := net.SplitHostPort(connection.Address); err == nil {
-						device.Address = connection.Address
+					primary := connection.mainConnection()
+					device.Path = m.devicePath(cfg.ID, primary.Address, primary.Type)
+					device.Paths, device.Connections = m.deviceConnections(cfg.ID, connection)
+					if _, _, err := net.SplitHostPort(primary.Address); err == nil && device.Path != "tailnet" {
+						device.Address = primary.Address
 					}
 				}
 			}

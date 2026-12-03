@@ -17,6 +17,12 @@
 }
 .app-modal::backdrop { background: rgb(15 23 42 / 30%); }
 .app-modal-frame { height: 100%; display: grid; grid-template-rows: 52px minmax(0, 1fr) 56px; }
+.app-modal[data-fit-content='true'] { height: fit-content; }
+.app-modal[data-fit-content='true'] .app-modal-frame {
+  height: auto;
+  max-height: calc(100dvh - 26px);
+  grid-template-rows: 52px minmax(0, auto) 56px;
+}
 .app-modal-frame > :is(header, footer) { display: flex; align-items: center; gap: 8px; padding-inline: 16px; }
 .app-modal-frame > header { border-bottom: 1px solid var(--border); }
 .app-modal-frame h2 { font-size: 14px; font-weight: 650; }

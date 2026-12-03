@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { Modal } from './Modal';
 import { DeviceExitView } from './DeviceExitView';
+import { DeviceNetworkDialog } from './DeviceNetworkDialog';
 import { deviceStatus, nativePathLabel } from './model';
 import type { Device, PendingDevice } from './model';
 import { PeerConfirm } from './PeerConfirm';
@@ -47,12 +48,14 @@ export function DevicesView({ ws }: { ws: Workspace }) {
   const [adding, setAdding] = useState<PendingDevice | 'manual' | null>(null);
   const [localTab, setLocalTab] = useState<'identity' | 'exit'>('identity');
   const [removal, setRemoval] = useState<Device | null>(null);
+  const [networkDevice, setNetworkDevice] = useState<string | null>(null);
   const snapshot = ws.snapshot;
   const ready = snapshot?.engineState === 'ready';
   const busy = Boolean(ws.pending);
   const disabled = !ready || busy;
   const configured = new Set(snapshot?.devices?.map(device => device.id));
   const pending = snapshot?.pendingDevices?.filter(device => !configured.has(device.id));
+  const configuring = snapshot?.devices?.find(device => device.id === networkDevice);
 
   return <div className="devices-view">
     <header className="page-header">
@@ -95,9 +98,10 @@ export function DevicesView({ ws }: { ws: Workspace }) {
                 onClick={() => void ws.copyValue(device.id, '设备 ID')}>{device.id.split('-')[0]}…{device.id.split('-').at(-1)}</button>
             </div>
             <div className="peer-path"><Badge status={deviceStatus(device)} />{device.connected ? <>
-              <span title={device.address}>{nativePathLabel(device.path)}</span>
+              <span title={device.address}>{(device.paths ?? [device.path]).map(nativePathLabel).join(' / ')}</span>
             </> : null}</div>
             <div className="peer-buttons">
+              <button className="btn" disabled={disabled} onClick={() => setNetworkDevice(device.id)}>通道设置</button>
               <button className="btn" disabled={disabled} onClick={() => void ws.setDevicePaused(device.id, !device.paused)}>{device.paused ? '恢复' : '暂停'}</button>
               <button className="btn danger" disabled={disabled} onClick={() => setRemoval(device)}>移除</button>
             </div>
@@ -105,6 +109,7 @@ export function DevicesView({ ws }: { ws: Workspace }) {
         </ul> : <Blank title={snapshot?.devices ? '尚无对端设备' : '设备状态待读取'} detail={snapshot?.devices ? '添加对方的设备 ID 开始配对。' : ws.problem} />}
       </Card>
     </>}
+    {configuring && <DeviceNetworkDialog key={configuring.id} device={configuring} dismiss={() => setNetworkDevice(null)} refresh={ws.refresh} />}
     {adding ? <DeviceForm ws={ws} initial={adding === 'manual' ? null : adding} dismiss={() => setAdding(null)}
       onAdded={() => { setAdding(null); setPanel('remote'); }} /> : null}
     {removal ? <PeerConfirm title="移除设备" detail={`与「${removal.name || removal.id.split('-')[0]}」的共享将停止。双方已有文件保留。`}
