@@ -2,6 +2,8 @@ package syncthing
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/base32"
 	"errors"
 	"fmt"
 	"net/http"
@@ -9,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -17,22 +20,34 @@ import (
 )
 
 type Space struct {
-	ID         string `json:"id"`
-	Label      string `json:"label"`
-	Path       string `json:"path"`
-	Paused     bool   `json:"paused"`
-	State      string `json:"state"`
-	Issue      string `json:"issue,omitempty"`
-	LocalFiles *int64 `json:"localFiles,omitempty"`
-	LocalBytes *int64 `json:"localBytes,omitempty"`
+	ID         string         `json:"id"`
+	Label      string         `json:"label"`
+	Path       string         `json:"path"`
+	MarkerName string         `json:"markerName"`
+	Mode       string         `json:"type"`
+	Paused     bool           `json:"paused"`
+	State      string         `json:"state"`
+	Issue      string         `json:"issue,omitempty"`
+	LocalFiles *int64         `json:"localFiles,omitempty"`
+	LocalBytes *int64         `json:"localBytes,omitempty"`
+	Members    []folderMember `json:"devices,omitempty"`
+	Peers      []PeerProgress `json:"peers,omitempty"`
 }
 
 type Request struct {
-	Action string `json:"action"`
-	ID     string `json:"id"`
-	Path   string `json:"path"`
-	Label  string `json:"label"`
-	Paused *bool  `json:"paused"`
+	Action   string `json:"action"`
+	ID       string `json:"id"`
+	Path     string `json:"path"`
+	Label    string `json:"label"`
+	Paused   *bool  `json:"paused"`
+	DeviceID string `json:"deviceId"`
+	Mode     string `json:"mode"`
+}
+
+type addSpaceResult struct {
+	Snapshot
+	SpaceID string `json:"spaceId"`
+	Created bool   `json:"created"`
 }
 
 func (m *Manager) spaces(ctx context.Context, withStatus bool) ([]Space, error) {
@@ -47,6 +62,7 @@ func (m *Manager) spaces(ctx context.Context, withStatus bool) ([]Space, error) 
 		}
 	}
 	if withStatus {
+		m.reviewMarkers(ctx, folders)
 		m.readStates(ctx, folders)
 	}
 	sort.Slice(folders, func(i, j int) bool { return folders[i].Label < folders[j].Label })
@@ -74,7 +90,9 @@ func (m *Manager) readStates(ctx context.Context, folders []Space) {
 				if ctx.Err() != nil {
 					return
 				}
-				f.Issue = checkFolderPath(ctx, f.Path)
+				if f.Issue == "" {
+					f.Issue = checkFolderPath(ctx, f.Path)
+				}
 				if !f.Paused {
 					m.readFolderStatus(ctx, f)
 				}
@@ -232,41 +250,60 @@ func (m *Manager) allowedDir(input string) (string, error) {
 	return p, nil
 }
 
-func (m *Manager) Add(ctx context.Context, path string) error {
+var spaceIDEncoding = base32.NewEncoding("abcdefghijklmnopqrstuvwxyz234567").WithPadding(base32.NoPadding)
+
+func newSpaceID(folders []Space) (string, error) {
+	for range 8 {
+		var seed [8]byte
+		if _, err := rand.Read(seed[:]); err != nil {
+			return "", errors.New("无法生成空间标识。")
+		}
+		id := "sp-" + spaceIDEncoding.EncodeToString(seed[:])[:12]
+		if !slices.ContainsFunc(folders, func(space Space) bool { return space.ID == id }) {
+			return id, nil
+		}
+	}
+	return "", errors.New("无法生成可用空间标识，请重试。")
+}
+
+func spaceDirectory(space Space) string {
+	if resolved, err := filepath.EvalSymlinks(space.Path); err == nil {
+		return resolved
+	}
+	return space.Path
+}
+
+func (m *Manager) addSpace(ctx context.Context, path string) (string, bool, error) {
 	p, err := m.allowedDir(path)
 	if err != nil {
-		return err
+		return "", false, err
 	}
 	folders, err := m.spaces(ctx, false)
 	if err != nil {
-		return err
+		return "", false, err
 	}
 	for _, folder := range folders {
-		existing := folder.Path
-		if resolved, err := filepath.EvalSymlinks(existing); err == nil {
-			existing = resolved
-		}
+		existing := spaceDirectory(folder)
 		if containsDir(p, existing) && containsDir(existing, p) {
-			return nil
+			if folder.MarkerName == pendingMarker {
+				if err := m.finishMarker(ctx, &folder); err != nil {
+					return "", false, err
+				}
+			}
+			return folder.ID, false, nil
 		}
 		if overlap(existing, p) {
-			return errors.New("目录与已配置的同步空间重叠。")
+			return "", false, errors.New("目录与已配置的同步空间重叠。")
 		}
 	}
-	var folder map[string]any
-	if err = m.rest(ctx, "GET", "config/defaults/folder", nil, &folder); err != nil {
-		return err
-	}
-	id, err := randomToken(10)
+	id, err := newSpaceID(folders)
 	if err != nil {
-		return errors.New("无法生成空间标识。")
+		return "", false, err
 	}
-	folder["id"] = "space-" + id
-	folder["path"] = p
-	folder["label"] = filepath.Base(p)
-	folder["paused"] = false
-	folder["devices"] = []any{map[string]string{"deviceID": m.device}}
-	return m.rest(ctx, "POST", "config/folders", folder, nil)
+	if err = m.registerFolder(ctx, id, p, filepath.Base(p), modeTwoWay, []folderMember{{DeviceID: m.device}}); err != nil {
+		return "", false, err
+	}
+	return id, true, nil
 }
 
 var errSpaceAbsent = errors.New("同步空间不存在，请刷新。")
@@ -299,11 +336,22 @@ func (m *Manager) Action(ctx context.Context, req Request) (any, error) {
 	if state, _ := m.status(ctx); state != "ready" {
 		return nil, errUnavailable
 	}
+	if err := m.prepareNetwork(ctx); err != nil {
+		return nil, err
+	}
+	if action == "inspect_exit" {
+		return m.observeExit(ctx, req.DeviceID)
+	}
+	switch action {
+	case "add_device", "remove_device", "set_device_paused", "share_space", "stop_sharing", "accept_space", "reject_space":
+		return m.peerAction(ctx, req)
+	}
 	if action == "add_space" {
-		if err := m.Add(ctx, req.Path); err != nil {
+		spaceID, created, err := m.addSpace(ctx, req.Path)
+		if err != nil {
 			return nil, err
 		}
-		return m.Snapshot(ctx), nil
+		return addSpaceResult{Snapshot: m.Snapshot(ctx), SpaceID: spaceID, Created: created}, nil
 	}
 	if id == "" {
 		return nil, errors.New("缺少同步空间标识。")
@@ -329,7 +377,12 @@ func (m *Manager) Action(ctx context.Context, req Request) (any, error) {
 		if req.Paused == nil {
 			return nil, errors.New("缺少暂停状态。")
 		}
+		if space.MarkerName == pendingMarker {
+			return nil, errMarkerPending
+		}
 		err = m.rest(ctx, "PATCH", "config/folders/"+url.PathEscape(id), map[string]bool{"paused": *req.Paused}, nil)
+	case "set_space_mode":
+		err = m.setSpaceMode(ctx, space, req.Mode)
 	case "rename_space":
 		label := strings.TrimSpace(req.Label)
 		if label == "" || strings.IndexFunc(label, unicode.IsControl) >= 0 {
@@ -343,6 +396,7 @@ func (m *Manager) Action(ctx context.Context, req Request) (any, error) {
 		err = m.rest(ctx, "DELETE", "config/folders/"+url.PathEscape(id), nil, nil)
 		if err == nil {
 			delete(m.scans, id)
+			delete(m.markerReviews, id)
 		}
 	case "scan":
 		if space.Paused {

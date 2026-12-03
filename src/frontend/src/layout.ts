@@ -1,7 +1,8 @@
 // Keep the prototype's navigation, section order and column widths independent of the engine.
 export const navigation = [
-  { id: 'overview', title: '总概览' },
-  { id: 'spaces', title: '同步空间' },
+  { id: 'overview', title: '总概览', group: '核心场景' },
+  { id: 'spaces', title: '同步空间', group: '核心场景' },
+  { id: 'devices', title: '设备管理', group: '设备与排障' },
 ] as const;
 export type Page = typeof navigation[number]['id'];
 

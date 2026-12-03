@@ -1,0 +1,133 @@
+package syncthing
+
+import (
+	"context"
+	"net"
+	"net/url"
+	"sort"
+	"time"
+)
+
+type folderPeerKey struct {
+	folder string
+	device string
+}
+
+type PeerProgress struct {
+	DeviceID   string   `json:"deviceId"`
+	State      string   `json:"state"`
+	Completion *float64 `json:"completion,omitempty"`
+	NeedItems  *int64   `json:"needItems,omitempty"`
+	ObservedAt string   `json:"observedAt,omitempty"`
+	Stale      bool     `json:"stale,omitempty"`
+}
+
+func (m *Manager) readProgress(ctx context.Context, key folderPeerKey, connection peerConnection) PeerProgress {
+	previous, seen := m.peerProgress[key]
+	unknown := PeerProgress{DeviceID: key.device, State: "unknown"}
+	if seen {
+		previous.Stale = true
+		unknown = previous
+	}
+	if !connection.Connected {
+		return unknown
+	}
+	query := url.Values{"folder": {key.folder}, "device": {key.device}}
+	var remote struct {
+		RemoteState string
+		Completion  *float64
+		NeedItems   *int64
+	}
+	if err := m.rest(ctx, "GET", "db/completion?"+query.Encode(), nil, &remote); err != nil {
+		return unknown
+	}
+	result := PeerProgress{DeviceID: key.device, State: remote.RemoteState, ObservedAt: time.Now().UTC().Format(time.RFC3339Nano)}
+	switch remote.RemoteState {
+	case "valid":
+		result.Completion, result.NeedItems = remote.Completion, remote.NeedItems
+	case "paused", "notSharing":
+	default:
+		return unknown
+	}
+	m.peerProgress[key] = result
+	return result
+}
+
+func (m *Manager) observePeers(ctx context.Context, network NetworkProvider, result *Snapshot) {
+	// Optional peer reads share a bounded budget with the existing snapshot.
+	ctx, cancel := context.WithTimeout(ctx, 700*time.Millisecond)
+	defer cancel()
+	observed, err := network.connections(ctx)
+	if err == nil {
+		result.Traffic = observed.Total
+		if observed.Connections != nil {
+			online := 1
+			for id, peer := range observed.Connections {
+				if id != m.device && peer.Connected {
+					online++
+				}
+			}
+			result.OnlineDeviceCount = &online
+		}
+	}
+
+	devices, err := m.devices(ctx)
+	if err == nil {
+		result.Devices = make([]Device, 0, len(devices))
+		configured := make(map[string]deviceConfig, len(devices))
+		for _, cfg := range devices {
+			if cfg.ID == m.device {
+				continue
+			}
+			configured[cfg.ID] = cfg
+			device := Device{ID: cfg.ID, Name: cfg.Name, Paused: cfg.Paused}
+			if observed.Connections != nil {
+				connection := observed.Connections[cfg.ID]
+				device.Connected = &connection.Connected
+				if connection.Connected {
+					device.Path = connectionPath(connection.Type)
+					if _, _, err := net.SplitHostPort(connection.Address); err == nil {
+						device.Address = connection.Address
+					}
+				}
+			}
+			result.Devices = append(result.Devices, device)
+		}
+		sort.Slice(result.Devices, func(i, j int) bool {
+			if result.Devices[i].Name == result.Devices[j].Name {
+				return result.Devices[i].ID < result.Devices[j].ID
+			}
+			return result.Devices[i].Name < result.Devices[j].Name
+		})
+		if invites, err := m.invitations(ctx); err == nil {
+			result.Invitations = invites[:0]
+			for _, invite := range invites {
+				if device, ok := configured[invite.DeviceID]; ok && !device.rejected(invite.FolderID) {
+					result.Invitations = append(result.Invitations, invite)
+				}
+			}
+		}
+	}
+	result.PendingDevices, _ = m.pendingDevices(ctx)
+
+	if m.peerProgress == nil {
+		m.peerProgress = make(map[folderPeerKey]PeerProgress)
+	}
+	members := make(map[folderPeerKey]struct{})
+	for i := range result.Spaces {
+		space := &result.Spaces[i]
+		for _, member := range space.Members {
+			if member.DeviceID == m.device {
+				continue
+			}
+			key := folderPeerKey{folder: space.ID, device: member.DeviceID}
+			members[key] = struct{}{}
+			space.Peers = append(space.Peers, m.readProgress(ctx, key, observed.Connections[member.DeviceID]))
+		}
+	}
+	for key := range m.peerProgress {
+		if _, ok := members[key]; !ok {
+			delete(m.peerProgress, key)
+		}
+	}
+}

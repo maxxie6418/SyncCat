@@ -3,6 +3,7 @@ import { WindowChrome } from './WindowChrome';
 import type { Page } from './layout';
 import { useTrafficHistory } from './EngineActivity';
 import { Overview } from './Overview';
+import { DevicesView } from './DevicesView';
 import { Sidebar } from './Sidebar';
 import { SpacesView } from './SpacesView';
 import { useWorkspace } from './useWorkspace';
@@ -25,7 +26,8 @@ export function App() {
     <div className="app-body">
       <Sidebar ws={data} page={page} navigate={setPage} />
       <main key={page} className={page === 'spaces' ? 'main-content is-flush' : 'main-content'}>
-        {page === 'overview' ? <Overview ws={data} open={showSpaces} samples={samples} /> : <SpacesView ws={data} selectedId={selected} onSelect={setSelected} />}
+        {page === 'overview' ? <Overview ws={data} open={showSpaces} samples={samples} /> :
+          page === 'devices' ? <DevicesView ws={data} /> : <SpacesView ws={data} selectedId={selected} onSelect={setSelected} />}
       </main>
     </div>
     <div className="notification-stack">

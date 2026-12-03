@@ -28,6 +28,9 @@ type Manager struct {
 	started                           time.Time
 	engineMemoryBytes                 *int64
 	verified                          bool
+	nativeSync, networkPrepared       bool
+	markerReviews                     map[string]markerReview
+	peerProgress                      map[folderPeerKey]PeerProgress
 	scanCtx                           context.Context
 	cancelScans                       context.CancelFunc
 	scans                             map[string]*scanJob
@@ -50,6 +53,9 @@ type Snapshot struct {
 	ObservedAt        string          `json:"observedAt"`
 	Error             string          `json:"error"`
 	Spaces            []Space         `json:"spaces"`
+	Devices           []Device        `json:"devices"`
+	PendingDevices    []pendingDevice `json:"pendingDevices"`
+	Invitations       []Invitation    `json:"invitations"`
 }
 
 type TransferTotals struct {
@@ -79,13 +85,15 @@ func New(binary, root, app, expected string) (*Manager, error) {
 		lock.Close()
 		return nil, errors.New("已有管理进程使用此应用数据目录。")
 	}
-	return &Manager{binary: binary, root: root, home: filepath.Join(root, "managed-engine"), app: app, expected: expected, lock: lock}, nil
+	return &Manager{binary: binary, root: root, home: filepath.Join(root, "managed-engine"), app: app, expected: expected, lock: lock,
+		nativeSync: true, peerProgress: make(map[folderPeerKey]PeerProgress)}, nil
 }
 
 // Start returns after spawning. Snapshot verifies the responding engine before exposing any business action.
 func (m *Manager) Start(ctx context.Context) error {
 	m.stop()
 	m.lastError = ""
+	m.markerReviews = make(map[string]markerReview)
 	if err := m.launch(ctx); err != nil {
 		m.lastError = err.Error()
 		return err
@@ -230,6 +238,11 @@ func (m *Manager) Snapshot(ctx context.Context) Snapshot {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	state, reason := m.status(ctx)
+	if state == "ready" {
+		if err := m.prepareNetwork(ctx); err != nil {
+			state, reason = "unavailable", "无法启用原生同步配置，请重启引擎后重试。"
+		}
+	}
 	result := Snapshot{AppVersion: m.app, Expected: m.expected, EngineVersion: m.version, State: state, Error: reason, Spaces: []Space{}, ObservedAt: time.Now().UTC().Format(time.RFC3339Nano)}
 	result.DeviceName, _ = os.Hostname()
 	if state == "ready" {
@@ -242,25 +255,7 @@ func (m *Manager) Snapshot(ctx context.Context) Snapshot {
 		} else {
 			result.Spaces = spaces
 			result.EngineMemoryBytes = m.engineMemoryBytes
-			// Optional telemetry shares the snapshot deadline and cannot mask folder state.
-			metricsCtx, stop := context.WithTimeout(ctx, 250*time.Millisecond)
-			var connections struct {
-				Total       *TransferTotals
-				Connections map[string]struct{ Connected bool }
-			}
-			if m.rest(metricsCtx, "GET", "system/connections", nil, &connections) == nil {
-				result.Traffic = connections.Total
-				if connections.Connections != nil {
-					online := 1 // The local engine has already passed identity verification.
-					for id, peer := range connections.Connections {
-						if id != m.device && peer.Connected {
-							online++
-						}
-					}
-					result.OnlineDeviceCount = &online
-				}
-			}
-			stop()
+			m.observePeers(ctx, m.engineAPI, &result)
 		}
 	}
 	return result
@@ -290,6 +285,7 @@ func (m *Manager) stop() {
 	m.cmd = nil
 	m.client = nil
 	m.verified = false
+	m.networkPrepared = false
 	m.device = ""
 	m.version = ""
 	m.key = ""

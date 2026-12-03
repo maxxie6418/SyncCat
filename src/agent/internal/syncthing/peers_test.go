@@ -1,0 +1,308 @@
+package syncthing
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+func waitForPeer(t *testing.T, describe string, check func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(20 * time.Second)
+	for time.Now().Before(deadline) {
+		if check() {
+			return
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for %s", describe)
+}
+
+func TestNativePeerLifecycle(t *testing.T) {
+	binary := os.Getenv("SYNCCAT_TEST_ENGINE")
+	if binary == "" {
+		t.Skip("set SYNCCAT_TEST_ENGINE and SYNCCAT_TEST_ENGINE_VERSION to run the official engine integration")
+	}
+	t.Setenv("ALL_PROXY", "")
+	t.Setenv("all_proxy", "")
+	ctx := context.Background()
+	root := t.TempDir()
+	newPeer := func(name string) (*Manager, string) {
+		t.Helper()
+		manager, err := New(binary, filepath.Join(root, name), "test", os.Getenv("SYNCCAT_TEST_ENGINE_VERSION"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Keep the integration on loopback, including discovery and relay settings.
+		manager.nativeSync = false
+		t.Cleanup(manager.Close)
+		if err := manager.Start(ctx); err != nil {
+			t.Fatal(err)
+		}
+		waitReady(t, manager)
+		addr, err := freeAddress()
+		if err != nil {
+			t.Fatal(err)
+		}
+		target := "tcp://" + addr
+		if err := manager.rest(ctx, "PATCH", "config/options", map[string][]string{"listenAddresses": {target}}, nil); err != nil {
+			t.Fatal(err)
+		}
+		return manager, target
+	}
+	a, aAddr := newPeer("agent-a")
+	b, bAddr := newPeer("agent-b")
+	action := func(m *Manager, req Request) any {
+		t.Helper()
+		result, err := m.Action(ctx, req)
+		if err != nil {
+			t.Fatalf("%s: %v", req.Action, err)
+		}
+		return result
+	}
+	blank := func(name string) string {
+		t.Helper()
+		path := filepath.Join(root, name)
+		if err := os.Mkdir(path, 0700); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	copyFile := func(dir, name, value string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(value), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fileIs := func(dir, name, value string) bool {
+		got, err := os.ReadFile(filepath.Join(dir, name))
+		return err == nil && string(got) == value
+	}
+	register := func(m, other *Manager, addr string) {
+		t.Helper()
+		action(m, Request{Action: "add_device", DeviceID: strings.ToLower(strings.ReplaceAll(other.device, "-", "")), Label: "对端"})
+		// Supply the loopback endpoint as a fixture after using the production pairing entry point.
+		if err := m.rest(ctx, "PATCH", "config/devices/"+url.PathEscape(other.device), map[string][]string{"addresses": {addr}}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	register(a, b, bAddr)
+	if snapshot := a.Snapshot(ctx); len(snapshot.Devices) != 1 || snapshot.Devices[0].Connected == nil || *snapshot.Devices[0].Connected {
+		t.Fatal("one-sided registration must not show a connection")
+	}
+	register(b, a, aAddr)
+	connected := func() bool {
+		snapshot := a.Snapshot(ctx)
+		return len(snapshot.Devices) == 1 && snapshot.Devices[0].Connected != nil && *snapshot.Devices[0].Connected && snapshot.Devices[0].Path == "tcp"
+	}
+	waitForPeer(t, "native TCP pairing", connected)
+	if runtime.GOOS == "windows" {
+		evidence := action(a, Request{Action: "inspect_exit", DeviceID: b.device}).(ExitObservation)
+		if evidence.Channel != "tcp" || evidence.TargetIP != "127.0.0.1" || !evidence.TCP || evidence.Exit != "loopback" || evidence.PID == 0 {
+			t.Fatalf("the real Windows socket was not matched: %+v", evidence)
+		}
+	}
+	newOffer := func(path string) string {
+		t.Helper()
+		id := action(a, Request{Action: "add_space", Path: path}).(addSpaceResult).SpaceID
+		if !regexp.MustCompile(`^sp-[a-z2-7]{12}$`).MatchString(id) {
+			t.Fatalf("unexpected generated Folder ID %q", id)
+		}
+		action(a, Request{Action: "share_space", ID: id, DeviceID: b.device})
+		waitForPeer(t, "pending Folder ID "+id, func() bool {
+			return slices.ContainsFunc(b.Snapshot(ctx).Invitations, func(offer Invitation) bool { return offer.FolderID == id && offer.DeviceID == a.device })
+		})
+		return id
+	}
+	accept := func(id, path string) {
+		t.Helper()
+		action(b, Request{Action: "accept_space", ID: id, Path: path, DeviceID: a.device})
+	}
+	aPath, bPath := blank("a-files"), blank("b-files")
+	copyFile(aPath, "a.txt", "from A")
+	shared := newOffer(aPath)
+	busyDir := blank("nonempty")
+	copyFile(busyDir, "own.txt", "existing")
+	if _, err := b.Action(ctx, Request{Action: "accept_space", ID: shared, Path: busyDir, DeviceID: a.device}); err == nil {
+		t.Fatal("accepted a nonempty directory")
+	}
+	transport := b.client.Transport
+	b.client.Transport = testRoundTrip(func(request *http.Request) (*http.Response, error) {
+		if request.Method == "PATCH" && strings.HasSuffix(request.URL.Path, "/"+shared) {
+			return nil, errors.New("simulated interruption before accepting marker config")
+		}
+		return transport.RoundTrip(request)
+	})
+	if _, err := b.Action(ctx, Request{Action: "accept_space", ID: shared, Path: bPath, DeviceID: a.device}); err == nil {
+		t.Fatal("accepted a share before the marker was ready")
+	}
+	b.client.Transport = transport
+	if staged, err := b.find(ctx, shared); err != nil || !staged.Paused || staged.MarkerName != pendingMarker {
+		t.Fatalf("interrupted acceptance did not stay paused: %v", err)
+	}
+	copyFile(bPath, "user-added.txt", "existing local content")
+	if _, err := b.Action(ctx, Request{Action: "accept_space", ID: shared, Path: bPath, DeviceID: a.device}); err == nil {
+		t.Fatal("resumed staged acceptance in a directory containing user files")
+	}
+	if err := os.Remove(filepath.Join(bPath, "user-added.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	waitReady(t, b)
+	accept(shared, bPath)
+	accept(shared, bPath)
+	for m, path := range map[*Manager]string{a: aPath, b: bPath} {
+		space, err := m.find(ctx, shared)
+		if err != nil || space.MarkerName != spaceMarker || space.Paused || !fileIs(path, filepath.Join(spaceMarker, markerOwner), m.markerSignature()) {
+			t.Fatalf("new or accepted space marker was not active: %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(path, legacyMarker)); !os.IsNotExist(err) {
+			t.Fatalf("new space unexpectedly created a legacy marker: %v", err)
+		}
+	}
+	copyFile(filepath.Join(aPath, spaceMarker), "only-on-a.txt", "local marker payload")
+	copyFile(aPath, "after-marker.txt", "ordinary file")
+	action(a, Request{Action: "scan", ID: shared})
+	waitForPeer(t, "A to B transfer", func() bool { return fileIs(bPath, "a.txt", "from A") })
+	waitForPeer(t, "ordinary transfer after writing marker payload", func() bool { return fileIs(bPath, "after-marker.txt", "ordinary file") })
+	if _, err := os.Stat(filepath.Join(bPath, spaceMarker, "only-on-a.txt")); !os.IsNotExist(err) {
+		t.Fatalf("local marker content appeared on the peer: %v", err)
+	}
+	copyFile(bPath, "b.txt", "from B")
+	action(b, Request{Action: "scan", ID: shared})
+	waitForPeer(t, "B to A transfer", func() bool { return fileIs(aPath, "b.txt", "from B") })
+
+	rejected := newOffer(blank("rejected"))
+	action(b, Request{Action: "reject_space", ID: rejected, DeviceID: a.device})
+	ignored, err := b.deviceConfig(ctx, a.device)
+	if err != nil || !ignored.rejected(rejected) {
+		t.Fatal("rejection was not persisted in the managed engine", err)
+	}
+	withdrawing, stopped := newOffer(blank("withdrawn")), newOffer(blank("a-stopped"))
+	stoppedPath := blank("b-stopped")
+	accept(stopped, stoppedPath)
+	copyFile(filepath.Join(root, "a-stopped"), "old.txt", "retain")
+	action(a, Request{Action: "scan", ID: stopped})
+	waitForPeer(t, "second share starts", func() bool { return fileIs(stoppedPath, "old.txt", "retain") })
+
+	_ = a.Snapshot(ctx)
+	bID := b.device
+	b.stop()
+	waitForPeer(t, "previous progress observed while offline", func() bool {
+		for _, space := range a.Snapshot(ctx).Spaces {
+			if space.ID == shared && len(space.Peers) == 1 && space.Peers[0].Stale && space.Peers[0].ObservedAt != "" {
+				return true
+			}
+		}
+		return false
+	})
+	for _, id := range []string{withdrawing, stopped} {
+		action(a, Request{Action: "stop_sharing", ID: id, DeviceID: bID})
+	}
+	copyFile(filepath.Join(root, "a-stopped"), "later.txt", "do not send")
+	action(a, Request{Action: "scan", ID: stopped})
+	copyFile(aPath, "offline.txt", "catch up")
+	action(a, Request{Action: "scan", ID: shared})
+	if err := b.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	waitReady(t, b)
+	waitForPeer(t, "reconnection and catch-up", func() bool { return fileIs(bPath, "offline.txt", "catch up") })
+	if !fileIs(stoppedPath, "old.txt", "retain") || fileIs(stoppedPath, "later.txt", "do not send") {
+		t.Fatal("stopping one share affected existing data or sent new data")
+	}
+	for _, invite := range b.Snapshot(ctx).Invitations {
+		if invite.FolderID == rejected || invite.FolderID == withdrawing {
+			t.Fatal("closed invitation returned after reconnect", invite.FolderID)
+		}
+	}
+	if _, err := b.Action(ctx, Request{Action: "accept_space", ID: withdrawing, Path: blank("cannot-accept"), DeviceID: a.device}); err == nil {
+		t.Fatal("accepted an invitation the sender withdrew")
+	}
+	paused := true
+	action(a, Request{Action: "set_device_paused", DeviceID: b.device, Paused: &paused})
+	if devices := a.Snapshot(ctx).Devices; len(devices) != 1 || !devices[0].Paused {
+		t.Fatal("paused device state not read back")
+	}
+	paused = false
+	action(a, Request{Action: "set_device_paused", DeviceID: b.device, Paused: &paused})
+	waitForPeer(t, "resumed device", connected)
+
+	sendPath, sendRemote := blank("send-only"), blank("receive-from-send-only")
+	sendFolder := action(a, Request{Action: "add_space", Path: sendPath}).(addSpaceResult).SpaceID
+	action(a, Request{Action: "set_space_mode", ID: sendFolder, Mode: modeSend})
+	action(a, Request{Action: "share_space", ID: sendFolder, DeviceID: b.device})
+	awaitOffer := func(id string) {
+		t.Helper()
+		waitForPeer(t, "pending share "+id, func() bool {
+			return slices.ContainsFunc(b.Snapshot(ctx).Invitations, func(offer Invitation) bool { return offer.FolderID == id })
+		})
+	}
+	awaitOffer(sendFolder)
+	accept(sendFolder, sendRemote)
+	copyFile(sendPath, "sent.txt", "outbound")
+	action(a, Request{Action: "scan", ID: sendFolder})
+	waitForPeer(t, "send-only transmits outbound files", func() bool { return fileIs(sendRemote, "sent.txt", "outbound") })
+	copyFile(sendRemote, "inbound.txt", "keep remote")
+	action(b, Request{Action: "scan", ID: sendFolder})
+	waitForPeer(t, "send-only engine sees the peer version", func() bool {
+		var item struct{ Global *struct{} }
+		err := a.rest(ctx, "GET", "db/file?"+url.Values{"folder": {sendFolder}, "file": {"inbound.txt"}}.Encode(), nil, &item)
+		return err == nil && item.Global != nil
+	})
+	if _, err := os.Stat(filepath.Join(sendPath, "inbound.txt")); !os.IsNotExist(err) {
+		t.Fatalf("send-only applied a remote change: %v", err)
+	}
+
+	receiveSource, receivePath := blank("receive-source"), blank("receive-only")
+	receiveFolder := newOffer(receiveSource)
+	action(b, Request{Action: "accept_space", ID: receiveFolder, Path: receivePath, DeviceID: a.device, Mode: modeReceive})
+	copyFile(receiveSource, "shared.txt", "incoming")
+	action(a, Request{Action: "scan", ID: receiveFolder})
+	waitForPeer(t, "receive-only accepts incoming data", func() bool { return fileIs(receivePath, "shared.txt", "incoming") })
+	copyFile(receivePath, "local.txt", "stay local")
+	action(b, Request{Action: "scan", ID: receiveFolder})
+	waitForPeer(t, "receive-only indexes its local change separately", func() bool {
+		var status struct{ ReceiveOnlyChangedFiles int }
+		return b.rest(ctx, "GET", "db/status?folder="+url.QueryEscape(receiveFolder), nil, &status) == nil && status.ReceiveOnlyChangedFiles > 0
+	})
+	if _, err := os.Stat(filepath.Join(receiveSource, "local.txt")); !os.IsNotExist(err) {
+		t.Fatalf("receive-only published a local change: %v", err)
+	}
+	for _, attempt := range []struct {
+		manager *Manager
+		mode    string
+	}{{a, modeReceive}, {b, modeTwoWay}} {
+		if _, err := attempt.manager.Action(ctx, Request{Action: "set_space_mode", ID: receiveFolder, Mode: attempt.mode}); err == nil {
+			t.Fatal("changed the fixed receive mode in place")
+		}
+	}
+	action(b, Request{Action: "remove_space", ID: receiveFolder})
+	if err := b.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	waitReady(t, b)
+	awaitOffer(receiveFolder)
+	rejoined := blank("rejoined-empty")
+	accept(receiveFolder, rejoined)
+	waitForPeer(t, "same Folder ID rejoined from an empty directory", func() bool { return fileIs(rejoined, "shared.txt", "incoming") })
+	if !fileIs(receivePath, "local.txt", "stay local") {
+		t.Fatal("detaching and rejoining altered old local files")
+	}
+
+	action(a, Request{Action: "remove_device", DeviceID: b.device})
+	if len(a.Snapshot(ctx).Devices) != 0 || !fileIs(aPath, "a.txt", "from A") {
+		t.Fatal("removal altered device configuration or original files")
+	}
+}

@@ -78,7 +78,7 @@
       actionRow('冻结与解冻验证', '冻结或解冻设备时需要安全口令。', 'pin', '修改口令') +
       (desktop ? '' : `<div class="setting-row">${settingInfo('Web 访问', '独立登录，按空间授权内容访问。')}</div>`));
     return security + factCard('日志保留上限', [
-      ['用户活动流水', '30 天 · 50 MB'],
+      ['文件活动记录', '30 天 · 50 MB'],
       ['诊断日志（JSONL）', '14 天 · 单文件 20 MB · 最多 5 个文件']
     ]);
   }

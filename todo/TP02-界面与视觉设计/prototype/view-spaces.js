@@ -357,11 +357,11 @@
               <td class="kpi-sub">${ui.esc(h.peer)}</td>
               <td class="kpi-sub mono">${ui.esc(h.size)}</td>
             </tr>`).join('')
-        : `<tr><td colspan="5" class="kpi-sub" style="text-align:center;padding:14px 6px;">当前筛选条件下暂无同步历史记录</td></tr>`;
+        : `<tr><td colspan="5" class="kpi-sub" style="text-align:center;padding:14px 6px;">当前筛选条件下暂无文件活动记录</td></tr>`;
 
       const syncInfoCardHtml = ui.panelCard({
         title: '同步信息',
-        tip: '包含共享此空间的远端设备连接状态，以及此空间内的完整同步流水历史（同目录高频变动自动折叠）。',
+        tip: '查看共享此空间的设备连接状态与已观测的文件活动记录。同目录的短时批量变动会合并显示。',
         rightHtml: platform === 'pc'
           ? '<button type="button" class="btn btn-sm" id="btnSpaceInvite">邀请设备</button>'
           : `<span class="kpi-sub mono">${visiblePeers.length} 台关联设备</span>`,
@@ -374,7 +374,7 @@
           </div>
           <div class="state-divider"></div>
           <div class="subsec-head">
-            <span class="subsec-title">同步历史 <span class="kpi-sub mono">(${filteredHistory.length} 条)</span></span>
+            <span class="subsec-title">文件活动记录 <span class="kpi-sub mono">(${filteredHistory.length} 条)</span></span>
             <div class="segmented segmented-xs" data-history-filter>
               <button type="button" class="${historyFilter === 'all' ? 'active' : ''}" data-filter="all">全部</button>
               <button type="button" class="${historyFilter === 'push' ? 'active' : ''}" data-filter="push">推送/批量</button>
@@ -540,7 +540,7 @@
               <div class="spaces-master-title-row">
                 <div class="page-title-wrap">
                   <h1 class="page-title" style="font-size:15px;">同步文件夹</h1>
-                  <span class="tip-icon" data-tip="左侧为所有已加入同步的文件夹，个别重点关注子目录内嵌于所属空间下；点击查看右侧详情与同步历史。">?</span>
+                  <span class="tip-icon" data-tip="左侧为所有已加入同步的文件夹，个别重点关注子目录内嵌于所属空间下；点击查看右侧详情与文件活动记录。">?</span>
                 </div>
                 <div class="header-actions">
                   ${ui.iconBtn({ icon: 'sync', label: '扫描全部空间', tip: '扫描全部空间并触发更新队列', onClick: "SyncCatUI.pushToast('已扫描全部同步空间，差异已加入队列')" })}

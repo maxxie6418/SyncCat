@@ -2,6 +2,7 @@
 
 mod sidecar;
 
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sidecar::Backend;
 use std::{path::PathBuf, sync::Mutex};
@@ -19,6 +20,45 @@ async fn snapshot(backend: State<'_, Backend>) -> CommandResult {
 }
 
 #[tauri::command]
+async fn tailnet_status(backend: State<'_, Backend>) -> CommandResult {
+    backend.request(json!({"action":"tailnet_status"})).await
+}
+
+#[tauri::command]
+async fn tailnet_change(enabled: bool, backend: State<'_, Backend>) -> CommandResult {
+    backend
+        .request(json!({"action":"tailnet_change","enabled":enabled}))
+        .await
+}
+
+#[tauri::command]
+async fn authorize_tailnet(backend: State<'_, Backend>) -> Result<bool, String> {
+    let current = backend
+        .request(json!({"action":"tailnet_authorization_url"}))
+        .await?;
+    let link = current.as_str().ok_or("Tailnet 授权响应格式有误。")?;
+    if link.is_empty() {
+        return Ok(false);
+    }
+    let target = tauri::Url::parse(link).map_err(|_| "Tailnet 授权地址无效。")?;
+    if target.scheme() != "https"
+        || target.host_str() != Some("login.tailscale.com")
+        || !target.username().is_empty()
+        || target.password().is_some()
+        || target.port().is_some()
+        || !target.path().starts_with("/a/")
+    {
+        return Err("授权链接与官方 Tailscale 地址不匹配。".into());
+    }
+    let target = target.to_string();
+    tauri::async_runtime::spawn_blocking(move || open::that_detached(target))
+        .await
+        .map_err(|_| "无法打开默认浏览器。")?
+        .map_err(|_| "无法打开默认浏览器。")?;
+    Ok(true)
+}
+
+#[tauri::command]
 async fn add_space(window: WebviewWindow, backend: State<'_, Backend>) -> CommandResult {
     let picked = rfd::AsyncFileDialog::new()
         .set_parent(&window)
@@ -32,6 +72,48 @@ async fn add_space(window: WebviewWindow, backend: State<'_, Backend>) -> Comman
     backend
         .request(json!({"action":"add_space","path":path}))
         .await
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(tag = "action", rename_all = "snake_case", rename_all_fields = "camelCase")]
+enum PeerRequest {
+    AddDevice { device_id: String, label: String },
+    RemoveDevice { device_id: String },
+    SetDevicePaused { device_id: String, paused: bool },
+    ShareSpace { id: String, device_id: String },
+    StopSharing { id: String, device_id: String },
+    RejectSpace { id: String, device_id: String },
+    InspectExit { device_id: String },
+}
+
+#[tauri::command]
+async fn peer_action(request: PeerRequest, backend: State<'_, Backend>) -> CommandResult {
+    backend.request(json!(request)).await
+}
+
+#[tauri::command]
+async fn accept_space(
+    id: String,
+    device_id: String,
+    mode: Option<String>,
+    window: WebviewWindow,
+    backend: State<'_, Backend>,
+) -> CommandResult {
+    let picked = rfd::AsyncFileDialog::new()
+        .set_parent(&window)
+        .set_title("选择空文件夹或新建文件夹以接收共享空间")
+        .pick_folder()
+        .await;
+    let Some(folder) = picked else {
+        return Ok(Value::Null);
+    };
+    let path = folder.path().to_str().ok_or("目录路径无法表示为 UTF-8")?;
+    backend.request(json!({"action":"accept_space","id":id,"deviceId":device_id,"path":path,"mode":mode})).await
+}
+
+#[tauri::command]
+async fn set_space_mode(id: String, mode: String, backend: State<'_, Backend>) -> CommandResult {
+    backend.request(json!({"action":"set_space_mode","id":id,"mode":mode})).await
 }
 
 #[tauri::command]
@@ -111,7 +193,13 @@ fn main() {
         .manage(Mutex::new(()))
         .invoke_handler(tauri::generate_handler![
             snapshot,
+            tailnet_status,
+            tailnet_change,
+            authorize_tailnet,
             add_space,
+            peer_action,
+            accept_space,
+            set_space_mode,
             rename_space,
             remove_space,
             set_paused,

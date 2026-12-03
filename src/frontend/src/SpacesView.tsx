@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
+import { Modal } from './Modal';
 import { displayTime, formatBytes, spaceStatus } from './model';
 import type { Space } from './model';
 import { Badge, Blank, Card, Icon } from './ui';
 import type { Workspace } from './useWorkspace';
+import { SpaceInvitations, SpaceSharing } from './SpaceSharing';
+import { SyncModeSettings } from './SyncModeSettings';
 import './spaces.css';
 
 type Props = { ws: Workspace; selectedId: string | null; onSelect: (id: string | null) => void };
@@ -27,7 +30,6 @@ function SymbolIcon({ name }: { name: keyof typeof symbols }) {
 }
 
 function ChangeDialog({ change, ws, dismiss }: { change: Change; ws: Workspace; dismiss: () => void }) {
-  const dialog = useRef<HTMLDialogElement>(null);
   const [name, setName] = useState(change.space.label || change.space.id);
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -36,12 +38,6 @@ function ChangeDialog({ change, ws, dismiss }: { change: Change; ws: Workspace; 
   const live = ws.snapshot?.spaces.find(item => item.id === change.space.id);
   const changed = ready && (!live || live.path !== change.space.path || live.label !== change.space.label);
   const nameValue = name.trim();
-  useEffect(() => {
-    const element = dialog.current;
-    element?.showModal();
-    return () => element?.close();
-  }, []);
-
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (!ready || changed || submitting || (!removing && !nameValue)) return;
@@ -58,31 +54,31 @@ function ChangeDialog({ change, ws, dismiss }: { change: Change; ws: Workspace; 
     }
   }
 
-  return <dialog ref={dialog} className="sp-dialog" aria-labelledby="space-dialog-heading" onCancel={e => { e.preventDefault(); if (!submitting) dismiss(); }}>
-    <form onSubmit={submit}>
-      <h2 id="space-dialog-heading">{removing ? '解除同步空间' : '重命名空间'}</h2>
-      <div className="sp-dialog-content">{removing ? <>
+  return <Modal title={removing ? '解除同步空间' : '重命名空间'} busy={submitting} onCancel={dismiss} onSubmit={submit} actions={<>
+    <button type="button" className="btn" autoFocus={removing} disabled={submitting} onClick={dismiss}>取消</button>
+    <button className={removing ? 'btn confirm-danger' : 'btn primary'} type="submit"
+      disabled={!ready || changed || !!ws.pending || submitting || (!removing && (!nameValue || nameValue === change.space.label))}>
+      {submitting ? '正在提交…' : removing ? '确认解除同步' : '保存名称'}
+    </button>
+  </>}>
+    {removing ? <>
+      <div>
         <p className="sp-confirm-name">{change.space.label || change.space.id}</p>
         <p>解除后，本机将停止同步此目录。目录及其中的原始文件会保留在本地。</p>
-        <div className="sp-confirm-path"><small>本地目录</small><code>{change.space.path}</code></div>
-      </> : <>
-        <label className="sp-input-label" htmlFor="space-new-name">空间名称</label>
-        <input autoFocus id="space-new-name" value={name} onChange={e => setName(e.currentTarget.value)} disabled={submitting} required />
-        <small>仅更改空间显示名称，本地目录路径保持不变。</small>
-      </>}
-      {error && <p role="alert" className="sp-problem">{error}</p>}
-      {changed && <p role="alert" className="sp-problem">空间配置已变更，请关闭并重新选择。</p>}
-      {!ready && <div className="sp-reconnect"><small>需要读取最新空间配置才能继续。</small>
-        <button type="button" className="text-btn" disabled={!!ws.pending} onClick={() => void ws.refresh()}>刷新状态</button></div>}</div>
-      <div className="sp-dialog-actions">
-        <button type="button" className="btn" autoFocus={removing} disabled={submitting} onClick={dismiss}>取消</button>
-        <button className={removing ? 'btn sp-confirm' : 'btn primary'} type="submit"
-          disabled={!ready || changed || !!ws.pending || submitting || (!removing && (!nameValue || nameValue === change.space.label))}>
-          {submitting ? '正在提交…' : removing ? '确认解除同步' : '保存名称'}
-        </button>
       </div>
-    </form>
-  </dialog>;
+      <div className="sp-confirm-path"><small>本地目录</small><code>{change.space.path}</code></div>
+    </> : <>
+      <label className="app-modal-field">
+        空间名称
+        <input autoFocus value={name} onChange={e => setName(e.currentTarget.value)} disabled={submitting} required />
+      </label>
+      <small>仅更改空间显示名称，本地目录路径保持不变。</small>
+    </>}
+    {error && <p role="alert" className="app-modal-problem">{error}</p>}
+    {changed && <p role="alert" className="app-modal-problem">空间配置已变更，请关闭并重新选择。</p>}
+    {!ready && <div className="sp-reconnect"><small>需要读取最新空间配置才能继续。</small>
+      <button type="button" className="text-btn" disabled={!!ws.pending} onClick={() => void ws.refresh()}>刷新状态</button></div>}
+  </Modal>;
 }
 
 function Details({ space, ws, change }: { space: Space; ws: Workspace; change: (value: Change) => void }) {
@@ -106,24 +102,21 @@ function Details({ space, ws, change }: { space: Space; ws: Workspace; change: (
       </dl>
       {(space.issue || status.tone === 'error' || space.state === 'unknown' && !space.paused) && <p className="sp-inline-issue" role="status">{space.issue || (status.tone === 'error' ? '引擎报告空间异常，未返回详细原因。' : '尚未取得此空间的引擎状态。')}</p>}
     </Card>
-    <Card title="同步信息">
-      <div className="sp-observations">
-        <div><h3>关联设备</h3><span>单机版暂未提供远端设备状态。</span></div>
-        <div><h3>同步历史</h3><span>单机版暂未记录跨设备文件变更。</span></div>
-      </div>
-    </Card>
+    <SpaceSharing space={space} ws={ws} />
     <Card title="基础设置">
       <div className="sp-settings">
         <div><div><strong>空间名称</strong><small>{space.label || space.id}</small></div>
           <button className="btn" disabled={disabled} onClick={() => change({ kind: 'rename', space })}>重命名</button></div>
+        <SyncModeSettings key={space.id} space={space} ws={ws} />
         <div><div><strong>解除同步</strong><small>移除本机空间配置并保留本地文件。</small></div>
-          <button className="btn sp-danger" disabled={disabled} onClick={() => change({ kind: 'remove', space })}>解除同步</button></div>
+          <button className="btn danger" disabled={disabled} onClick={() => change({ kind: 'remove', space })}>解除同步</button></div>
       </div>
     </Card>
   </section>;
 }
 
 export function SpacesView({ ws, selectedId, onSelect }: Props) {
+  const selectedEntry = useRef<HTMLButtonElement>(null);
   const [query, setQuery] = useState('');
   const [change, setChange] = useState<Change | null>(null);
   const ready = ws.snapshot?.engineState === 'ready';
@@ -135,6 +128,9 @@ export function SpacesView({ ws, selectedId, onSelect }: Props) {
   useEffect(() => {
     if (ready && selectedId !== fallbackId) onSelect(fallbackId);
   }, [selectedId, fallbackId, onSelect, ready]);
+  useEffect(() => {
+    selectedEntry.current?.scrollIntoView({ block: 'nearest' });
+  }, [selected?.id, query]);
   const knownTotal = spaces.length > 0 && spaces.every(space => space.localBytes != null);
   const sum = knownTotal ? formatBytes(spaces.reduce((bytes, space) => bytes + (space.localBytes ?? 0), 0)) : '';
   const inactive = !ws.desktopConnected || !!ws.pending;
@@ -143,8 +139,9 @@ export function SpacesView({ ws, selectedId, onSelect }: Props) {
     const result = await ws.add();
     if (!result.ok) return;
     setQuery('');
-    const added = result.snapshot?.spaces.find(item => !spaces.some(old => old.id === item.id));
-    if (added) onSelect(added.id);
+    const { spaceId } = result.snapshot;
+    if (selected?.id === spaceId) selectedEntry.current?.scrollIntoView({ block: 'nearest' });
+    onSelect(spaceId);
   }
 
   let emptyTitle = '尚无同步空间';
@@ -173,12 +170,13 @@ export function SpacesView({ ws, selectedId, onSelect }: Props) {
         <label className="sp-search"><SymbolIcon name="search" /><input type="search" aria-label="搜索空间名称或路径" placeholder="搜索空间名称或路径…" value={query} onChange={e => setQuery(e.currentTarget.value)} /></label>
       </div>
       <div className="sp-list">
-        {visible.map(item => <button key={item.id} type="button" className="sp-entry" aria-current={selected?.id === item.id ? 'true' : undefined} onClick={() => onSelect(item.id)}>
+        {visible.map(item => <button key={item.id} type="button" className="sp-entry" ref={selected?.id === item.id ? selectedEntry : undefined} aria-current={selected?.id === item.id ? 'true' : undefined} onClick={() => onSelect(item.id)}>
           <span className="sp-entry-head"><span className="sp-name"><Icon name="folder" /><strong>{item.label || item.id}</strong></span><Badge status={spaceStatus(item)} /></span>
           <span className="sp-meta"><span className="mono" title={item.path}>{item.path}</span>{indexedSize(item) && <small>{indexedSize(item)}</small>}</span>
         </button>)}
         {!visible.length && <div className="sp-list-empty">{ready ? spaces.length ? '未找到匹配项' : '尚未添加文件夹' : '暂无可显示的目录'}</div>}
       </div>
+      <SpaceInvitations ws={ws} onAccepted={id => { setQuery(''); onSelect(id); }} />
       <footer className="sp-count mono"><span>{ready ? term ? visible.length + ' / ' + spaces.length + ' 个空间' : spaces.length + ' 个空间' : '空间数待获取'}</span><span>{sum}</span></footer>
     </aside>
     {selected ? <Details key={selected.id} space={selected} ws={ws} change={setChange} /> :

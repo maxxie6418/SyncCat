@@ -1,12 +1,25 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
-import type { Snapshot } from './model';
+import type { AddSpaceResult, ExitObservation, Snapshot, SyncMode, TailnetStatus } from './model';
 
 export const desktopConnected = isTauri();
+
+export type PeerRequest =
+  | { action: 'add_device'; deviceId: string; label: string }
+  | { action: 'remove_device'; deviceId: string }
+  | { action: 'set_device_paused'; deviceId: string; paused: boolean }
+  | { action: 'share_space' | 'stop_sharing' | 'reject_space'; id: string; deviceId: string };
 
 // This boundary owns the desktop transport. Shared views only consume product data.
 export const desktop = {
   snapshot: () => invoke<Snapshot>('snapshot'),
-  add: async () => (await invoke<Snapshot | null>('add_space')) ?? 'cancelled' as const,
+  tailnetStatus: () => invoke<TailnetStatus>('tailnet_status'),
+  setTailnetEnabled: (enabled: boolean) => invoke<TailnetStatus>('tailnet_change', { enabled }),
+  authorizeTailnet: () => invoke<boolean>('authorize_tailnet'),
+  add: async () => (await invoke<AddSpaceResult | null>('add_space')) ?? 'cancelled' as const,
+  peer: (request: PeerRequest) => invoke<Snapshot>('peer_action', { request }),
+  inspectExit: (deviceId: string) => invoke<ExitObservation>('peer_action', { request: { action: 'inspect_exit', deviceId } }),
+  accept: async (id: string, deviceId: string, mode: SyncMode) => (await invoke<Snapshot | null>('accept_space', { id, deviceId, mode })) ?? 'cancelled' as const,
+  setSpaceMode: (id: string, mode: SyncMode) => invoke<Snapshot>('set_space_mode', { id, mode }),
   setPaused: (id: string, paused: boolean) => invoke<Snapshot>('set_paused', { id, paused }),
   rename: (id: string, label: string) => invoke<Snapshot>('rename_space', { id, label }),
   remove: (id: string) => invoke<Snapshot>('remove_space', { id }),

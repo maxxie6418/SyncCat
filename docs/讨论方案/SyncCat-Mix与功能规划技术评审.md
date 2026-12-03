@@ -15,7 +15,7 @@
 | 30 天 / 20 版与冲突处理自动归档 | Simple 版本保留支持按文件配置两项上限，适用于远端更新或删除导致的本地替换。本机主动覆盖、冲突解决和编辑前保留需有 SyncCat 自己的安全写入流程。 |
 | Web 文件查看、轻编辑与冷备 | 服务节点首版可交付授权空间内的浏览、预览与下载；远程轻编辑及恢复覆盖有独立的鉴权、并发与数据安全成本。冷备用独立加密快照仓库，与普通同步隔离。 |
 
-**实际开发位置。** `src/` 只有目录占位和 SVG 资源，尚无应用源码、`src/VERSION` 或 `src/scripts/syncthing.lock.json`。Mix 的吞吐、资源数字、PIN、冻结、向导和切换结果使用演示数据及本地脚本。离线 Syncthing API 文档也标记版本待锁定。核对时上游发布页将 Syncthing v2.1.7 标为 Latest，可作为 M0 候选；`v2.0.7`、`41 MB`、`43.6 MB/s`、`78%` 等现有数字分别属于设计示例或演示值。详见 [Mix 原型](../界面原型-Mix完整版.html)、[TP01 功能规划讨论稿](../../todo/TP01-功能设计与规划讨论/功能规划讨论稿.md)、[架构 v2.3](../../wiki/技术架构方案v2.md)、[UI 视觉与交互规范](../../wiki/UI视觉与交互规范.md)、[本地 API 缓存说明](../../Syncthing-API-docs/README.md)和 [Syncthing 发布页](https://github.com/syncthing/syncthing/releases/tag/v2.1.7)。
+**实际开发位置。** `src/` 只有目录占位和 SVG 资源，尚无应用源码、`src/VERSION` 或 `src/scripts/syncthing.lock.json`。Mix 的吞吐、资源数字、PIN、冻结、向导和切换结果使用演示数据及本地脚本。离线 Syncthing API 文档也标记版本待锁定。核对时上游发布页将 Syncthing v2.1.7 标为 Latest，可作为 M0 候选；`v2.0.7`、`41 MB`、`43.6 MB/s`、`78%` 等现有数字分别属于设计示例或演示值。详见 [Mix 原型](../../todo/TP02-界面与视觉设计/界面原型-Mix完整版.html)、[TP01 早期功能参考](../../todo/TP01-功能设计与规划讨论/早期功能构思与原型参考.md)、[架构 v2.3](../../wiki/技术架构方案v2.md)、[UI 视觉与交互规范](../../wiki/UI视觉与交互规范.md)、[本地 API 缓存说明](../../Syncthing-API-docs/README.md)和 [Syncthing 发布页](https://github.com/syncthing/syncthing/releases/tag/v2.1.7)。
 
 以下工作量为**单一工程师等效人日的粗估**，包含功能开发和该功能的基本验证。低约 1–3 人日，中约 4–8 人日，高约 9–18 人日，专项表示估前需验证或会超出该区间。功能行共享底座和测试，整期估算见第 7 节。官方能力以具体文档、SDK 或上游实现为依据，SyncCat 界面文案和模块契约属于评审建议。
 

@@ -7,6 +7,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $sourceDir = Split-Path -Parent $PSScriptRoot
+$releaseRoot = Join-Path (Split-Path -Parent $sourceDir) 'releases'
 $frontend = Join-Path $sourceDir 'frontend'
 $agent = Join-Path $sourceDir 'agent'
 $desktop = Join-Path $sourceDir 'desktop/src-tauri'
@@ -92,7 +93,11 @@ try {
     $shell = Join-Path $metadata.target_directory "$profile/synccat$extension"
 } finally { Pop-Location }
 
-$out = (New-Item -ItemType Directory -Force (Join-Path $sourceDir "desktop/dist/$target/$profile")).FullName
+if ($IsWindows -and (Get-Item -LiteralPath $shell).VersionInfo.ProductVersion -ne $version) {
+    throw 'The desktop executable version does not match src/VERSION.'
+}
+
+$out = (New-Item -ItemType Directory -Force (Join-Path $releaseRoot "v$version/$target/$profile")).FullName
 Copy-Item -LiteralPath $shell -Destination (Join-Path $out "SyncCat$extension") -Force
 Copy-Item -LiteralPath $engine -Destination (Join-Path $out "syncthing$extension") -Force
 Copy-Item -LiteralPath $agentBinary -Destination (Join-Path $out "synccat-agent$extension") -Force

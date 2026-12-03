@@ -98,6 +98,11 @@ export function Overview({ ws, open, samples }: { ws: Workspace, open: GoToSpace
   const emptyText = spaces ? '尚无同步空间 · 点击「新建空间」选择本地目录' : !ws.desktopConnected
     ? '打开 SyncCat 桌面应用即可读取本机空间' : ws.problem ? '无法读取同步空间' : '等待读取同步空间';
 
+  async function addSpace() {
+    const result = await ws.add();
+    if (result.ok) open(result.snapshot.spaceId);
+  }
+
   function renderCard({ id, title }: typeof overviewLayout[number]['cards'][number]) {
     switch (id) {
       case 'engine':
@@ -122,7 +127,7 @@ export function Overview({ ws, open, samples }: { ws: Workspace, open: GoToSpace
     <header className="page-header"><div className="page-title-wrap"><h1>总概览</h1><Tip text="查看本机引擎、空间任务和最近一次读取的状态。" /></div>
       <div className="page-actions">
         <button className="icon-btn" aria-label="刷新" title="刷新本机状态" disabled={!ws.desktopConnected || Boolean(pending)} onClick={() => void ws.refresh()}><Icon name="refresh" /></button>
-        <button className="icon-btn primary" aria-label="新建空间" title="新建空间" disabled={!ready || Boolean(pending)} onClick={() => void ws.add()}><Icon name="plus" /></button>
+        <button className="icon-btn primary" aria-label="新建空间" title="新建空间" disabled={!ready || Boolean(pending)} onClick={() => void addSpace()}><Icon name="plus" /></button>
       </div>
     </header>
     {overviewLayout.map(row => <div key={row.row} className={`overview-row row-${row.row}`}>{row.cards.map(card => <div key={card.id} className="slot">{renderCard(card)}</div>)}</div>)}

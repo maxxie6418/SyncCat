@@ -69,6 +69,8 @@ func TestManagedEngine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// This regression still exercises the local-only M0 configuration.
+	m.nativeSync = false
 	defer m.Close()
 	if second, err := New(binary, root, "test", version); err == nil {
 		second.Close()
@@ -107,16 +109,24 @@ func TestManagedEngine(t *testing.T) {
 	if opts.GlobalAnnounceEnabled || opts.LocalAnnounceEnabled || opts.RelaysEnabled || opts.NATEnabled || len(opts.ListenAddresses) != 1 || opts.ListenAddresses[0] != "tcp://127.0.0.1:0" {
 		t.Fatalf("unexpected single-node settings: %+v", opts)
 	}
-	for i := 0; i < 2; i++ {
-		if _, err = m.Action(ctx, Request{Action: "add_space", Path: directory}); err != nil {
-			t.Fatal(err)
-		}
+	add := Request{Action: "add_space", Path: directory}
+	first, err := m.Action(ctx, add)
+	if err != nil {
+		t.Fatal(err)
 	}
-	s = m.Snapshot(ctx)
-	if len(s.Spaces) != 1 || s.Spaces[0].Label != "space" {
-		t.Fatal("space addition must be idempotent")
+	created := first.(addSpaceResult)
+	if !created.Created || created.SpaceID == "" || len(created.Spaces) != 1 || created.Spaces[0].ID != created.SpaceID {
+		t.Fatal("new space response did not identify the created space")
 	}
-	id := s.Spaces[0].ID
+	second, err := m.Action(ctx, add)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reused := second.(addSpaceResult)
+	if reused.Created || reused.SpaceID != created.SpaceID || len(reused.Spaces) != 1 || reused.Spaces[0].Label != "space" {
+		t.Fatal("duplicate selection did not identify the existing space")
+	}
+	id := reused.SpaceID
 	nested := filepath.Join(directory, "nested")
 	if err = os.Mkdir(nested, 0700); err != nil {
 		t.Fatal(err)

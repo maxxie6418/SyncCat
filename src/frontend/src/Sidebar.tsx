@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { navigation } from './layout';
 import type { Page } from './layout';
 import { engineStatus, spaceStatus } from './model';
@@ -53,11 +53,12 @@ export function Sidebar({ ws, page, navigate }: { ws: Workspace, page: Page, nav
     void ws.copyValue(fields.map(field => field.label + '：' + field.value).join('\n'), '本机身份信息');
   }
   return <aside className="sidebar">
-    <nav aria-label="主导航"><div className="nav-label">核心场景</div>
-      <div className="nav-list">{navigation.map(item => <button key={item.id} aria-current={page === item.id ? 'page' : undefined} className="nav-item" onClick={() => navigate(item.id)}>
+    <nav aria-label="主导航"><div className="nav-list">{navigation.map((item, index) => <Fragment key={item.id}>
+      {item.group !== navigation[index - 1]?.group ? <div className="nav-label">{item.group}</div> : null}
+      <button type="button" aria-current={page === item.id ? 'page' : undefined} className="nav-item" onClick={() => navigate(item.id)}>
         <span>{item.title}</span>{item.id === 'overview' ? <Badge status={navStatus} /> : null}
-      </button>)}</div>
-    </nav>
+      </button>
+    </Fragment>)}</div></nav>
     <button type="button" className="identity" ref={trigger} aria-label="本机身份详情" aria-haspopup="dialog"
       aria-controls={expanded ? 'identity-popover' : undefined} aria-expanded={expanded} disabled={!available} onClick={() => setExpanded(value => !value)}>
       <span className="identity-row"><span className="node-name"><i className={`indicator tone-${status.tone}`} />{snapshot?.deviceName || '本机节点'}</span>

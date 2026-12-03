@@ -1,0 +1,48 @@
+.app-modal {
+  width: min(420px, calc(100% - 32px));
+  height: min(270px, calc(100dvh - 24px));
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  overflow: hidden;
+  color: var(--text-primary);
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-float);
+}
+.app-modal[data-size='medium'] {
+  width: min(580px, calc(100% - 32px));
+  height: min(420px, calc(100dvh - 24px));
+}
+.app-modal::backdrop { background: rgb(15 23 42 / 30%); }
+.app-modal-frame { height: 100%; display: grid; grid-template-rows: 52px minmax(0, 1fr) 56px; }
+.app-modal-frame > :is(header, footer) { display: flex; align-items: center; gap: 8px; padding-inline: 16px; }
+.app-modal-frame > header { border-bottom: 1px solid var(--border); }
+.app-modal-frame h2 { font-size: 14px; font-weight: 650; }
+.app-modal-frame > footer { justify-content: flex-end; border-top: 1px solid var(--border); }
+.app-modal-body {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  overflow: auto;
+  padding: 16px;
+  overflow-wrap: anywhere;
+}
+.app-modal-field { display: grid; gap: 6px; min-width: 0; font-size: 12px; font-weight: 600; }
+.app-modal-field :is(input, select) {
+  width: 100%;
+  min-width: 0;
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-sidebar);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 400;
+}
+.app-modal-field :is(input, select):focus { border-color: var(--brand); }
+.app-modal-problem { padding: 7px 10px; border-radius: var(--radius-sm); background: var(--red-soft); color: var(--red); font-size: 12px; }
+.app-modal .btn.confirm-danger { color: var(--bg-card); background: var(--red); border-color: var(--red); }
+.app-modal .btn.confirm-danger:hover:enabled { color: var(--red); background: var(--red-soft); }

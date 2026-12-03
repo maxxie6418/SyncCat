@@ -1,0 +1,147 @@
+package syncthing
+
+import (
+	"context"
+	"errors"
+	"net/url"
+	"sort"
+	"strings"
+	"unicode"
+)
+
+type Device struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Paused    bool   `json:"paused"`
+	Connected *bool  `json:"connected,omitempty"`
+	Path      string `json:"path,omitempty"`
+	Address   string `json:"address,omitempty"`
+}
+
+type deviceConfig struct {
+	ID             string          `json:"deviceID"`
+	Name           string          `json:"name"`
+	Paused         bool            `json:"paused"`
+	IgnoredFolders []ignoredFolder `json:"ignoredFolders"`
+}
+
+type ignoredFolder struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+	Time  string `json:"time"`
+}
+
+type pendingDevice struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+func normalizeDeviceID(value string) (string, error) {
+	id := strings.Map(func(r rune) rune {
+		if r == '-' || unicode.IsSpace(r) {
+			return -1
+		}
+		return unicode.ToUpper(r)
+	}, value)
+	if len(id) != 56 || strings.IndexFunc(id, func(r rune) bool {
+		return (r < 'A' || r > 'Z') && (r < '2' || r > '7')
+	}) >= 0 {
+		return "", errors.New("请输入完整的 Syncthing Device ID。")
+	}
+	parts := make([]string, 0, 8)
+	for i := 0; i < len(id); i += 7 {
+		parts = append(parts, id[i:i+7])
+	}
+	return strings.Join(parts, "-"), nil
+}
+
+func (m *Manager) devices(ctx context.Context) ([]deviceConfig, error) {
+	var devices []deviceConfig
+	err := m.rest(ctx, "GET", "config/devices", nil, &devices)
+	return devices, err
+}
+
+func (m *Manager) peerID(value string) (string, error) {
+	id, err := normalizeDeviceID(value)
+	if err != nil {
+		return "", err
+	}
+	if id == m.device {
+		return "", errors.New("请选择本机以外的设备。")
+	}
+	return id, nil
+}
+
+var errDeviceAbsent = errors.New("该设备尚未添加，请先配对。")
+
+func (m *Manager) deviceConfig(ctx context.Context, id string) (deviceConfig, error) {
+	devices, err := m.devices(ctx)
+	if err != nil {
+		return deviceConfig{}, err
+	}
+	for _, device := range devices {
+		if device.ID == id {
+			return device, nil
+		}
+	}
+	return deviceConfig{}, errDeviceAbsent
+}
+
+func (m *Manager) changeDevice(ctx context.Context, req Request, id string) error {
+	device, err := m.deviceConfig(ctx, id)
+	if err != nil && !errors.Is(err, errDeviceAbsent) {
+		return err
+	}
+	if req.Action == "add_device" {
+		if err == nil {
+			return nil
+		}
+		name := strings.TrimSpace(req.Label)
+		if len([]rune(name)) > 80 || strings.IndexFunc(name, unicode.IsControl) >= 0 {
+			return errors.New("请输入有效的单行设备名称。")
+		}
+		var cfg map[string]any
+		if err := m.rest(ctx, "GET", "config/defaults/device", nil, &cfg); err != nil {
+			return err
+		}
+		cfg["deviceID"], cfg["name"], cfg["paused"] = id, name, false
+		cfg["addresses"], cfg["autoAcceptFolders"], cfg["introducer"] = []string{"dynamic"}, false, false
+		cfg["ignoredFolders"] = nil
+		return m.rest(ctx, "POST", "config/devices", cfg, nil)
+	}
+	if req.Action == "remove_device" && errors.Is(err, errDeviceAbsent) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	endpoint := "config/devices/" + url.PathEscape(device.ID)
+	if req.Action == "remove_device" {
+		if err := m.rest(ctx, "DELETE", endpoint, nil, nil); err != nil {
+			return err
+		}
+		for key := range m.peerProgress {
+			if key.device == device.ID {
+				delete(m.peerProgress, key)
+			}
+		}
+		return nil
+	}
+	if req.Paused == nil {
+		return errors.New("缺少设备暂停状态。")
+	}
+	return m.rest(ctx, "PATCH", endpoint, map[string]bool{"paused": *req.Paused}, nil)
+}
+
+func (m *Manager) pendingDevices(ctx context.Context) ([]pendingDevice, error) {
+	var raw map[string]struct{ Name string }
+	if err := m.rest(ctx, "GET", "cluster/pending/devices", nil, &raw); err != nil {
+		return nil, err
+	}
+	out := make([]pendingDevice, 0, len(raw))
+	for id, device := range raw {
+		out = append(out, pendingDevice{ID: id, Name: device.Name})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out, nil
+}

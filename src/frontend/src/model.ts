@@ -3,10 +3,65 @@ export interface Space {
   label: string;
   path: string;
   paused: boolean;
+  type?: SyncMode | 'receiveencrypted';
   state: string;
   issue?: string;
   localFiles?: number;
   localBytes?: number;
+  peers?: PeerProgress[];
+}
+
+export type SyncMode = 'sendreceive' | 'sendonly' | 'receiveonly';
+
+export const syncModeLabels: Record<SyncMode, string> = {
+  sendreceive: '双向同步',
+  sendonly: '只发送',
+  receiveonly: '只接收',
+};
+
+export interface Device {
+  id: string;
+  name: string;
+  paused: boolean;
+  connected?: boolean;
+  path?: 'tcp' | 'quic' | 'relay';
+  address?: string;
+}
+
+export interface ExitObservation {
+  channel: 'tcp' | 'quic' | 'relay' | '';
+  target: string;
+  targetIp?: string;
+  executable: string;
+  pid: number;
+  observedAt: string;
+  tcpSocketMatched: boolean;
+  proxySocketMatched?: boolean;
+  routeInterface?: string;
+  systemProxy?: boolean;
+  explicitProxy?: string;
+  exit: 'unknown' | 'explicit-proxy' | 'loopback';
+}
+
+export interface PendingDevice {
+  id: string;
+  name: string;
+}
+
+export interface Invitation {
+  folderId: string;
+  deviceId: string;
+  label: string;
+  encrypted?: boolean;
+}
+
+export interface PeerProgress {
+  deviceId: string;
+  state: 'unknown' | 'valid' | 'paused' | 'notSharing';
+  completion?: number;
+  needItems?: number;
+  observedAt?: string;
+  stale?: boolean;
 }
 
 export interface Snapshot {
@@ -23,12 +78,45 @@ export interface Snapshot {
   observedAt: string;
   error: string;
   spaces: Space[];
+  devices?: Device[] | null;
+  pendingDevices?: PendingDevice[] | null;
+  invitations?: Invitation[] | null;
+}
+
+export interface AddSpaceResult extends Snapshot {
+  spaceId: string;
+  created: boolean;
+}
+
+export interface TailnetStatus {
+  enabled: boolean;
+  state: 'off' | 'starting' | 'needsLogin' | 'needsApproval' | 'connected' | 'expired' | 'unavailable';
+  authorizationReady?: boolean;
+  node?: string;
+  address?: string;
+  problem?: string;
 }
 
 export type Tone = 'neutral' | 'good' | 'active' | 'warning' | 'error';
 export interface Status {
   label: string;
   tone: Tone;
+}
+
+export function deviceStatus(device: Device): Status {
+  if (device.paused) return { label: '已暂停', tone: 'warning' };
+  if (device.connected === true) return { label: '已连接', tone: 'good' };
+  if (device.connected === false) return { label: '等待连接', tone: 'neutral' };
+  return { label: '连接状态未知', tone: 'neutral' };
+}
+
+export function nativePathLabel(path?: Device['path']) {
+  switch (path) {
+    case 'tcp': return 'TCP 直连';
+    case 'quic': return 'QUIC 直连';
+    case 'relay': return 'Syncthing 中继';
+    default: return '未知';
+  }
 }
 
 export function engineStatus(snapshot: Snapshot | null, readError: string, desktop: boolean): Status {
