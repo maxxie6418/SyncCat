@@ -49,6 +49,7 @@ COPY VERSION ./VERSION
 COPY agent/go.mod agent/go.sum ./agent/
 COPY agent/cmd/synccat-server ./agent/cmd/synccat-server
 COPY agent/internal/observe ./agent/internal/observe
+COPY agent/internal/shareinvite ./agent/internal/shareinvite
 COPY agent/internal/syncthing ./agent/internal/syncthing
 COPY agent/internal/webadmin ./agent/internal/webadmin
 WORKDIR /src/agent

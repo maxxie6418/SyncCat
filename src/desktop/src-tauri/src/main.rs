@@ -11,8 +11,9 @@ use std::{path::PathBuf, sync::Mutex};
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Manager, RunEvent, State, WebviewWindow, WebviewWindowBuilder,
+    AppHandle, Emitter, Manager, RunEvent, State, WebviewWindow, WebviewWindowBuilder,
 };
+use tauri_plugin_deep_link::DeepLinkExt;
 
 type CommandResult = Result<Value, String>;
 
@@ -107,6 +108,65 @@ enum PeerRequest {
 #[tauri::command]
 async fn peer_action(request: PeerRequest, backend: State<'_, Backend>) -> CommandResult {
     backend.request(json!(request)).await
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(tag = "action", rename_all = "snake_case", rename_all_fields = "camelCase")]
+enum LinkInviteRequest {
+    Create { folder_id: String, mode: String, password: String },
+    Revoke { folder_id: String },
+    Inspect { link: String },
+    Join { link: String, password: String },
+}
+
+#[tauri::command]
+async fn link_invite(
+    request: LinkInviteRequest,
+    window: WebviewWindow,
+    backend: State<'_, Backend>,
+) -> CommandResult {
+    let mut payload = json!({"action":"link_invite","invite":request});
+    if matches!(request, LinkInviteRequest::Join { .. }) {
+        let picked = rfd::AsyncFileDialog::new()
+            .set_parent(&window)
+            .set_title("选择空文件夹或新建文件夹以加入同步空间")
+            .pick_folder()
+            .await;
+        let Some(folder) = picked else {
+            return Ok(Value::Null);
+        };
+        let path = folder.path().to_str().ok_or("目录路径无法表示为 UTF-8")?;
+        payload["path"] = json!(path);
+    }
+    backend.request(payload).await
+}
+
+#[derive(Default)]
+struct InviteLink(Mutex<Option<String>>);
+
+fn open_invite_links(app: &AppHandle, urls: Vec<tauri::Url>) {
+    let Some(link) = urls.into_iter().find(|url| {
+        let code = url.path().strip_prefix('/').unwrap_or_default();
+        url.scheme() == "synccat"
+            && url.host_str() == Some("join")
+            && url.username().is_empty()
+            && url.password().is_none()
+            && url.port().is_none()
+            && url.query().is_none()
+            && url.fragment().is_none()
+            && !code.is_empty()
+            && code.len() <= 8192
+            && code.bytes().all(|ch| ch.is_ascii_alphanumeric() || ch == b'-' || ch == b'_')
+    }) else { return };
+    if let Ok(mut pending) = app.state::<InviteLink>().0.lock() {
+        *pending = Some(link.to_string());
+    }
+    let _ = app.emit_to("main", "invite-open", ());
+}
+
+#[tauri::command]
+fn take_invite_link(state: State<'_, InviteLink>) -> Option<String> {
+    state.0.lock().ok().and_then(|mut link| link.take())
 }
 
 #[tauri::command]
@@ -214,7 +274,9 @@ fn main() {
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             reopen_window(app)
         }))
+        .plugin(tauri_plugin_deep_link::init())
         .manage(Mutex::new(()))
+        .manage(InviteLink::default())
         .invoke_handler(tauri::generate_handler![
             snapshot,
             tailnet_status,
@@ -223,6 +285,8 @@ fn main() {
             authorize_tailnet,
             add_space,
             peer_action,
+            link_invite,
+            take_invite_link,
             observation::observation_query,
             observation::observation_change,
             observation::observation_export,
@@ -249,6 +313,14 @@ fn main() {
             };
             app.manage(update::Updater::new(&bin_dir, &data_dir));
             app.manage(Backend::new(bin_dir, data_dir));
+            if let Some(urls) = app.deep_link().get_current()? {
+                open_invite_links(app.handle(), urls);
+            }
+            let link_window = app.handle().clone();
+            app.deep_link().on_open_url(move |event| {
+                open_invite_links(&link_window, event.urls());
+                reopen_window(&link_window);
+            });
             let show = MenuItem::with_id(app, "open", "打开 SyncCat", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "exit", "退出 SyncCat", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&show, &quit])?;

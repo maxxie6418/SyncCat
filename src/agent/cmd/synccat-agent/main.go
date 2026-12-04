@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/netip"
 	"os"
 	"os/signal"
 	"runtime/debug"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"synccat/agent/internal/observe"
+	"synccat/agent/internal/shareinvite"
 	"synccat/agent/internal/syncthing"
 	"synccat/agent/internal/tailnet"
 )
@@ -30,10 +32,11 @@ type response struct {
 
 type request struct {
 	syncthing.Request
-	Enabled *bool         `json:"enabled"`
-	Node    string        `json:"node"`
-	Route   string        `json:"route"`
-	Query   observe.Query `json:"query"`
+	Invite  *shareinvite.Request `json:"invite"`
+	Enabled *bool                `json:"enabled"`
+	Node    string               `json:"node"`
+	Route   string               `json:"route"`
+	Query   observe.Query        `json:"query"`
 }
 
 func execute(ctx context.Context, manager *syncthing.Manager, network *tailnet.Manager, observation *observe.Service, req request) (any, error) {
@@ -161,6 +164,13 @@ func run(ctx context.Context, manager *syncthing.Manager, network *tailnet.Manag
 	_ = manager.Start(ctx)
 	network.Restore()
 	manager.SetTailnetPathProbe(network.HasBridgeSession)
+	invites := shareinvite.New(manager, make(chan struct{}, 1), "", "", shareinvite.Tailnet{
+		Listen: network.ListenInvite, Dialer: network.InviteDialer,
+		Bind: func(ctx context.Context, m *syncthing.Manager, device string, address netip.Addr, added bool) error {
+			return network.BindInvite(ctx, m, device, address, added)
+		},
+	})
+	defer invites.Close()
 	maintenance := time.NewTicker(2500 * time.Millisecond)
 	defer maintenance.Stop()
 	sampling := time.NewTicker(time.Second)
@@ -178,10 +188,16 @@ func run(ctx context.Context, manager *syncthing.Manager, network *tailnet.Manag
 			return
 		case <-maintenance.C:
 			maintenanceCtx, done := context.WithTimeout(ctx, 2*time.Second)
-			network.MaintainRoutes(maintenanceCtx, manager)
+			_ = invites.Local(maintenanceCtx, func() error {
+				network.MaintainRoutes(maintenanceCtx, manager)
+				return nil
+			})
 			done()
 		case tick := <-sampling.C:
-			observation.Tick(ctx, tick, func() observe.Source { return captureObservation(manager, network) })
+			_ = invites.Local(ctx, func() error {
+				observation.Tick(ctx, tick, func() observe.Source { return captureObservation(manager, network) })
+				return nil
+			})
 		case reply := <-queries:
 			readingHistory = false
 			if enc.Encode(reply) != nil {
@@ -207,19 +223,32 @@ func run(ctx context.Context, manager *syncthing.Manager, network *tailnet.Manag
 				}(req.Query)
 				continue
 			} else {
-				data, err := execute(ctx, manager, network, observation, req)
+				var data any
+				var err error
+				if req.Action == "link_invite" && req.Invite != nil {
+					inviteCtx, stop := context.WithTimeout(ctx, 12*time.Second)
+					req.Invite.Path = req.Path
+					data, err = invites.Command(inviteCtx, *req.Invite)
+					stop()
+				} else {
+					err = invites.Local(ctx, func() error {
+						value, failure := execute(ctx, manager, network, observation, req)
+						if snapshot, ok := value.(syncthing.Snapshot); ok {
+							view := observation.Status(time.Now())
+							snapshot.Observation = &view
+							for i := range snapshot.Devices {
+								snapshot.Devices[i].SelectedRoute = network.SelectedRoute(snapshot.Devices[i].ID)
+							}
+							value = snapshot
+						}
+						data = value
+						return failure
+					})
+				}
 				if err != nil {
 					result.Error = err.Error()
 				} else {
 					result.OK = true
-					if snapshot, ok := data.(syncthing.Snapshot); ok {
-						view := observation.Status(time.Now())
-						snapshot.Observation = &view
-						for i := range snapshot.Devices {
-							snapshot.Devices[i].SelectedRoute = network.SelectedRoute(snapshot.Devices[i].ID)
-						}
-						data = snapshot
-					}
 					result.Data = data
 				}
 			}

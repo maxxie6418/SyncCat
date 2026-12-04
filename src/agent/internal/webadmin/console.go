@@ -9,11 +9,13 @@ import (
 	"time"
 
 	"synccat/agent/internal/observe"
+	"synccat/agent/internal/shareinvite"
 	"synccat/agent/internal/syncthing"
 )
 
 // Console connects the authenticated browser to the service node's business operations.
 type Console struct {
+	Invites     *shareinvite.Service
 	Manager     *syncthing.Manager
 	Observation *observe.Service
 	Activity    *Activity
@@ -27,6 +29,7 @@ func (a *webAdmin) consoleHandler(c *Console) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/console/workspace", c.workspace)
 	mux.HandleFunc("POST /api/console/workspace", c.workspaceAction)
+	mux.HandleFunc("POST /api/console/invites", c.linkInvite)
 	mux.HandleFunc("POST /api/console/diagnostics/query", c.observationQuery)
 	mux.HandleFunc("POST /api/console/diagnostics/session", c.observationSession)
 	mux.HandleFunc("POST /api/console/verify", a.verify)
@@ -178,6 +181,25 @@ func (c *Console) decorate(snapshot syncthing.Snapshot) syncthing.Snapshot {
 
 func (c *Console) workspace(w http.ResponseWriter, r *http.Request) {
 	c.withManager(w, r, func(ctx context.Context) { writeJSON(w, http.StatusOK, c.snapshot(ctx)) })
+}
+
+func (c *Console) linkInvite(w http.ResponseWriter, r *http.Request) {
+	if c.Invites == nil {
+		consoleError(w, http.StatusServiceUnavailable, errors.New("链接邀请当前不可用。"))
+		return
+	}
+	var request shareinvite.Request
+	if !readJSON(w, r, &request) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
+	defer cancel()
+	result, err := c.Invites.Command(ctx, request)
+	if err != nil {
+		consoleError(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
 }
 
 func (c *Console) workspaceAction(w http.ResponseWriter, r *http.Request) {

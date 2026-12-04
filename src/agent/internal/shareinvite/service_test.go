@@ -1,0 +1,171 @@
+package shareinvite
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"errors"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"synccat/agent/internal/syncthing"
+)
+
+func TestInvitePasswordAndExpiry(t *testing.T) {
+	now := time.Now()
+	s := New(nil, make(chan struct{}, 1), "", "", Tailnet{})
+	s.now = func() time.Time { return now }
+	token := sha256.Sum256([]byte("fixture"))
+	salt := []byte("fixture salt")
+	hash, err := passwordHash("1273", salt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.links[token] = &record{info: Info{Expires: now.Add(lifetime)}, salt: salt, password: hash}
+	for i := 0; i < 5; i++ {
+		if _, err := s.redeem(t.Context(), token, "inspect", claim{Password: "1111"}, netip.Addr{}); !errors.Is(err, errPassword) {
+			t.Fatalf("incorrect password accepted: %v", err)
+		}
+	}
+	if _, err := s.redeem(t.Context(), token, "inspect", claim{Password: "1273"}, netip.Addr{}); !errors.Is(err, errLimited) {
+		t.Fatalf("password limit missing: %v", err)
+	}
+	now = now.Add(time.Minute)
+	if _, err := s.redeem(t.Context(), token, "inspect", claim{Password: "1273"}, netip.Addr{}); err != nil {
+		t.Fatalf("password still refused after the lock expired: %v", err)
+	}
+	now = now.Add(lifetime)
+	if _, err := s.redeem(t.Context(), token, "inspect", claim{}, netip.Addr{}); !errors.Is(err, errExpired) {
+		t.Fatalf("expired invitation accepted: %v", err)
+	}
+}
+
+func waitFor(t *testing.T, description string, predicate func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(28 * time.Second)
+	for time.Now().Before(deadline) {
+		if predicate() {
+			return
+		}
+		time.Sleep(140 * time.Millisecond)
+	}
+	t.Fatal(description)
+}
+
+func testNode(t *testing.T, binary string) (*syncthing.Manager, *Service) {
+	t.Helper()
+	node, err := syncthing.New(binary, t.TempDir(), "test", os.Getenv("SYNCCAT_TEST_ENGINE_VERSION"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(node.Close)
+	if err := node.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	service := New(node, make(chan struct{}, 1), "", "", Tailnet{})
+	t.Cleanup(service.Close)
+	waitFor(t, "engine startup", func() bool { return node.Snapshot(t.Context()).State == "ready" })
+	return node, service
+}
+
+func TestInviteJoinsAnUnpairedDeviceAndSyncs(t *testing.T) {
+	binary := os.Getenv("SYNCCAT_TEST_ENGINE")
+	if binary == "" {
+		t.Skip("set SYNCCAT_TEST_ENGINE and SYNCCAT_TEST_ENGINE_VERSION for real synchronization")
+	}
+	ctx := t.Context()
+	source, sender := testNode(t, binary)
+	receiver, receiving := testNode(t, binary)
+	sourceDirectory, receiveDirectory := t.TempDir(), t.TempDir()
+	added, err := source.Action(ctx, syncthing.Request{Action: "add_space", Path: sourceDirectory})
+	if err != nil {
+		t.Fatal(err)
+	}
+	folder := added.(syncthing.AddSpaceResult).SpaceID
+	create := Request{Action: "create", FolderID: folder, Mode: "sendreceive", Password: "1792"}
+	first, err := sender.create(ctx, create)
+	if err != nil {
+		if err.Error() == "当前没有可用于邀请的局域网或 Tailnet 地址。" {
+			t.Skip(err)
+		}
+		t.Fatal(err)
+	}
+	if _, err := sender.Command(ctx, Request{Action: "revoke", FolderID: folder}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := receiving.Command(ctx, Request{Action: "inspect", Link: first.Link}); !errors.Is(err, errExpired) {
+		t.Fatalf("revoked invite returned %v", err)
+	}
+	published, err := sender.create(ctx, create)
+	if err != nil {
+		t.Fatal(err)
+	}
+	remote, err := receiving.remote(ctx, published.Link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(source.Snapshot(ctx).Devices) != 0 || len(receiver.Snapshot(ctx).Devices) != 0 {
+		t.Fatal("expected two unpaired devices")
+	}
+	if _, err := receiving.Command(ctx, Request{Action: "inspect", Link: published.Link, Password: "1111"}); !errors.Is(err, errPassword) {
+		t.Fatalf("invalid PIN returned %v", err)
+	}
+	receiverID, pair, err := receiver.InviteIdentity(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	forged := claim{Device: receiverID, Certificate: pair.Certificate[0], Token: base64.RawURLEncoding.EncodeToString(make([]byte, 32))}
+	if err := forged.sign(remote.link.Issuer, pair); err != nil {
+		t.Fatal(err)
+	}
+	forged.Token = remote.link.Token
+	digest, _ := decodeToken(remote.link.Token)
+	if _, err := sender.redeem(ctx, digest, "claim", forged, netip.Addr{}); !errors.Is(err, errProof) {
+		t.Fatalf("proof for another link returned %v", err)
+	}
+	join := Request{Action: "join", Link: published.Link, Password: "1792", Path: receiveDirectory}
+	for range 2 {
+		if id, err := receiving.join(ctx, join); err != nil || id != folder {
+			t.Fatalf("joining or retrying failed: %s %v", id, err)
+		}
+	}
+	receiverAction := func(req syncthing.Request) {
+		t.Helper()
+		if err := receiving.Local(ctx, func() error {
+			_, err := receiver.Action(ctx, req)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sourceAction := func(req syncthing.Request) {
+		t.Helper()
+		if err := sender.Local(ctx, func() error {
+			_, err := source.Action(ctx, req)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	passFile(t, ctx, sourceDirectory, receiveDirectory, "from-source.txt", func() {
+		sourceAction(syncthing.Request{Action: "scan", ID: folder})
+	})
+	passFile(t, ctx, receiveDirectory, sourceDirectory, "from-receiver.txt", func() {
+		receiverAction(syncthing.Request{Action: "scan", ID: folder})
+	})
+}
+
+func passFile(t *testing.T, ctx context.Context, from, to, name string, scan func()) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(from, name), []byte(name), 0600); err != nil {
+		t.Fatal(err)
+	}
+	scan()
+	waitFor(t, "file did not arrive: "+name, func() bool {
+		file, _ := os.ReadFile(filepath.Join(to, name))
+		return ctx.Err() == nil && string(file) == name
+	})
+}

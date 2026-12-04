@@ -109,7 +109,7 @@ function Details({ space, ws, change, openBrowser }: { space: Space; ws: Workspa
   </section>;
 }
 
-export function SpacesView({ ws, selectedId, onSelect, focusInvitations, startCreating, openBrowser }: Props) {
+export function SpacesView({ ws, selectedId, onSelect, focusInvitations, startCreating, openBrowser, onJoinLink }: Props & { onJoinLink: () => void }) {
   const selectedEntry = useRef<HTMLButtonElement>(null);
   const [query, setQuery] = useState('');
   const [change, setChange] = useState<Change | null>(null);
@@ -168,6 +168,7 @@ export function SpacesView({ ws, selectedId, onSelect, focusInvitations, startCr
           <button className="btn primary sp-square" title="新建同步空间" aria-label="新建同步空间" disabled={inactive || !ready} onClick={() => setCreating(true)}><Icon name="plus" /></button>
         </div></div>
         <label className="sp-search"><Icon name="search" /><input type="search" aria-label="搜索空间名称或路径" placeholder="搜索空间名称或路径…" value={query} onChange={e => setQuery(e.currentTarget.value)} /></label>
+        <button type="button" className="btn" disabled={inactive || !ready} onClick={onJoinLink}>通过链接加入</button>
       </div>
       <div className="sp-list">
         {visible.map(item => <button key={item.id} type="button" className="sp-entry" ref={selected?.id === item.id ? selectedEntry : undefined} aria-current={selected?.id === item.id ? 'true' : undefined} onClick={() => onSelect(item.id)}>

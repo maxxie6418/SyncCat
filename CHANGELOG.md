@@ -4,6 +4,7 @@
 # 规则：每次升级锁定的官方 Syncthing 版本时，在对应位置上方新增一个 "## 官方引擎：Syncthing vX.Y.Z" 小标题
 
 ## 官方引擎：Syncthing v2.1.7
+[v0.7.0] 2026-12-05 - [分享] 桌面与 Docker 支持通过链接加入空间
 [v0.6.0] 2026-12-04 - [发布] Windows 与 Docker 同源构建和发版
 [v0.5.0-alpha.9] 2026-12-04 - [Docker] 接入 HomeLab Web 管理工作台
 [v0.5.0-alpha.8] 2026-12-04 - [Docker] 支持六位激活码首次设置管理员

@@ -106,32 +106,15 @@ func (m *Manager) acceptInvitation(ctx context.Context, req Request, device devi
 	if !supportedMode(mode) {
 		return errSpaceMode
 	}
-	path, err := m.allowedDir(req.Path)
+	path, existing, err := m.invitationDestination(ctx, req, device.ID)
 	if err != nil {
 		return err
 	}
-	spaces, err := m.spaces(ctx, false)
-	if err != nil {
-		return err
-	}
-	for _, space := range spaces {
-		existing := spaceDirectory(space)
-		if space.ID == req.ID {
-			if containsDir(path, existing) && containsDir(existing, path) &&
-				slices.Contains(space.Members, folderMember{DeviceID: device.ID}) {
-				if req.Mode != "" && space.Mode != mode {
-					return errors.New("此空间已登记其他同步模式，请查看现有空间设置。")
-				}
-				if space.MarkerName == pendingMarker {
-					return m.finishMarker(ctx, &space)
-				}
-				return nil
-			}
-			return errors.New("该 Folder ID 已用于其他空间或共享关系。")
+	if existing != nil {
+		if existing.MarkerName == pendingMarker {
+			return m.finishMarker(ctx, existing)
 		}
-		if overlap(path, existing) {
-			return errors.New("目录与已配置的同步空间重叠。")
-		}
+		return nil
 	}
 	connections, err := m.engineAPI.connections(ctx)
 	if err != nil {
@@ -147,6 +130,41 @@ func (m *Manager) acceptInvitation(ctx context.Context, req Request, device devi
 	if offer.Encrypted {
 		return errors.New("此邀请要求加密接收，当前版本支持双向同步空间。")
 	}
+	if err := m.checkEmptyInvitationDirectory(path, req.Path); err != nil {
+		return err
+	}
+	return m.registerFolder(ctx, offer.FolderID, path, offer.Label, mode, []folderMember{{DeviceID: m.device}, {DeviceID: device.ID}})
+}
+
+func (m *Manager) invitationDestination(ctx context.Context, req Request, peer string) (string, *Space, error) {
+	path, err := m.allowedDir(req.Path)
+	if err != nil {
+		return "", nil, err
+	}
+	spaces, err := m.spaces(ctx, false)
+	if err != nil {
+		return "", nil, err
+	}
+	for _, space := range spaces {
+		existing := spaceDirectory(space)
+		if space.ID == req.ID {
+			if containsDir(path, existing) && containsDir(existing, path) &&
+				slices.Contains(space.Members, folderMember{DeviceID: peer}) {
+				if req.Mode != "" && space.Mode != req.Mode {
+					return "", nil, errors.New("此空间已登记其他同步模式，请查看现有空间设置。")
+				}
+				return path, &space, nil
+			}
+			return "", nil, errors.New("该 Folder ID 已用于其他空间或共享关系。")
+		}
+		if overlap(path, existing) {
+			return "", nil, errors.New("目录与已配置的同步空间重叠。")
+		}
+	}
+	return path, nil, nil
+}
+
+func (m *Manager) checkEmptyInvitationDirectory(path, input string) error {
 	dir, err := os.Open(path)
 	if err != nil {
 		return errors.New("无法读取接收目录，请重新选择。")
@@ -156,11 +174,11 @@ func (m *Manager) acceptInvitation(ctx context.Context, req Request, device devi
 	if readErr != io.EOF {
 		return errors.New("首次接收请选择空文件夹或新建文件夹。")
 	}
-	checkedPath, err := m.allowedDir(req.Path)
+	checkedPath, err := m.allowedDir(input)
 	if err != nil || !containsDir(checkedPath, path) || !containsDir(path, checkedPath) {
 		return errors.New("接收目录的位置发生变化，请重新选择。")
 	}
-	return m.registerFolder(ctx, offer.FolderID, path, offer.Label, mode, []folderMember{{DeviceID: m.device}, {DeviceID: device.ID}})
+	return nil
 }
 
 func (m *Manager) rejectInvitation(ctx context.Context, id string, device deviceConfig) error {

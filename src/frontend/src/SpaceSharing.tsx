@@ -4,6 +4,7 @@ import { deviceStatus, nativePathLabel } from './model';
 import type { Device, PeerProgress, Space } from './model';
 import { PeerConfirm } from './PeerConfirm';
 import { Modal } from './Modal';
+import { SendLinkInvite } from './LinkInvites';
 import { SyncModeSelect } from './SyncModeSettings';
 import type { Invitation, SyncMode } from './model';
 import { Badge, Card, DisabledAction, Icon, Placeholder } from './ui';
@@ -59,7 +60,10 @@ export function SpaceSharing({ space, ws }: { space: Space; ws: Workspace }) {
   }
 
   return <Card title="同步信息" tip="查看关联设备的分享状态、当前路径和同步进度。"
-    action={<button type="button" className="btn" disabled={disabled || !available.length} onClick={() => setInviting(true)}>邀请设备</button>}>
+    action={<div className="sp-tools">
+      <button type="button" className="btn" disabled={disabled || !available.length} onClick={() => setInviting(true)}>邀请设备</button>
+      <SendLinkInvite ws={ws} folderId={space.id} disabled={disabled} />
+    </div>}>
     {peers.length ? <ul className="peer-rows">
       {peers.map(peer => {
         const device = devices.get(peer.deviceId);

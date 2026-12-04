@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"synccat/agent/internal/observe"
+	"synccat/agent/internal/shareinvite"
 	"synccat/agent/internal/syncthing"
 	"synccat/agent/internal/webadmin"
 )
@@ -101,6 +102,8 @@ func serve(args []string) error {
 		observation := observe.New(*state, os.Getenv("SYNCCAT_OBSERVATION_OFF") == "1")
 		defer observation.Close()
 		console = &webadmin.Console{Manager: manager, Observation: observation, Spaces: *spaces, State: *state, Gate: gate}
+		console.Invites = shareinvite.New(manager, gate, os.Getenv("SYNCCAT_WEB_ORIGIN"), *spaces, shareinvite.Tailnet{})
+		defer console.Invites.Close()
 		activity, activityErr := webadmin.OpenActivity(*state)
 		if activityErr != nil {
 			log.Print("文件活动数据库初始化失败。")

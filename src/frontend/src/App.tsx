@@ -1,4 +1,5 @@
-import { useLayoutEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useState } from 'react';
+import { listen } from '@tauri-apps/api/event';
 import type { ReactNode } from 'react';
 import { WindowChrome } from './WindowChrome';
 import type { Page } from './layout';
@@ -13,13 +14,17 @@ import { BrowserView } from './BrowserView';
 import { SettingsView } from './SettingsView';
 import type { Theme } from './SettingsView';
 import { useWorkspace } from './useWorkspace';
+import { desktop } from './runtime';
+import { JoinLinkInvite } from './LinkInvites';
 import { FilesPage } from './web/FilesPage';
 import { ActivityPage } from './web/ActivityPage';
 import { RecoveryPage } from './web/RecoveryPage';
 import { BackupPage, ExtensionsPage } from './web/BackupPage';
 
-export function App({ web = false, toolbar }: { web?: boolean; toolbar?: ReactNode }) {
-  const [page, setPage] = useState<Page>('overview');
+export function App({ web = false, toolbar, initialInvite }: { web?: boolean; toolbar?: ReactNode; initialInvite?: string }) {
+  const [page, setPage] = useState<Page>(initialInvite ? 'spaces' : 'overview');
+  const [invite, setInvite] = useState<string | null>(initialInvite ?? null);
+  const [inviteRevision, setInviteRevision] = useState(0);
   const [selected, setSelected] = useState<string | null>(null);
   const [destination, setDestination] = useState<{ invites?: boolean; create?: boolean; pairing?: boolean; exitDevice?: string; queue?: boolean }>({});
   const [theme, setTheme] = useState<Theme>(() => {
@@ -33,6 +38,26 @@ export function App({ web = false, toolbar }: { web?: boolean; toolbar?: ReactNo
   const { snapshot, pending, desktopConnected } = data;
   const samples = useTrafficHistory(snapshot);
   const unavailable = snapshot?.engineState === 'unavailable';
+
+  useEffect(() => {
+    if (web || !desktopConnected) return;
+    let active = true;
+    async function takeLink() {
+      try {
+        const link = await desktop.takeInviteLink();
+        if (!active || !link) return;
+        setInvite(link);
+        setInviteRevision(current => current + 1);
+        setPage('spaces');
+      } catch { /* The clipboard import still works without event delivery. */ }
+    }
+    const listening = listen('invite-open', () => void takeLink());
+    void listening.then(takeLink, takeLink);
+    return () => {
+      active = false;
+      void listening.then(unlisten => unlisten(), () => {});
+    };
+  }, [desktopConnected, web]);
 
   useLayoutEffect(() => {
     const dark = window.matchMedia('(prefers-color-scheme: dark)');
@@ -68,6 +93,7 @@ export function App({ web = false, toolbar }: { web?: boolean; toolbar?: ReactNo
       showPairing={() => showDevices({ pairing: true })} samples={samples}
       showQueue={web ? () => { setDestination({ queue: true }); setPage('activity'); } : undefined} />,
     spaces: <SpacesView ws={data} selectedId={selected} onSelect={setSelected} focusInvitations={destination.invites} startCreating={destination.create}
+      onJoinLink={() => { setInvite(''); setInviteRevision(current => current + 1); }}
       openBrowser={id => { setSelected(id); navigate('browser'); }} />,
     network: <NetworkView ws={data} samples={samples} openExit={id => showDevices({ exitDevice: id })} />,
     browser: web ? <FilesPage ws={data} selectedId={selected} /> : <BrowserView ws={data} selectedId={selected} />,
@@ -89,6 +115,8 @@ export function App({ web = false, toolbar }: { web?: boolean; toolbar?: ReactNo
         {views[page]}
       </main>
     </div>
+    {invite !== null ? <JoinLinkInvite key={inviteRevision} initial={invite} ws={data} onClose={() => setInvite(null)}
+      onJoined={id => { setInvite(null); showSpaces(id); void data.refresh(); }} /> : null}
     <div className="notification-stack">
       {data.problem ? <div className="feedback error" role="alert"><span>{data.problem}</span>
         <button className="btn" disabled={Boolean(pending)} onClick={() => void (unavailable ? data.restart() : data.refresh())}>

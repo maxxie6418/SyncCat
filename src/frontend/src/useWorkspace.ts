@@ -137,12 +137,14 @@ export function useWorkspace(web = false) {
   }
 
   async function copyValue(value: string, label: string) {
-    if (!value) return;
+    if (!value) return false;
     try {
       await navigator.clipboard.writeText(value);
       notify('已复制' + label + '。');
+      return true;
     } catch {
       reportError('复制失败，请检查系统剪贴板访问权限。');
+      return false;
     }
   }
 

@@ -2,6 +2,9 @@
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "SyncCat",
   "identifier": "app.synccat.desktop",
+  "plugins": {
+    "deep-link": { "desktop": { "schemes": ["synccat"] } }
+  },
   "build": {
     "frontendDist": "../../frontend/dist"
   },

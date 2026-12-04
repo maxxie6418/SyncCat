@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
 import logo from '../assets/synccat-logo.svg';
 import { App as Console } from '../App';
+import { appInviteLink, dockerInviteLink, inviteFromFragment } from '../linkInvite';
 import { api, RequestError, sessionExpired } from './requests';
 import '../tokens.css';
 import '../styles.css';
@@ -96,12 +97,62 @@ function Authenticate({ activation, onSession, initialLock }: {
   );
 }
 
+function InviteLanding({ code, leave }: { code: string; leave: () => void }) {
+  const [address, setAddress] = useState('');
+  const [error, setError] = useState('');
+  const [copied, setCopied] = useState(false);
+
+  function openDocker(event: React.FormEvent) {
+    event.preventDefault();
+    try {
+      window.location.assign(dockerInviteLink(address, code));
+    } catch {
+      setError('请输入接收方 Docker 管理端的完整地址。');
+    }
+  }
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(window.location.origin + '/#invite=' + code);
+      setCopied(true);
+    } catch {
+      setError('可从浏览器地址栏复制邀请链接。');
+    }
+  }
+
+  return <main className="web-gate">
+    <header><div className="brand"><img alt="" src={logo} /><span>SyncCat</span></div></header>
+    <section>
+      <h1>加入同步空间</h1>
+      <p><a className="btn primary" href={appInviteLink(code)}>打开桌面 SyncCat</a></p>
+      <form onSubmit={openDocker}>
+        <label className="app-modal-field">接收方 Docker 管理地址
+          <input type="url" value={address} onChange={event => setAddress(event.target.value)} placeholder="https://sync.example.com" />
+        </label>
+        <button className="btn" type="submit" disabled={!address.trim()}>打开接收节点</button>
+        <button className="btn" type="button" onClick={() => void copy()}>{copied ? '已复制' : '复制邀请链接'}</button>
+      </form>
+      <p>也可在自己的 Docker 管理端打开「同步空间 → 通过链接加入」。</p>
+      {error ? <p className="alert" role="alert">{error}</p> : null}
+      <button className="btn" type="button" onClick={leave}>返回管理端</button>
+    </section>
+  </main>;
+}
+
 function App() {
+  const [incoming, setIncoming] = useState(() => inviteFromFragment(window.location.hash));
   const [session, setSession] = useState<Session>();
   const [error, setError] = useState('');
   const [leaving, setLeaving] = useState(false);
 
   useEffect(() => {
+    const change = () => setIncoming(inviteFromFragment(window.location.hash));
+    window.addEventListener('hashchange', change);
+    return () => window.removeEventListener('hashchange', change);
+  }, []);
+
+  useEffect(() => {
+    if (incoming?.mode === 'invite') return;
     const controller = new AbortController();
     api<Session>('/api/auth/session', undefined, controller.signal).then(setSession).catch(reason => {
       if (!controller.signal.aborted) setError(toMessage(reason));
@@ -112,7 +163,13 @@ function App() {
       controller.abort();
       window.removeEventListener(sessionExpired, expire);
     };
-  }, []);
+  }, [incoming?.mode]);
+
+  useEffect(() => {
+    if (session?.signedIn && incoming?.mode === 'join') {
+      window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    }
+  }, [incoming, session?.signedIn]);
 
   async function logout() {
     setLeaving(true);
@@ -126,8 +183,15 @@ function App() {
     }
   }
 
+  if (incoming?.mode === 'invite') {
+    return <InviteLanding code={incoming.code} leave={() => {
+      window.history.replaceState(null, '', window.location.pathname + window.location.search);
+      setIncoming(null);
+    }} />;
+  }
+
   if (session?.signedIn) {
-    return <Console web toolbar={<>
+    return <Console key={incoming?.code} web initialInvite={incoming ? appInviteLink(incoming.code) : undefined} toolbar={<>
       {error ? <span className="muted" role="alert">{error}</span> : null}
       <button className="btn" type="button" onClick={() => void logout()} disabled={leaving}>退出登录</button>
     </>} />;

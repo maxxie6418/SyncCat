@@ -1,5 +1,6 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import type { AddSpaceResult, DeviceNetwork, ExitObservation, ObservationPage, ObservationQuery, ObservationStatus, Snapshot, SyncMode, TailnetStatus } from './model';
+import type { LinkInviteRequest } from './linkInvite';
 
 export const desktopConnected = isTauri();
 
@@ -24,6 +25,8 @@ export const desktop = {
   authorizeTailnet: () => invoke<boolean>('authorize_tailnet'),
   add: async () => (await invoke<AddSpaceResult | null>('add_space')) ?? 'cancelled' as const,
   peer: (request: PeerRequest) => invoke<Snapshot>('peer_action', { request }),
+  linkInvite: <T>(request: LinkInviteRequest) => invoke<T>('link_invite', { request }),
+  takeInviteLink: () => invoke<string | null>('take_invite_link'),
   deviceNetwork: (request: DeviceNetworkRequest) => invoke<DeviceNetwork>('peer_action', { request }),
   inspectExit: (deviceId: string) => invoke<ExitObservation>('peer_action', { request: { action: 'inspect_exit', deviceId } }),
   observationQuery: (query: ObservationQuery) => invoke<ObservationPage>('observation_query', { query }),

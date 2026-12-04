@@ -75,6 +75,9 @@ func New(stateFile, assets, origin, activationCode string, status func(context.C
 	if console != nil {
 		admin.activity = console.Activity
 		mux.Handle("/api/console/", admin.consoleHandler(console))
+		if console.Invites != nil && proxyHost != "" {
+			mux.Handle("/api/invite/v1/", console.Invites)
+		}
 	}
 	protected := http.NewCrossOriginProtection().Handler(mux)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

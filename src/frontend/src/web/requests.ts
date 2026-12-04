@@ -1,5 +1,6 @@
 import type { AddSpaceResult, ObservationPage, ObservationQuery, ObservationStatus, Snapshot } from '../model';
 import type { PeerRequest } from '../runtime';
+import type { LinkInviteRequest } from '../linkInvite';
 
 export const sessionExpired = 'synccat:session-expired';
 
@@ -53,6 +54,7 @@ export const webCommands = {
   add: (directory?: string) => action<AddSpaceResult>('add_space', { directory }),
   accept: (id: string, deviceId: string, mode: string, directory?: string) => action('accept_space', { id, deviceId, mode, directory }),
   peer: ({ action: name, ...params }: PeerRequest) => action(name, params),
+  linkInvite: <T>(body: LinkInviteRequest) => api<T>('/api/console/invites', body),
   setSpaceMode: (id: string, mode: string) => action('set_space_mode', { id, mode }),
   setPaused: (id: string, paused: boolean) => action('set_paused', { id, paused }),
   rename: (id: string, label: string) => action('rename_space', { id, label }),
