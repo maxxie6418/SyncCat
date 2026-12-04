@@ -3,6 +3,7 @@ import type { FormEvent } from 'react';
 import { Modal } from './Modal';
 import { DeviceExitView } from './DeviceExitView';
 import { DeviceNetworkDialog } from './DeviceNetworkDialog';
+import { ServerPeerPolicy } from './web/ServerSettings';
 import { deviceStatus, engineStatus, formatBytes, nativePathLabel } from './model';
 import type { Device, PendingDevice } from './model';
 import { PeerConfirm } from './PeerConfirm';
@@ -18,8 +19,8 @@ function DeviceSummary({ ws }: { ws: Workspace }) {
   return <section className="card device-summary" aria-label="当前设备与资源用量">
     <div className="device-identity">
       <span className="folder-mark"><Icon name="monitor" /></span>
-      <div><div className="device-summary-caption"><small>当前设备</small><Badge status={engineStatus(snapshot, ws.readError, ws.desktopConnected)} /></div>
-        <h2>{snapshot?.deviceName || '本机设备'}</h2><small>{ws.desktopConnected ? '桌面节点' : '网页预览'}</small>
+      <div><div className="device-summary-caption"><small>当前设备</small><Badge status={engineStatus(snapshot, ws.readError, ws.connected)} /></div>
+        <h2>{snapshot?.deviceName || '本机设备'}</h2><small>{ws.web ? 'HomeLab 服务节点' : ws.desktopConnected ? '桌面节点' : '网页预览'}</small>
       </div>
     </div>
     <dl className="device-metrics">
@@ -95,9 +96,9 @@ export function DevicesView({ ws, showPairing, exitDevice }: { ws: Workspace; sh
     <header className="page-header">
       <div className="page-title-wrap"><h1 ref={heading} tabIndex={-1}>设备管理</h1><Tip text="查看本机资料，配对设备并管理对端连接。" /></div>
       <div className="page-actions">
-        <button className="icon-btn" aria-label="刷新设备" disabled={!ws.desktopConnected || busy} onClick={() => void ws.refresh()}><Icon name="refresh" /></button>
+        <button className="icon-btn" aria-label="刷新设备" disabled={!ws.connected || busy} onClick={() => void ws.refresh()}><Icon name="refresh" /></button>
         {pairingOpen ? <span className="device-pairing-time mono" role="timer" aria-label="配对剩余时间">{pairingTime}</span> : null}
-        <button className="btn" disabled={!ws.desktopConnected || busy || (!pairingOpen && !ready)} onClick={async () => {
+        <button className="btn" disabled={!ws.connected || busy || (!pairingOpen && !ready)} onClick={async () => {
           const result = await ws.setPairingOpen(!pairingOpen);
           if (result.ok && !pairingOpen) setPanel('remote');
         }}>{pairingOpen ? '关闭配对' : '允许配对 10 分钟'}</button>
@@ -121,7 +122,7 @@ export function DevicesView({ ws, showPairing, exitDevice }: { ws: Workspace; sh
           <Card title="本机资料" tip="点击设备 ID 可复制完整值。">
             <dl className="device-facts device-local-facts">
               <div><dt>设备 ID</dt><dd>{snapshot?.deviceId ? <button className="sp-copy mono" aria-label="复制本机设备 ID" title={snapshot.deviceId} onClick={() => void ws.copyDeviceId()}>{snapshot.deviceId}</button> : '—'}</dd></div>
-              <div><dt>运行环境</dt><dd>{ws.desktopConnected ? '桌面客户端' : '网页预览'}</dd></div>
+              <div><dt>运行环境</dt><dd>{ws.web ? 'Docker 服务节点' : ws.desktopConnected ? '桌面客户端' : '网页预览'}</dd></div>
               <div><dt>同步引擎</dt><dd className="mono">{snapshot?.engineVersion || '—'}</dd></div>
               <div><dt>本地 IP</dt><dd className="mono">—</dd></div>
               <div><dt>网络接口</dt><dd>暂未采集</dd></div>
@@ -162,8 +163,10 @@ export function DevicesView({ ws, showPairing, exitDevice }: { ws: Workspace; sh
             </div>
           </li>)}
         </ul> : <Blank title={snapshot?.devices ? '尚无对端设备' : '设备状态待读取'} detail={snapshot?.devices ? '添加对方的设备 ID 开始配对。' : ws.problem} />}
-        {configuring && <DeviceNetworkDialog key={configuring.id} device={configuring} busy={networkBusy} setBusy={setNetworkBusy}
-          dismiss={() => { setNetworkDevice(null); policyTrigger.current?.focus(); }} refresh={ws.refresh} />}
+        {configuring && (ws.web
+          ? <ServerPeerPolicy key={configuring.id} device={configuring} refresh={ws.refresh} dismiss={() => { setNetworkDevice(null); policyTrigger.current?.focus(); }} />
+          : <DeviceNetworkDialog key={configuring.id} device={configuring} busy={networkBusy} setBusy={setNetworkBusy}
+            dismiss={() => { setNetworkDevice(null); policyTrigger.current?.focus(); }} refresh={ws.refresh} />)}
         </div>
       </Card>
     </div>}

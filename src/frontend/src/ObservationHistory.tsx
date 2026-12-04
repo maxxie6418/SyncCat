@@ -50,8 +50,9 @@ function evidenceText(record: ObservationRecord) {
   return record.reason ? reasonLabels[record.reason] ?? '未知' : '—';
 }
 
-export function ObservationHistory({ mode, deviceId, available }: {
+export function ObservationHistory({ mode, deviceId, available, commands = desktop }: {
   mode: ObservationQuery['mode']; deviceId?: string; available: boolean;
+  commands?: Pick<typeof desktop, 'observationQuery' | 'observationExport'>;
 }) {
   const [range, setRange] = useState(mode === 'regular' ? timeRanges[1].duration : timeRanges[0].duration);
   const [windowEnd, setWindowEnd] = useState(() => Date.now());
@@ -65,19 +66,19 @@ export function ObservationHistory({ mode, deviceId, available }: {
   useEffect(() => {
     if (!available) return;
     let ignore = false;
-    void desktop.observationQuery({ mode, deviceId, from: windowEnd - range, to: windowEnd }).then(
+    void commands.observationQuery({ mode, deviceId, from: windowEnd - range, to: windowEnd }).then(
       page => { if (!ignore) setState({ scope, page }); },
       () => { if (!ignore) setState({ scope, error: '无法查询本机网络记录。' }); },
     );
     return () => { ignore = true; };
-  }, [available, deviceId, mode, range, scope, windowEnd]);
+  }, [available, commands, deviceId, mode, range, scope, windowEnd]);
 
   async function earlier() {
     if (!current?.page?.next || more) return;
     setMore(true);
     setFeedback('');
     try {
-      const page = await desktop.observationQuery({ mode, deviceId, from: windowEnd - range, to: windowEnd, cursor: current.page.next });
+      const page = await commands.observationQuery({ mode, deviceId, from: windowEnd - range, to: windowEnd, cursor: current.page.next });
       setState(value => value.scope === scope ? { scope, page } : value);
     } catch {
       setFeedback('无法读取更早的记录。');
@@ -88,7 +89,7 @@ export function ObservationHistory({ mode, deviceId, available }: {
     setFeedback('');
     setExporting(true);
     try {
-      const count = await desktop.observationExport({ mode, deviceId, from: windowEnd - range, to: windowEnd });
+      const count = await commands.observationExport({ mode, deviceId, from: windowEnd - range, to: windowEnd });
       if (count != null) setFeedback(`已导出 ${count} 条记录。`);
     } catch {
       setFeedback('导出失败，请检查目标位置或稍后重试。');

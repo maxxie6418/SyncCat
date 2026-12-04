@@ -157,7 +157,7 @@ func TestMarkerMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	result, err := m.Action(ctx, Request{Action: "add_space", Path: migrate.Path})
-	if err != nil || !result.(addSpaceResult).Created {
+	if err != nil || !result.(AddSpaceResult).Created {
 		t.Fatalf("re-selecting a detached local directory no longer works: %v", err)
 	}
 }

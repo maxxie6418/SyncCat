@@ -5,7 +5,7 @@ import { Card } from './ui';
 
 interface Counter { received: number; sent: number }
 interface PeerCounter extends Counter { connections: string }
-interface Sample extends Counter { engine: string; time: number; peers: Record<string, PeerCounter> }
+interface Sample extends Counter { engine: string; time: number; peers: Record<string, PeerCounter>; cpuMillis?: number }
 interface Rate { time: number; incoming: number; outgoing: number }
 const memoryScaleBytes = 256_000_000;
 
@@ -26,7 +26,7 @@ export function useTrafficHistory(snapshot: Snapshot | null) {
       }]] : [];
     }) ?? []);
     const sample = { engine: `${snapshot.deviceId}/${snapshot.engineStartedAt ?? ''}`, time: Date.parse(traffic.at),
-      received: traffic.inBytesTotal, sent: traffic.outBytesTotal, peers };
+      received: traffic.inBytesTotal, sent: traffic.outBytesTotal, peers, cpuMillis: snapshot.engineUsage?.cpuMillis };
     if (!Number.isFinite(sample.time)) return;
     setSamples(previous => {
       const last = previous.at(-1);
@@ -90,6 +90,9 @@ export function EngineActivity({ title, snapshot, samples }: { title: string, sn
   const traffic = snapshot?.engineState === 'ready' ? snapshot.traffic : undefined;
   const rates = trafficRates(snapshot, samples);
   const memory = snapshot?.engineState === 'ready' ? snapshot.engineMemoryBytes : undefined;
+  const before = samples.at(-2), current = samples.at(-1);
+  const cpu = before?.cpuMillis != null && current?.cpuMillis != null && current.time > before.time
+    && current.cpuMillis >= before.cpuMillis ? 100 * (current.cpuMillis - before.cpuMillis) / (current.time - before.time) : null;
   return <Card title={title} action={<span className="device-tag">{snapshot?.deviceName || '本机'}</span>}>
     <SpeedReadings rates={rates} />
     <RateChart rates={rates} />
@@ -98,7 +101,8 @@ export function EngineActivity({ title, snapshot, samples }: { title: string, sn
     <dl className="resource-meters">
       <div title="图表量程 0–256 MB"><dt>引擎已分配内存</dt><dd className="mono">{memory == null ? '—' : formatBytes(memory)}</dd>
         <div className="meter-track" aria-hidden="true"><i style={{ width: Math.min((memory ?? 0) * 100 / memoryScaleBytes, 100) + '%' }} /></div></div>
-      <div><dt>CPU 占用</dt><dd className="muted">暂未采集</dd><div className="meter-track" aria-hidden="true" /></div>
+      <div title="100% 相当于占满一个逻辑核"><dt>引擎 CPU 占用</dt><dd className="mono">{cpu === null ? '—' : cpu.toFixed(1) + '%'}</dd>
+        <div className="meter-track" aria-hidden="true"><i style={{ width: Math.min(cpu ?? 0, 100) + '%' }} /></div></div>
     </dl>
   </Card>;
 }

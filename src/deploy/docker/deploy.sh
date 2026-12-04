@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+set +x
+set -euo pipefail
+
+deploy_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+compose_file="$deploy_dir/compose.yaml"
+if [[ ${1:-} == --source ]]; then
+  compose_file="$deploy_dir/compose.source.yaml"
+  export SYNCCAT_VERSION="$(tr -d '\r\n' < "$deploy_dir/../../VERSION")"
+  shift
+fi
+if (( $# != 0 )); then
+  printf '用法：bash deploy.sh [--source]\n' >&2
+  exit 2
+fi
+
+compose=(docker compose -p "${COMPOSE_PROJECT_NAME:-synccat}" -f "$compose_file")
+if [[ -f .env ]]; then
+  compose+=(--env-file "$PWD/.env")
+fi
+
+code="$("${compose[@]}" config --environment | sed -n 's/^SYNCCAT_ACTIVATION_CODE=//p')"
+if [[ -z "$code" ]]; then
+  if [[ "$compose_file" == */compose.source.yaml ]]; then
+    "${compose[@]}" build synccat
+  fi
+  activation="$("${compose[@]}" run --rm --no-deps -T --pull never synccat web-activation-status)"
+  case "$activation" in
+    configured) ;;
+    required)
+      if [[ ! -t 0 ]]; then
+        printf '首次部署需要六位数字激活码。请先主动向部署发起人询问，再通过 SYNCCAT_ACTIVATION_CODE 提供。\n' >&2
+        exit 2
+      fi
+      until [[ "$code" =~ ^[0-9]{6}$ ]]; do
+        printf '请输入六位数字激活码：' >&2
+        if ! IFS= read -rs code; then
+          printf '\n已取消部署。\n' >&2
+          exit 2
+        fi
+        printf '\n' >&2
+      done
+      ;;
+    *) printf '无法确认管理员设置状态。\n' >&2; exit 1 ;;
+  esac
+elif [[ ! "$code" =~ ^[0-9]{6}$ ]]; then
+  printf 'SYNCCAT_ACTIVATION_CODE 必须由六位数字组成。\n' >&2
+  exit 2
+fi
+
+export SYNCCAT_ACTIVATION_CODE="$code"
+if [[ "$compose_file" == */compose.source.yaml && -z "${activation:-}" ]]; then
+  "${compose[@]}" up -d --build --wait
+else
+  "${compose[@]}" up -d --no-build --pull never --wait
+fi

@@ -1,4 +1,5 @@
 import { useLayoutEffect, useState } from 'react';
+import type { ReactNode } from 'react';
 import { WindowChrome } from './WindowChrome';
 import type { Page } from './layout';
 import { useTrafficHistory } from './EngineActivity';
@@ -12,11 +13,15 @@ import { BrowserView } from './BrowserView';
 import { SettingsView } from './SettingsView';
 import type { Theme } from './SettingsView';
 import { useWorkspace } from './useWorkspace';
+import { FilesPage } from './web/FilesPage';
+import { ActivityPage } from './web/ActivityPage';
+import { RecoveryPage } from './web/RecoveryPage';
+import { BackupPage, ExtensionsPage } from './web/BackupPage';
 
-export function App() {
+export function App({ web = false, toolbar }: { web?: boolean; toolbar?: ReactNode }) {
   const [page, setPage] = useState<Page>('overview');
   const [selected, setSelected] = useState<string | null>(null);
-  const [destination, setDestination] = useState<{ invites?: boolean; create?: boolean; pairing?: boolean; exitDevice?: string }>({});
+  const [destination, setDestination] = useState<{ invites?: boolean; create?: boolean; pairing?: boolean; exitDevice?: string; queue?: boolean }>({});
   const [theme, setTheme] = useState<Theme>(() => {
     try {
       const stored = localStorage.getItem('synccat.theme');
@@ -24,7 +29,7 @@ export function App() {
     } catch { /* System colors still work when browser storage is unavailable. */ }
     return 'system';
   });
-  const data = useWorkspace();
+  const data = useWorkspace(web);
   const { snapshot, pending, desktopConnected } = data;
   const samples = useTrafficHistory(snapshot);
   const unavailable = snapshot?.engineState === 'unavailable';
@@ -60,20 +65,27 @@ export function App() {
 
   const views = {
     overview: <Overview ws={data} open={showSpaces} createSpace={() => { setDestination({ create: true }); setPage('spaces'); }}
-      showPairing={() => showDevices({ pairing: true })} samples={samples} />,
-    spaces: <SpacesView ws={data} selectedId={selected} onSelect={setSelected} focusInvitations={destination.invites} startCreating={destination.create} />,
+      showPairing={() => showDevices({ pairing: true })} samples={samples}
+      showQueue={web ? () => { setDestination({ queue: true }); setPage('activity'); } : undefined} />,
+    spaces: <SpacesView ws={data} selectedId={selected} onSelect={setSelected} focusInvitations={destination.invites} startCreating={destination.create}
+      openBrowser={id => { setSelected(id); navigate('browser'); }} />,
     network: <NetworkView ws={data} samples={samples} openExit={id => showDevices({ exitDevice: id })} />,
-    browser: <BrowserView ws={data} selectedId={selected} />,
+    browser: web ? <FilesPage ws={data} selectedId={selected} /> : <BrowserView ws={data} selectedId={selected} />,
     devices: <DevicesView ws={data} showPairing={destination.pairing} exitDevice={destination.exitDevice} />,
     developer: <DeveloperTools ws={data} />,
-    settings: <SettingsView ws={data} theme={theme} setTheme={setTheme} openDeveloperTools={() => navigate('developer')} />,
+    diagnostics: <DeveloperTools ws={data} />,
+    activity: <ActivityPage ws={data} queue={destination.queue} recover={id => { setSelected(id); navigate('recovery'); }} />,
+    recovery: <RecoveryPage ws={data} target={selected} />,
+    backup: <BackupPage ws={data} />,
+    extensions: <ExtensionsPage ws={data} navigate={navigate} />,
+    settings: <SettingsView ws={data} theme={theme} setTheme={setTheme} openDeveloperTools={() => navigate(web ? 'diagnostics' : 'developer')} />,
   };
 
-  return <div className="app-shell">
-    <WindowChrome desktop={desktopConnected} appVersion={snapshot?.appVersion} engineVersion={snapshot?.expectedEngineVersion} reportError={data.reportError} />
+  return <div className={web ? 'app-shell home-lab' : 'app-shell'}>
+    <WindowChrome desktop={desktopConnected} web={web} appVersion={snapshot?.appVersion} engineVersion={snapshot?.expectedEngineVersion} reportError={data.reportError} toolbar={toolbar} />
     <div className="app-body">
       <Sidebar ws={data} page={page} navigate={navigate} />
-      <main key={page} className={page === 'spaces' || page === 'browser' ? 'main-content is-flush' : 'main-content'}>
+      <main key={page} className={page === 'spaces' || page === 'browser' && !web ? 'main-content is-flush' : 'main-content'}>
         {views[page]}
       </main>
     </div>

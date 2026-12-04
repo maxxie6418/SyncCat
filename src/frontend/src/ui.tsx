@@ -78,13 +78,14 @@ export function DisabledAction({ children, label }: { children: ReactNode; label
   return <button type="button" className={label ? 'icon-btn' : 'btn'} disabled aria-label={label} title={label ? label + '（暂未接入）' : '暂未接入'}>{children}</button>;
 }
 
-export function Tabs({ label, items, className = '' }: {
+export function Tabs({ label, items, className = '', initial }: {
   label: string;
   items: { id: string; label: string; content: ReactNode; actions?: ReactNode }[];
   className?: string;
+  initial?: string;
 }) {
   const prefix = useId();
-  const [selected, setSelected] = useState(items[0].id);
+  const [selected, setSelected] = useState(initial ?? items[0].id);
   const current = items.find(item => item.id === selected) ?? items[0];
 
   function move(event: KeyboardEvent<HTMLButtonElement>, index: number) {

@@ -187,6 +187,22 @@ func (m *Manager) prepareNetwork(ctx context.Context) error {
 	if err := m.rest(ctx, "GET", "config/options", nil, &options); err != nil {
 		return err
 	}
+	if m.nativePort != 0 {
+		port := strconv.Itoa(int(m.nativePort))
+		addresses := []string{"tcp://:" + port, "quic://:" + port, publicRelayPool}
+		if !slices.Equal(options.ListenAddresses, addresses) || options.LocalAnnounceEnabled ||
+			!options.GlobalAnnounceEnabled || !options.RelaysEnabled || options.NATEnabled {
+			patch := map[string]any{
+				"listenAddresses": addresses, "localAnnounceEnabled": false,
+				"globalAnnounceEnabled": true, "relaysEnabled": true, "natEnabled": false,
+			}
+			if err := m.rest(ctx, "PATCH", "config/options", patch, nil); err != nil {
+				return err
+			}
+		}
+		m.networkPrepared = true
+		return nil
+	}
 	// Only migrate the exact listening and discovery defaults used by M0.
 	if len(options.ListenAddresses) == 1 && options.ListenAddresses[0] == "tcp://127.0.0.1:0" &&
 		!options.LocalAnnounceEnabled && !options.GlobalAnnounceEnabled && !options.RelaysEnabled && !options.NATEnabled {

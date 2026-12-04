@@ -1,0 +1,16 @@
+services:
+  synccat:
+    extends:
+      file: compose.yaml
+      service: synccat
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile
+      labels:
+        org.opencontainers.image.version: "${SYNCCAT_VERSION}"
+    pull_policy: build
+
+volumes:
+  node-state:
+  space-data:
+  backup-data:

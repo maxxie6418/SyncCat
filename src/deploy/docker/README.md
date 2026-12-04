@@ -1,0 +1,181 @@
+# SyncCat Docker 服务节点
+
+SyncCat Docker 版可作为常驻服务节点部署到 Linux x86_64 服务器、HomeLab 或支持 Docker 的 NAS。每个节点可独立与桌面端或其他 Docker 节点配对，保存共享空间的完整文件。使用 Docker Engine 与 Compose v2，通过宿主机 SSH 管理。
+
+## 从 GitHub 仓库部署
+
+Docker 源码部署使用 GitHub 的 `codex/docker-service-node` 分支和 `src/deploy/docker/compose.source.yaml`。SyncCat 仓库为私有，先为服务器或部署平台配置仓库读取权限。服务器需要 Linux x86_64、Docker Engine、Compose v2，并能访问镜像和构建依赖的下载服务。[Docker 源码分支](https://github.com/maxxie6418/SyncCat/tree/codex/docker-service-node)
+
+```bash
+git clone --branch codex/docker-service-node --single-branch https://github.com/maxxie6418/SyncCat.git
+cd SyncCat
+export SYNCCAT_VERSION="$(tr -d '\r\n' < src/VERSION)"
+bash src/deploy/docker/deploy.sh --source
+docker compose -p synccat -f src/deploy/docker/compose.source.yaml ps
+```
+
+若部署平台从仓库启动 Compose，为它设置相同的分支和 Compose 文件路径，将 `SYNCCAT_VERSION` 设置为该分支 `src/VERSION` 的值。未配置管理员的节点还需在平台私有部署配置中设置 `SYNCCAT_ACTIVATION_CODE`，值为自己选定的六位数字，保留前导零。这个入口用仓库中的 Dockerfile 构建镜像，并复用同项目的状态卷和文件卷。后续使用本文命令时，在 `docker compose -p synccat` 后加 `-f src/deploy/docker/compose.source.yaml`，并保持 `SYNCCAT_VERSION` 已设置。使用预构建镜像时，按下节部署离线包。[Compose 构建规范](https://docs.docker.com/reference/compose-file/build/)
+
+## 部署离线包
+
+将同一个版本的离线包上传到各台服务器，在各自的部署目录解包。首次部署会自动创建独立的状态卷和文件卷。
+
+```bash
+tar -xzf SyncCat-v0.5.0-alpha.9-linux-amd64-docker.tar.gz
+sha256sum -c SHA256SUMS
+docker image load -i image.tar
+```
+
+在各台服务器的 `.env` 设置易识别的 `SYNCCAT_NODE_NAME`，例如 `synccat-storage-01`。启动后记录 `status` 返回的 `deviceName` 与 `deviceId`。不同宿主机均可使用 Compose 项目名 `synccat`。同一宿主机部署多个节点时，每个节点使用独立部署目录和端口，运行脚本前通过 `COMPOSE_PROJECT_NAME` 指定对应项目名，并替换下文所有 `-p synccat` 参数。[Compose 主机名设置](https://docs.docker.com/reference/compose-file/services/#hostname)
+
+```bash
+bash deploy.sh
+docker compose -p synccat exec -T synccat synccat-server ctl status
+```
+
+`status` 的 `engineState` 应为 `ready`，同时显示 SyncCat 版本、引擎版本、Device ID、设备、空间与待处理邀请。启动失败时执行 `docker compose -p synccat logs --tail=100 synccat`。离线包已附带镜像和所需的 `.env`。[Docker 镜像载入说明](https://docs.docker.com/reference/cli/docker/image/load/)
+
+默认发布 `22001/tcp` 和 `22001/udp`，对应原生 TCP 和 QUIC。按目标部署网络配置上游防火墙和 Docker 发布端口的访问范围；使用全局发现或公共中继时放行相关出站连接。可在 `.env` 设置 `SYNCCAT_SYNC_PORT` 和 `SYNCCAT_BIND_ADDRESS`。Syncthing 控制接口留在容器回环地址，SyncCat 管理命令使用 Unix socket。[Syncthing 防火墙说明](https://docs.syncthing.net/users/firewall.html) · [Docker 发布端口与防火墙](https://docs.docker.com/engine/network/packet-filtering-firewalls/)
+
+## Web 管理端首次登录
+
+首次部署前，在运行 `deploy.sh` 的目录下把自己选定的六位数字写入私有 `.env` 的 `SYNCCAT_ACTIVATION_CODE`。如果留空，交互式部署会要求输入，终端隐藏输入内容。如果容器在管理员设置前被重新创建，重新提供该激活码即可。代部署工具遇到新节点缺少激活码时，先向部署发起人询问，再经部署平台的私有配置或 `.env` 提供。管理员账号和密码由用户在网页设置。
+
+配置了 HTTPS 管理域名时，直接打开该域名。Web 默认也发布在宿主机 `127.0.0.1:17680`。仅使用本地入口时，可在管理端电脑打开 SSH 转发，再访问 `http://127.0.0.1:17680`。
+
+```bash
+ssh -N -L 17680:127.0.0.1:17680 USER@SERVER
+```
+
+首次打开网页时，输入激活码、管理员账号和新密码。密码至少 8 位，同时包含英文字母和数字。保存后直接进入总概览，激活码立即失效，后续使用账号和密码登录。5 分钟内累计输错激活码或登录凭据 3 次会锁定 10 分钟，锁定随状态卷保存。已配置管理员的节点升级时沿用现有账号和密码。每台服务器单独完成初始化。需要修改宿主机 Web 端口时在 `.env` 设置 `SYNCCAT_WEB_PORT`。同一宿主机的多个节点各自使用独立 Web 端口。
+
+配置宿主机 HTTPS 反向代理时，将相应的 HTTPS 源地址填入 `SYNCCAT_WEB_ORIGIN`，例如 `https://sync.example.com`。代理指向本机 Web 端口，保留访问域名的 `Host`，并以实际协议覆盖 `X-Forwarded-Proto`。按部署网络限制 Web 端口的外部访问，尤其在较旧的 Docker Engine 上。[Docker 端口发布](https://docs.docker.com/engine/network/port-publishing/)
+
+## HomeLab Web 管理界面
+
+在网页中打开「设备管理」配对，在「同步空间」创建目录或接收分享。输入服务器上的目录名即可，目录建立在同步文件卷中。总概览、网络状态和活动日志使用当前节点的同步状态及持久化观测。诊断记录可以导出为脱敏 JSONL，文件活动可按筛选导出 CSV。「活动日志 → 登录记录」显示首次激活与管理员登录的时间、入口和结果，最多保留最近 30 天的 3000 条。
+
+「内容浏览」只访问已配置同步空间，默认可浏览、预览文本及常见图片、下载。在「网页访问权限」选择允许写入或关闭该空间的网页文件访问。文本编辑、单文件上传、恢复和冲突处置需要复验管理员密码。文件写入按版本检查，覆盖前留存原文件。「恢复管理」可以查阅 Web 归档和使用默认目录的 Syncthing 历史版本，也可以为一个空间开启简单版本留存。
+
+## 独立冷备
+
+服务节点使用 Restic 创建加密快照。独立备份卷挂载到 `/backups`。如果备份需要抵御宿主磁盘损坏，用单独的物理存储替代默认命名卷。恢复任务写入 `/backups/restore-*` 隔离目录并校验快照中的文件。
+
+将凭据目录以只读方式挂载到 `/run/synccat-backup-secrets`，文件仅供容器运行用户（UID 10001）访问。在目录中以 `<凭据名>.json` 保存 Restic `password`。S3 仓库同时提供 `accessKeyId`、`secretAccessKey` 和可选的 `region`。WebDAV 需要 `webdavUser` 和 `webdavPassword`。部署工具可以挂载凭据文件，网页只填写凭据名。
+
+在「容灾与备份」选择来源空间、目标、周期及快照保留数。独立磁盘填写备份卷中的仓库目录名。S3 填入包含桶及可选前缀的 HTTPS 地址，WebDAV 填入用于此仓库的 HTTPS 目录。保存后可立即运行、验证仓库、选择快照和恢复。备份仓库需要具备与其保留设置相符的读写权限。 [Restic 仓库配置规范](https://restic.readthedocs.io/en/stable/030_preparing_a_new_repo.html)
+
+## 与 Windows 配对和共享
+
+1. 在服务节点开放配对窗口，用 `status` 查阅容器的 `deviceId`。
+
+   ```bash
+   docker compose -p synccat exec -T synccat synccat-server ctl pairing open
+   docker compose -p synccat exec -T synccat synccat-server ctl status
+   ```
+
+2. 在 Windows 的「设备管理」复制本机 Device ID，再手动填入容器的 Device ID。服务端 `status` 的 `pendingDevices` 出现请求后，将其中的 `id` 与 Windows 本机 ID 对照并确认。已有设备可继续同步，配对窗口也可用 `pairing close` 提前关闭。
+
+   ```bash
+   docker compose -p synccat exec -T synccat synccat-server ctl device confirm WINDOWS_DEVICE_ID
+   ```
+
+3. 从 Windows 选一个专用测试目录并分享给服务节点。服务端 `status` 的 `invitations` 出现后，用该条邀请的 `folderId` 和 `deviceId` 替换命令中的占位值。最后一个参数是云端目录名，命令会在文件卷中创建对应目录。首轮接收需要空目录。
+
+   ```bash
+   docker compose -p synccat exec -T synccat synccat-server ctl space accept FOLDER_ID WINDOWS_DEVICE_ID sync-test
+   ```
+
+4. 测试错峰收发时，先按第 1、2 步把 B 与服务器配对，再从 B 的系统托盘退出 SyncCat。在 A 的测试目录新建 `handoff.txt`，用 `Get-FileHash .\handoff.txt` 记录哈希。云端核对相同哈希后，从 A 的系统托盘退出 SyncCat，并在云端状态中确认 A 已离线。由云端把同一个空间分享给 B，启动 B 接受邀请，再用相同命令核对哈希。
+
+   ```bash
+   docker compose -p synccat exec -T synccat sha256sum /spaces/sync-test/handoff.txt
+   docker compose -p synccat exec -T synccat synccat-server ctl space share FOLDER_ID WINDOWS_B_DEVICE_ID
+   ```
+
+设备发现需要等待网络收敛。若待确认设备迟迟未出现，检查两端 Device ID、配对窗口和云端端口。若桌面有可达的固定同步地址，可在 Windows 打开配对窗口，分别执行以下命令，再到 Windows 确认服务节点。
+
+```bash
+docker compose -p synccat exec -T synccat synccat-server ctl device add WINDOWS_DEVICE_ID
+docker compose -p synccat exec -T synccat synccat-server ctl device address WINDOWS_DEVICE_ID tcp://HOST:PORT
+```
+
+全部命令见 `docker compose -p synccat exec -T synccat synccat-server ctl --help`。
+
+## Docker 节点之间的配对
+
+在两台服务器上分别定义便捷命令 `ctl`。下文用 A、B 表示两个独立的服务节点。
+
+```bash
+ctl() { docker compose -p synccat exec -T synccat synccat-server ctl "$@"; }
+ctl status
+```
+
+先在 B 执行 `ctl pairing open`。在 A 执行 `ctl device add B_DEVICE_ID`。如果 B 有 A 可达的固定地址，在 A 执行 `ctl device address B_DEVICE_ID tcp://B_HOST:22001`，自定义端口时填写实际值。B 的 `status` 出现 A 的请求后，执行 `ctl device confirm A_DEVICE_ID`。
+
+等两端的 `ctl status` 都显示对方已连接。在 A 执行 `ctl space add shared` 并记录返回的 `spaceId`，再执行 `ctl space share FOLDER_ID B_DEVICE_ID`。待 B 收到邀请，在 B 执行 `ctl space accept FOLDER_ID A_DEVICE_ID shared`。用以下命令在 A 写入测试文件，分别在 A、B 核对哈希。反向测试时在 B 写入另一个文件并在 A 核对。
+
+```bash
+docker compose -p synccat exec -T synccat sh -c 'printf "%s\n" "Synced from A" > /spaces/shared/from-a.txt'
+docker compose -p synccat exec -T synccat sha256sum /spaces/shared/from-a.txt
+```
+
+## 数据、停机和升级
+
+| 命名卷 | 内容 |
+| --- | --- |
+| `synccat_node-state` | 节点证书与身份、SyncCat 状态、引擎配置与索引、Web 密码哈希和锁定状态。迁移服务器时随文件卷一起迁移。 |
+| `synccat_space-data` | 真实同步文件。接受邀请时提供的目录名对应容器内 `/spaces` 下的目录。 |
+| `synccat_backup-data` | 独立冷备仓库与隔离恢复目录。节点迁移时按需单独备份或迁移。 |
+
+日常停机用 `docker compose -p synccat stop`。`down` 会移除容器和项目网络；加上 `-v` 会同时删除项目的命名卷。
+
+升级前记录 `status` 中的 Device ID、空间列表和一份既有文件的哈希，停机后保存两个卷的副本。把新包解到独立目录，校验并载入镜像，把旧部署的节点名、端口、绑定地址和 Web 代理源带入新 `.env`。用原 Compose 项目名运行 `docker compose -p synccat up -d --wait`，再核对 Device ID、空间和文件哈希。需要回滚时，停止已升级的项目，保留它的数据卷。用旧版本镜像和升级前的卷副本，按下一节操作恢复至新 Compose 项目的一对空卷。核对身份与文件后，由恢复出的节点继续服务。[Compose 重建说明](https://docs.docker.com/reference/cli/docker/compose/up/) · [Compose 命名卷](https://docs.docker.com/reference/compose-file/volumes/)
+
+## 将已有节点迁移到另一台服务器
+
+在旧服务器停止节点后，将两个卷导出到权限受限的目录。状态归档包含节点私钥。以下命令在部署目录执行，输出目录会由最后一条命令显示。
+
+```bash
+(
+  set -e
+  umask 077
+  backup_dir="$(mktemp -d "$PWD/synccat-snapshot.XXXXXXXX")"
+  docker compose -p synccat stop
+  docker compose -p synccat run --rm --no-deps -T --entrypoint tar synccat -C /var/lib/synccat -cf - . > "$backup_dir/node-state.tar"
+  docker compose -p synccat run --rm --no-deps -T --entrypoint tar synccat -C /spaces -cf - . > "$backup_dir/space-data.tar"
+  (cd "$backup_dir" && sha256sum node-state.tar space-data.tar > SHA256SUMS)
+  printf '%s\n' "$backup_dir"
+)
+```
+
+在新服务器解包并载入旧节点所用的同一版本镜像，准备好 `.env` 和 Compose，待两份归档恢复后再首次启动服务。把导出的目录安全传输到目标端，在部署目录执行以下命令，将 `SNAPSHOT_DIR` 替换为归档目录。命令先验证目标两份卷均为空。若解包中途失败，使用一对新的空卷重试。旧节点在迁移过程保持停机。
+
+```bash
+(
+  set -e
+  snapshot_dir="SNAPSHOT_DIR"
+  (cd "$snapshot_dir" && sha256sum -c SHA256SUMS)
+  docker compose -p synccat run --rm --no-deps -T --entrypoint sh synccat -ec \
+    'test -z "$(ls -A /var/lib/synccat)" && test -z "$(ls -A /spaces)"'
+  docker compose -p synccat run --rm --no-deps -T --entrypoint sh synccat -ec \
+    'test -z "$(ls -A /var/lib/synccat)" && tar -C /var/lib/synccat -xf -' < "$snapshot_dir/node-state.tar"
+  docker compose -p synccat run --rm --no-deps -T --entrypoint sh synccat -ec \
+    'test -z "$(ls -A /spaces)" && tar -C /spaces -xf -' < "$snapshot_dir/space-data.tar"
+  docker compose -p synccat up -d --wait
+)
+```
+
+核对原 Device ID、共享空间和代表性文件的 SHA-256。如果对端配置了固定地址，随目标服务器地址更新。新建独立同步节点时，从空卷启动以生成自己的 Device ID。此处的停机卷归档用于迁移和版本回滚。[Docker 卷备份与迁移](https://docs.docker.com/engine/storage/volumes/#back-up-restore-or-migrate-data-volumes)
+
+## 代码和镜像管理
+
+Docker 节点入口在 `src/agent/cmd/synccat-server/`，桌面与 Docker 共用 `src/agent/internal/syncthing/` 的配对、分享、空间及引擎托管。镜像和 Compose 配置在 `src/deploy/docker/`，打包入口为 `src/scripts/build-docker.ps1`。项目使用同一套 Go 业务代码和产品版本，独立运行各自的入口和状态目录。
+
+在仓库根目录执行以下命令，PowerShell 7 与 Docker 构建器会生成可上传的离线包。只构建镜像时可加 `-ImageOnly`。
+
+```powershell
+pwsh -File src/scripts/build-docker.ps1
+```
+
+镜像和离线包使用 `src/VERSION` 中的 SyncCat 版本，引擎构建按 `src/scripts/syncthing.lock.json` 校验官方归档的 SHA-256 并保留 MPL-2.0 声明。源码、版本文件、引擎锁和部署配置纳入 Git，产物留在 Git 忽略的 `releases/v<版本>/linux-amd64/docker/`。交付记录可用固定镜像标签和离线包 SHA-256 追溯。

@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ObservationHistory } from './ObservationHistory';
 import { peerName } from './Topology';
-import { desktop } from './runtime';
 import { Card } from './ui';
 import type { Workspace } from './useWorkspace';
 
@@ -27,7 +26,7 @@ export function DeveloperTools({ ws }: { ws: Workspace }) {
   async function change(device: string | null) {
     setBusy(true);
     try {
-      await desktop.observationChange(device);
+      await ws.commands.observationChange(device);
       await ws.refresh();
     } catch (error) {
       ws.reportError(typeof error === 'string' ? error : '无法更新本机诊断会话。');
@@ -36,7 +35,7 @@ export function DeveloperTools({ ws }: { ws: Workspace }) {
 
   return <div className="developer-tools-view">
     <header className="page-header">
-      <div className="page-title-wrap"><h1>开发者工具</h1></div>
+      <div className="page-title-wrap"><h1>{ws.web ? 'AI 诊断中心' : '开发者工具'}</h1></div>
     </header>
     <Card title="深度网络诊断" action={session ? <RemainingTime key={session.expiresAt} expiresAt={session.expiresAt} /> : null}>
       <p className="muted">选择一台对端，采集连接、切换及本机进程资源数据。诊断最多运行 15 分钟，采样期间会增加后台开销。</p>
@@ -54,7 +53,7 @@ export function DeveloperTools({ ws }: { ws: Workspace }) {
       {observation?.writeGap ? <p className="muted" role="status">存储暂不可用，部分诊断记录可能缺失。</p> : null}
     </Card>
     <Card title="诊断记录" tip="CPU 与磁盘数值为观测时的进程累计值。">
-      <ObservationHistory mode="diagnostic" available={ws.desktopConnected} deviceId={picked?.id ?? session?.deviceId} />
+      <ObservationHistory mode="diagnostic" available={ws.connected} commands={ws.commands} deviceId={picked?.id ?? session?.deviceId} />
     </Card>
   </div>;
 }

@@ -2,7 +2,8 @@ import { useState } from 'react';
 import type { ReactNode } from 'react';
 import { RateChart, SpeedReadings, trafficRates } from './EngineActivity';
 import type { useTrafficHistory } from './EngineActivity';
-import { deviceStatus, displayTime, engineStatus, nativePathLabel } from './model';
+import { deviceStatus, displayTime, engineStatus, formatBytes, nativePathLabel } from './model';
+import type { ObservationRecord } from './model';
 import { ObservationHistory, observedPathLabel } from './ObservationHistory';
 import { peerName, Topology } from './Topology';
 import { Badge, Card, DisabledAction, Tabs, Tip } from './ui';
@@ -24,6 +25,39 @@ function NetworkTable({ columns, empty, rows }: {
     <tbody>{rows?.length ? rows.map(row => <tr key={row.id}>{row.cells.map((cell, index) => <td key={columns[index]}>{cell}</td>)}</tr>)
       : <tr><td className="network-empty" colSpan={columns.length}>{empty}</td></tr>}</tbody>
   </table></div>;
+}
+
+function ReadingsComparison({ ws, deviceId }: { ws: Workspace; deviceId?: string }) {
+  const [records, setRecords] = useState<ObservationRecord[]>();
+  const [error, setError] = useState(false);
+  const [busy, setBusy] = useState(false);
+  async function query() {
+    setBusy(true);
+    setError(false);
+    try {
+      const to = Date.now();
+      const result = await ws.commands.observationQuery({ mode: 'regular', deviceId, from: to - 86400000, to });
+      setRecords(result.records);
+    } catch { setError(true); }
+    finally { setBusy(false); }
+  }
+  const groups = ['native', 'tailnet', 'unknown'].flatMap(id => {
+    const samples = records?.filter(row => row.kind === 'traffic' && row.channel === id && (row.intervalMs ?? 0) > 0) ?? [];
+    if (!samples.length) return [];
+    const duration = samples.reduce((sum, row) => sum + (row.intervalMs ?? 0), 0) / 1000;
+    const bytes = (row: ObservationRecord) => (row.inBytes ?? 0) + (row.outBytes ?? 0);
+    const total = samples.reduce((sum, row) => sum + bytes(row), 0);
+    const peak = Math.max(...samples.map(row => bytes(row) * 1000 / (row.intervalMs ?? 1)));
+    const direct = samples.filter(row => row.path === 'tcp' || row.path === 'quic' || row.path === 'direct').length;
+    return [{ id, cells: [id === 'native' ? '原生' : id === 'tailnet' ? 'Tailnet' : '归属未知', formatBytes(total / duration) + '/s',
+      formatBytes(peak) + '/s', id === 'unknown' ? '—' : Math.round(100 * direct / samples.length) + '%', samples.length] }];
+  });
+  return <>
+    <div className="network-compare"><span className="muted">最近 24 小时内最近一页留存的分钟样本</span>
+      <button className="btn" type="button" disabled={busy} onClick={() => void query()}>{busy ? '读取中…' : '读取通道样本'}</button></div>
+    <NetworkTable columns={['通道', '平均速率', '分钟峰值', '直连样本占比', '样本数']}
+      empty={error ? '无法读取通道观测' : records ? '当前范围暂无传输样本' : '读取当前范围的实际观测'} rows={groups} />
+  </>;
 }
 
 export function NetworkView({ ws, samples, openExit }: {
@@ -52,7 +86,7 @@ export function NetworkView({ ws, samples, openExit }: {
   if (local && !peer) nodes.unshift({
     id: local.id,
     cells: [<button className="text-btn" type="button" onClick={() => setSelected(local.id)}>{local.label} · 本机</button>,
-      <Badge status={engineStatus(snapshot, ws.readError, ws.desktopConnected)} />, '—'],
+      <Badge status={engineStatus(snapshot, ws.readError, ws.connected)} />, '—'],
   });
 
   return <div className="network-view">
@@ -88,7 +122,7 @@ export function NetworkView({ ws, samples, openExit }: {
       <Tabs label="观测记录类型" items={[
         { id: 'events', label: '观测历史', content: <>
           {observation?.writeGap || observation?.gap ? <p className="muted observation-empty" role="status">本机采集存在缺口，部分时段缺少记录。</p> : null}
-          <ObservationHistory mode="regular" available={ws.desktopConnected} deviceId={peer?.id} />
+          <ObservationHistory mode="regular" available={ws.connected} commands={ws.commands} deviceId={peer?.id} />
         </> },
         { id: 'nodes', label: '节点状态', content: <NetworkTable columns={['节点', '状态', '实际路径']} rows={nodes} empty="暂无节点数据" /> },
         { id: 'links', label: '链路明细', content: <NetworkTable columns={['对端设备', '所选通道', '实际路径', '本机出口', '采样时间']} empty="暂无已连接链路"
@@ -98,10 +132,10 @@ export function NetworkView({ ws, samples, openExit }: {
               : (item.paths?.length ? item.paths : [item.path]).map(nativePathLabel);
             const at = paths.length && observation?.at ? new Date(observation.at).toISOString() : snapshot?.observedAt;
             return { id: item.id, cells: [peerName(item), item.selectedRoute === 'tailnet' ? 'Tailnet' : item.selectedRoute === 'native' ? '原生' : '—',
-              [...new Set(labels)].join(' / '), <button className="text-btn" type="button" onClick={() => openExit(item.id)}>核对本机出口</button>,
+              [...new Set(labels)].join(' / '), ws.web ? '出口未知' : <button className="text-btn" type="button" onClick={() => openExit(item.id)}>核对本机出口</button>,
               <time className="mono" dateTime={at}>{displayTime(at) || '—'}</time>] };
           })} /> },
-        { id: 'compare', label: '通道对比', content: <>
+        { id: 'compare', label: '通道对比', content: ws.web ? <ReadingsComparison key={peer?.id} ws={ws} deviceId={peer?.id} /> : <>
           <div className="network-compare"><span className="muted">需要同一对设备的两条通道样本</span><DisabledAction>内存测速</DisabledAction></div>
           <NetworkTable columns={['通道', '平均速率', '峰值速率', '直连占比', '样本数']} empty="通道对比暂未接入" />
         </> },

@@ -44,7 +44,7 @@ type Request struct {
 	Mode     string `json:"mode"`
 }
 
-type addSpaceResult struct {
+type AddSpaceResult struct {
 	Snapshot
 	SpaceID string `json:"spaceId"`
 	Created bool   `json:"created"`
@@ -247,6 +247,9 @@ func (m *Manager) allowedDir(input string) (string, error) {
 	if filepath.Dir(p) == p || overlap(m.root, p) {
 		return "", errors.New("无法选择磁盘根目录、应用数据目录或其上级目录。")
 	}
+	if m.spaceRoot != "" && filepath.Dir(p) != m.spaceRoot {
+		return "", errors.New("服务节点只能选择空间数据目录下的直属目录。")
+	}
 	return p, nil
 }
 
@@ -360,7 +363,7 @@ func (m *Manager) Action(ctx context.Context, req Request) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		return addSpaceResult{Snapshot: m.Snapshot(ctx), SpaceID: spaceID, Created: created}, nil
+		return AddSpaceResult{Snapshot: m.Snapshot(ctx), SpaceID: spaceID, Created: created}, nil
 	}
 	if id == "" {
 		return nil, errors.New("缺少同步空间标识。")

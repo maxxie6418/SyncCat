@@ -1,0 +1,42 @@
+services:
+  synccat:
+    image: synccat:v${SYNCCAT_VERSION:?Set SYNCCAT_VERSION to the value from the release package}
+    hostname: "${SYNCCAT_NODE_NAME:-synccat}"
+    platform: linux/amd64
+    pull_policy: never
+    command: ["serve", "--port", "${SYNCCAT_SYNC_PORT:-22001}", "--web-listen", ":17680"]
+    environment:
+      SYNCCAT_WEB_ORIGIN: "${SYNCCAT_WEB_ORIGIN:-}"
+      SYNCCAT_ACTIVATION_CODE: "${SYNCCAT_ACTIVATION_CODE:-}"
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 25s
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp:mode=1777
+    ports:
+      - "${SYNCCAT_BIND_ADDRESS:-0.0.0.0}:${SYNCCAT_SYNC_PORT:-22001}:${SYNCCAT_SYNC_PORT:-22001}/tcp"
+      - "${SYNCCAT_BIND_ADDRESS:-0.0.0.0}:${SYNCCAT_SYNC_PORT:-22001}:${SYNCCAT_SYNC_PORT:-22001}/udp"
+      - "127.0.0.1:${SYNCCAT_WEB_PORT:-17680}:17680/tcp"
+    volumes:
+      - node-state:/var/lib/synccat
+      - space-data:/spaces
+      - backup-data:/backups
+    healthcheck:
+      test: ["CMD", "synccat-server", "ctl", "health"]
+      interval: 15s
+      timeout: 8s
+      start_period: 20s
+      retries: 3
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "3"
+
+volumes:
+  node-state:
+  space-data:
+  backup-data:
