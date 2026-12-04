@@ -13,7 +13,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"synccat/agent/internal/syncthing"
+	"synccat/agent/internal/observe"
 	"synccat/agent/internal/webadmin"
 )
 
@@ -30,17 +30,17 @@ func printActivationStatus() error {
 	return nil
 }
 
-func startWeb(ctx context.Context, address, assets, state string, manager *syncthing.Manager, gate chan struct{}) (*http.Server, error) {
+func startWeb(ctx context.Context, address, assets string, console *webadmin.Console) (*http.Server, error) {
 	status := func(ctx context.Context) (webadmin.Status, error) {
 		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
 		select {
-		case gate <- struct{}{}:
-			defer func() { <-gate }()
+		case console.Gate <- struct{}{}:
+			defer func() { <-console.Gate }()
 		case <-ctx.Done():
 			return webadmin.Status{}, ctx.Err()
 		}
-		snap := manager.Snapshot(ctx)
+		snap := console.Manager.Snapshot(ctx)
 		return webadmin.Status{
 			DeviceName: snap.DeviceName, DeviceID: snap.Device, AppVersion: snap.AppVersion,
 			EngineVersion: snap.EngineVersion, EngineState: snap.State, SpaceCount: len(snap.Spaces), DeviceCount: len(snap.Devices),
@@ -50,7 +50,7 @@ func startWeb(ctx context.Context, address, assets, state string, manager *synct
 	if err := os.Unsetenv("SYNCCAT_ACTIVATION_CODE"); err != nil {
 		return nil, err
 	}
-	handler, err := webadmin.New(filepath.Join(state, "web-auth.json"), assets, os.Getenv("SYNCCAT_WEB_ORIGIN"), code, status)
+	handler, err := webadmin.New(filepath.Join(console.State, "web-auth.json"), assets, os.Getenv("SYNCCAT_WEB_ORIGIN"), code, status, console)
 	if err != nil {
 		return nil, err
 	}
@@ -68,4 +68,25 @@ func startWeb(ctx context.Context, address, assets, state string, manager *synct
 		}
 	}()
 	return server, nil
+}
+
+func recordObservation(ctx context.Context, console *webadmin.Console) {
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case now := <-ticker.C:
+			console.Observation.Tick(ctx, now, func() observe.Source {
+				select {
+				case console.Gate <- struct{}{}:
+					defer func() { <-console.Gate }()
+					return console.Manager.CaptureObservation()
+				case <-ctx.Done():
+					return observe.Source{}
+				}
+			})
+		case <-ctx.Done():
+			return
+		}
+	}
 }

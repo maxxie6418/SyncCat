@@ -9,7 +9,7 @@ import { SpaceInvitations, SpaceSharing } from './SpaceSharing';
 import { SyncModeSettings } from './SyncModeSettings';
 import './spaces.css';
 
-type Props = { ws: Workspace; selectedId: string | null; onSelect: (id: string | null) => void; focusInvitations?: boolean; startCreating?: boolean };
+type Props = { ws: Workspace; selectedId: string | null; onSelect: (id: string | null) => void; focusInvitations?: boolean; startCreating?: boolean; openBrowser: (id: string) => void };
 type Change = { kind: 'rename' | 'remove'; space: Space };
 
 function indexedSize(space: Space) {
@@ -71,7 +71,7 @@ function ChangeDialog({ change, ws, dismiss }: { change: Change; ws: Workspace; 
   </Modal>;
 }
 
-function Details({ space, ws, change }: { space: Space; ws: Workspace; change: (value: Change) => void }) {
+function Details({ space, ws, change, openBrowser }: { space: Space; ws: Workspace; change: (value: Change) => void; openBrowser: (id: string) => void }) {
   const disabled = !!ws.pending;
   const status = spaceStatus(space);
   const time = displayTime(ws.snapshot?.observedAt);
@@ -79,7 +79,8 @@ function Details({ space, ws, change }: { space: Space; ws: Workspace; change: (
     <header className="sp-head"><div className="sp-title"><i aria-hidden="true" /><h1 title={space.label || space.id}>{space.label || space.id}</h1><Badge status={status} /></div>
       <div className="sp-tools">
         <button className="btn sp-square" title="扫描此空间" aria-label="扫描此空间" disabled={disabled || space.paused} onClick={() => void ws.scan(space.id)}><Icon name="refresh" /></button>
-        <button className="btn sp-square" title="打开目录" aria-label="打开目录" disabled={disabled} onClick={() => void ws.open(space.id)}><Icon name="folder" /></button>
+        <button className="btn sp-square" title={ws.web ? '浏览空间' : '打开目录'} aria-label={ws.web ? '浏览空间' : '打开目录'} disabled={disabled}
+          onClick={() => ws.web ? openBrowser(space.id) : void ws.open(space.id)}><Icon name="folder" /></button>
         <button className="btn sp-square" title={space.paused ? '恢复同步' : '暂停同步'} aria-label={space.paused ? '恢复同步' : '暂停同步'} disabled={disabled} onClick={() => void ws.togglePause(space)}><Icon name={space.paused ? 'play' : 'pause'} /></button>
       </div>
     </header>
@@ -108,11 +109,13 @@ function Details({ space, ws, change }: { space: Space; ws: Workspace; change: (
   </section>;
 }
 
-export function SpacesView({ ws, selectedId, onSelect, focusInvitations, startCreating }: Props) {
+export function SpacesView({ ws, selectedId, onSelect, focusInvitations, startCreating, openBrowser }: Props) {
   const selectedEntry = useRef<HTMLButtonElement>(null);
   const [query, setQuery] = useState('');
   const [change, setChange] = useState<Change | null>(null);
   const [creating, setCreating] = useState(Boolean(startCreating));
+  const [directory, setDirectory] = useState('');
+  const [creationError, setCreationError] = useState('');
   const ready = ws.snapshot?.engineState === 'ready';
   const spaces = ready ? ws.snapshot!.spaces : [];
   const term = query.trim().toLowerCase();
@@ -127,12 +130,14 @@ export function SpacesView({ ws, selectedId, onSelect, focusInvitations, startCr
   }, [selected?.id, query]);
   const knownTotal = spaces.length > 0 && spaces.every(space => space.localBytes != null);
   const sum = knownTotal ? formatBytes(spaces.reduce((bytes, space) => bytes + (space.localBytes ?? 0), 0)) : '';
-  const inactive = !ws.desktopConnected || !!ws.pending;
+  const inactive = !ws.connected || !!ws.pending;
 
   async function addSpace() {
-    const result = await ws.add();
-    if (!result.ok) return;
+    setCreationError('');
+    const result = await ws.add(ws.web ? directory : undefined);
+    if (!result.ok) { setCreationError(result.error); return; }
     setCreating(false);
+    setDirectory('');
     setQuery('');
     const { spaceId } = result.snapshot;
     if (selected?.id === spaceId) selectedEntry.current?.scrollIntoView({ block: 'nearest' });
@@ -140,8 +145,8 @@ export function SpacesView({ ws, selectedId, onSelect, focusInvitations, startCr
   }
 
   let emptyTitle = '尚无同步空间';
-  let emptyDetail = '点击左侧加号，选择要同步的本地目录。';
-  if (!ws.desktopConnected) {
+  let emptyDetail = ws.web ? '点击左侧加号，在服务节点新建空间。' : '点击左侧加号，选择要同步的本地目录。';
+  if (!ws.connected) {
     emptyTitle = '等待连接桌面服务';
     emptyDetail = '请在 SyncCat 桌面端查看本机空间。';
   } else if (ws.readError || ws.snapshot?.engineState === 'unavailable') {
@@ -174,7 +179,7 @@ export function SpacesView({ ws, selectedId, onSelect, focusInvitations, startCr
       <SpaceInvitations ws={ws} focusOnOpen={focusInvitations} onAccepted={id => { setQuery(''); onSelect(id); }} />
       <footer className="sp-count mono"><span>{ready ? term ? visible.length + ' / ' + spaces.length + ' 个空间' : spaces.length + ' 个空间' : '空间数待获取'}</span><span>{sum}</span></footer>
     </aside>
-    {selected ? <Details key={selected.id} space={selected} ws={ws} change={setChange} /> :
+    {selected ? <Details key={selected.id} space={selected} ws={ws} change={setChange} openBrowser={openBrowser} /> :
       <section className="sp-empty"><Blank title={emptyTitle} detail={emptyDetail} />{ready && !!term && <button className="text-btn" onClick={() => setQuery('')}>清除搜索</button>}</section>}
     {creating && <Modal title="新建同步空间" size="medium" busy={Boolean(ws.pending)} onCancel={() => setCreating(false)}
       onSubmit={event => {
@@ -182,12 +187,15 @@ export function SpacesView({ ws, selectedId, onSelect, focusInvitations, startCr
         if (ready && !inactive) void addSpace();
       }} actions={<>
         <button type="button" className="btn" disabled={Boolean(ws.pending)} onClick={() => setCreating(false)}>取消</button>
-        <button type="submit" autoFocus className="btn primary" disabled={!ready || inactive}>选择目录并创建</button>
+        <button type="submit" autoFocus={!ws.web} className="btn primary" disabled={!ready || inactive || ws.web && !directory}> {ws.web ? '创建空间' : '选择目录并创建'}</button>
       </>}>
-      <label className="app-modal-field">空间名称<input placeholder="使用所选目录的名称" disabled /></label>
-      <label className="app-modal-field">本机目录<input placeholder="通过目录选择器指定" disabled /></label>
+      {ws.web ? <label className="app-modal-field">服务器目录名<input autoFocus required maxLength={120} value={directory} onChange={event => setDirectory(event.target.value)} /></label> : <>
+        <label className="app-modal-field">空间名称<input placeholder="使用所选目录的名称" disabled /></label>
+        <label className="app-modal-field">本机目录<input placeholder="通过目录选择器指定" disabled /></label>
+      </>}
       <label className="app-modal-field">同步模式<select disabled><option>双向同步</option></select></label>
       <small>创建后可在基础设置中重命名或修改同步模式。</small>
+      {creationError && <p role="alert" className="app-modal-problem">{creationError}</p>}
     </Modal>}
     {change && <ChangeDialog change={change} ws={ws} dismiss={() => setChange(null)} />}
   </div>;

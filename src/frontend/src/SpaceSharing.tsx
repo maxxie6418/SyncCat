@@ -105,6 +105,7 @@ export function SpaceSharing({ space, ws }: { space: Space; ws: Workspace }) {
 
 function AcceptSpace({ invite, ws, dismiss, accepted }: { invite: Invitation; ws: Workspace; dismiss: () => void; accepted: () => void }) {
   const [mode, setMode] = useState<SyncMode>('sendreceive');
+  const [directory, setDirectory] = useState('');
   const [error, setError] = useState('');
   const busy = Boolean(ws.pending);
   const connected = ws.snapshot?.devices?.some(device => device.id === invite.deviceId && device.connected);
@@ -112,15 +113,16 @@ function AcceptSpace({ invite, ws, dismiss, accepted }: { invite: Invitation; ws
     event.preventDefault();
     if (busy || !connected) return;
     setError('');
-    const result = await ws.accept(invite.folderId, invite.deviceId, mode);
+    const result = await ws.accept(invite.folderId, invite.deviceId, mode, ws.web ? directory : undefined);
     if (result.ok) accepted();
     else setError(result.error);
   }
   return <Modal title="接受空间分享" busy={busy} onCancel={dismiss} onSubmit={submit} actions={<>
     <button className="btn" type="button" disabled={busy} onClick={dismiss}>取消</button>
-    <button className="btn primary" type="submit" disabled={busy || !connected}>选择文件夹</button>
+    <button className="btn primary" type="submit" disabled={busy || !connected || ws.web && !directory}>{ws.web ? '接受分享' : '选择文件夹'}</button>
   </>}>
     <p>{invite.label}</p>
+    {ws.web && <label className="app-modal-field">服务器目录名<input required maxLength={120} value={directory} onChange={event => setDirectory(event.target.value)} /></label>}
     <SyncModeSelect mode={mode} change={setMode} locked={busy} allowReceive />
     {mode === 'receiveonly' ? <small>本机修改不会向对端发送。此模式在加入后锁定。</small> : null}
     {!connected ? <small>等待来源设备连接。</small> : null}

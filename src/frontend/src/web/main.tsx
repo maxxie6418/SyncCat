@@ -1,45 +1,14 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
 import logo from '../assets/synccat-logo.svg';
+import { App as Console } from '../App';
+import { api, RequestError, sessionExpired } from './requests';
 import '../tokens.css';
+import '../styles.css';
+import '../motion.css';
 import './web.css';
 
 type Session = { signedIn: boolean; needsActivation?: boolean; lockedUntil?: number };
-type Status = {
-  deviceName: string;
-  deviceId: string;
-  appVersion: string;
-  engineVersion: string;
-  engineState: string;
-  spaceCount: number;
-  deviceCount: number;
-};
-
-class RequestError extends Error {
-  constructor(message: string, readonly status: number, readonly lockedUntil?: number) {
-    super(message);
-  }
-}
-
-async function api<T>(path: string, body?: Record<string, unknown>, signal?: AbortSignal): Promise<T> {
-  let response: Response;
-  try {
-    response = await fetch(path, body ? {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-      signal,
-    } : { signal });
-  } catch {
-    throw new Error('暂时无法连接 SyncCat。');
-  }
-  const payload = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    throw new RequestError(payload.error ?? '请求失败，请重试。', response.status, payload.lockedUntil);
-  }
-  return payload;
-}
-
 const toMessage = (reason: unknown) => reason instanceof Error ? reason.message : '请求失败，请重试。';
 
 function Authenticate({ activation, onSession, initialLock }: {
@@ -127,49 +96,6 @@ function Authenticate({ activation, onSession, initialLock }: {
   );
 }
 
-function Overview({ onSession }: { onSession: (session: Session) => void }) {
-  const [status, setStatus] = useState<Status>();
-  const [error, setError] = useState('');
-  const [refresh, setRefresh] = useState(0);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    api<Status>('/api/status', undefined, controller.signal).then(setStatus).catch(reason => {
-      if (controller.signal.aborted) return;
-      if (reason instanceof RequestError && reason.status === 401) {
-        onSession({ signedIn: false });
-      } else {
-        setError(toMessage(reason));
-      }
-    });
-    return () => controller.abort();
-  }, [onSession, refresh]);
-
-  const stateLabel = status?.engineState === 'ready' ? '运行中' : status?.engineState === 'starting' ? '正在启动' : '不可用';
-  return (
-    <section className="card overview">
-      <div className="overview-heading">
-        <h1>节点状态</h1>
-        <button className="secondary" onClick={() => { setError(''); setRefresh(value => value + 1); }}>刷新</button>
-      </div>
-      {error ? <p className="feedback" role="alert">{error}</p> : null}
-      {status ? (
-        <>
-          <p className={`engine ${status.engineState === 'ready' ? 'ready' : ''}`}>{stateLabel}</p>
-          <dl>
-            <div><dt>节点名称</dt><dd>{status.deviceName || '—'}</dd></div>
-            <div><dt>同步空间</dt><dd>{status.spaceCount}</dd></div>
-            <div><dt>SyncCat</dt><dd>{status.appVersion}</dd></div>
-            <div><dt>已配对设备</dt><dd>{status.deviceCount}</dd></div>
-            <div><dt>Syncthing</dt><dd>{status.engineVersion || '—'}</dd></div>
-            <div className="device-id"><dt>设备 ID</dt><dd>{status.deviceId || '—'}</dd></div>
-          </dl>
-        </>
-      ) : error ? null : <p role="status">正在读取节点状态…</p>}
-    </section>
-  );
-}
-
 function App() {
   const [session, setSession] = useState<Session>();
   const [error, setError] = useState('');
@@ -180,7 +106,12 @@ function App() {
     api<Session>('/api/auth/session', undefined, controller.signal).then(setSession).catch(reason => {
       if (!controller.signal.aborted) setError(toMessage(reason));
     });
-    return () => controller.abort();
+    const expire = () => setSession({ signedIn: false });
+    window.addEventListener(sessionExpired, expire);
+    return () => {
+      controller.abort();
+      window.removeEventListener(sessionExpired, expire);
+    };
   }, []);
 
   async function logout() {
@@ -195,16 +126,21 @@ function App() {
     }
   }
 
+  if (session?.signedIn) {
+    return <Console web toolbar={<>
+      {error ? <span className="muted" role="alert">{error}</span> : null}
+      <button className="btn" type="button" onClick={() => void logout()} disabled={leaving}>退出登录</button>
+    </>} />;
+  }
+
   return (
-    <main className={session?.signedIn ? 'wide' : session?.needsActivation ? 'activation' : undefined}>
+    <main className={session?.needsActivation ? 'web-gate activation' : 'web-gate'}>
       <header>
         <div className="brand"><img alt="" src={logo} /><span>SyncCat</span></div>
-        {session?.signedIn ? <button className="secondary" onClick={logout} disabled={leaving}>退出登录</button> : null}
       </header>
       {error ? <p className="alert" role="alert">{error}</p> : null}
       {session ? (
-        session.signedIn ? <Overview onSession={setSession} />
-          : <Authenticate activation={!!session.needsActivation} onSession={setSession} initialLock={session.lockedUntil} />
+        <Authenticate activation={!!session.needsActivation} onSession={setSession} initialLock={session.lockedUntil} />
       ) : error ? <button className="secondary" onClick={() => window.location.reload()}>重试</button>
         : <p role="status">正在连接 SyncCat…</p>}
     </main>

@@ -114,7 +114,7 @@ func TestManagedEngine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	created := first.(addSpaceResult)
+	created := first.(AddSpaceResult)
 	if !created.Created || created.SpaceID == "" || len(created.Spaces) != 1 || created.Spaces[0].ID != created.SpaceID {
 		t.Fatal("new space response did not identify the created space")
 	}
@@ -122,7 +122,7 @@ func TestManagedEngine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reused := second.(addSpaceResult)
+	reused := second.(AddSpaceResult)
 	if reused.Created || reused.SpaceID != created.SpaceID || len(reused.Spaces) != 1 || reused.Spaces[0].Label != "space" {
 		t.Fatal("duplicate selection did not identify the existing space")
 	}

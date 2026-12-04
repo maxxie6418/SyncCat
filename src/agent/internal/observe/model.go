@@ -38,6 +38,8 @@ type Usage struct {
 	WrittenBytes    *uint64 `json:"writtenBytes,omitempty"`
 }
 
+func ProcessUsage(pid int) *Usage { return processUsage(pid) }
+
 type Path struct {
 	Device  string `json:"deviceId"`
 	Channel string `json:"channel"`

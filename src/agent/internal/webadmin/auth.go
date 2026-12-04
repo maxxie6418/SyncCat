@@ -54,8 +54,12 @@ type auth struct {
 	state          authState
 	file           string
 	activationCode string
-	sessions       map[string]time.Time
+	sessions       map[string]loginSession
 	now            func() time.Time
+}
+
+type loginSession struct {
+	expires, verifiedUntil time.Time
 }
 
 func readAuthState(file string) (authState, error) {
@@ -89,7 +93,7 @@ func openAuth(file, code string) (*auth, error) {
 	if err != nil {
 		return nil, err
 	}
-	a := &auth{file: file, state: state, sessions: make(map[string]time.Time), now: time.Now}
+	a := &auth{file: file, state: state, sessions: make(map[string]loginSession), now: time.Now}
 	if state.MustChange {
 		if !validCode(code) {
 			return nil, ErrActivationCode
@@ -196,15 +200,15 @@ func (a *auth) rejectAttempt(now time.Time, reason error) (string, time.Time, er
 }
 
 func (a *auth) startSession(now time.Time) string {
-	for token, expires := range a.sessions {
-		if !now.Before(expires) {
+	for token, session := range a.sessions {
+		if !now.Before(session.expires) {
 			delete(a.sessions, token)
 		}
 	}
 	value := make([]byte, 32)
 	rand.Read(value)
 	token := base64.RawURLEncoding.EncodeToString(value)
-	a.sessions[token] = now.Add(sessionLifetime)
+	a.sessions[token] = loginSession{expires: now.Add(sessionLifetime)}
 	return token
 }
 
@@ -212,7 +216,7 @@ func (a *auth) session(token string) sessionView {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	now := a.now()
-	alive := now.Before(a.sessions[token])
+	alive := now.Before(a.sessions[token].expires)
 	view := sessionView{SignedIn: alive, NeedsActivation: a.state.MustChange}
 	if now.Before(a.state.LockedUntil) {
 		view.LockedUntil = a.state.LockedUntil.UnixMilli()
@@ -224,6 +228,63 @@ func (a *auth) logout(token string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	delete(a.sessions, token)
+}
+
+func (a *auth) verify(token, password string) (time.Time, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	now := a.now()
+	session := a.sessions[token]
+	if !now.Before(session.expires) {
+		return time.Time{}, errSession
+	}
+	if now.Before(a.state.LockedUntil) {
+		return a.state.LockedUntil, errLocked
+	}
+	hash, err := passwordKey(password, a.state.Salt)
+	if err != nil {
+		return time.Time{}, errStore
+	}
+	if subtle.ConstantTimeCompare(hash, a.state.Hash) != 1 {
+		_, until, err := a.rejectAttempt(a.now(), errCredentials)
+		return until, err
+	}
+	session.verifiedUntil = minTime(session.expires, a.now().Add(5*time.Minute))
+	a.sessions[token] = session
+	return session.verifiedUntil, nil
+}
+
+func minTime(a, b time.Time) time.Time {
+	if a.Before(b) {
+		return a
+	}
+	return b
+}
+
+func (a *auth) verified(token string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.now().Before(a.sessions[token].verifiedUntil)
+}
+
+func (a *auth) changePassword(token, password string) (string, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if !a.now().Before(a.sessions[token].verifiedUntil) {
+		return "", errSession
+	}
+	if !qualifies(password) || password == "admin321" {
+		return "", errPassword
+	}
+	state := authState{Username: a.state.Username}
+	if err := setPassword(&state, password); err != nil {
+		return "", err
+	}
+	if err := a.save(state); err != nil {
+		return "", err
+	}
+	clear(a.sessions)
+	return a.startSession(a.now()), nil
 }
 
 func (a *auth) activate(code, username, password string) (string, time.Time, error) {

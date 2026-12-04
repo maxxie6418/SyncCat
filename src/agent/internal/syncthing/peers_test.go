@@ -115,7 +115,7 @@ func TestNativePeerLifecycle(t *testing.T) {
 	}
 	newOffer := func(path string) string {
 		t.Helper()
-		id := action(a, Request{Action: "add_space", Path: path}).(addSpaceResult).SpaceID
+		id := action(a, Request{Action: "add_space", Path: path}).(AddSpaceResult).SpaceID
 		if !regexp.MustCompile(`^sp-[a-z2-7]{12}$`).MatchString(id) {
 			t.Fatalf("unexpected generated Folder ID %q", id)
 		}
@@ -242,7 +242,7 @@ func TestNativePeerLifecycle(t *testing.T) {
 	waitForPeer(t, "resumed device", connected)
 
 	sendPath, sendRemote := blank("send-only"), blank("receive-from-send-only")
-	sendFolder := action(a, Request{Action: "add_space", Path: sendPath}).(addSpaceResult).SpaceID
+	sendFolder := action(a, Request{Action: "add_space", Path: sendPath}).(AddSpaceResult).SpaceID
 	action(a, Request{Action: "set_space_mode", ID: sendFolder, Mode: modeSend})
 	action(a, Request{Action: "share_space", ID: sendFolder, DeviceID: b.device})
 	awaitOffer := func(id string) {

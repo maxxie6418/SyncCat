@@ -163,3 +163,31 @@ func TestUpgradeReadsLegacyAccountAndRequiresCodeForPendingInstall(t *testing.T)
 		t.Fatal("opening configured legacy state should preserve the on-disk record")
 	}
 }
+
+func TestVerificationExpiresAndPasswordChangeRotatesSessions(t *testing.T) {
+	a := activatedAuth(t, filepath.Join(t.TempDir(), "auth.json"))
+	now := time.Now()
+	a.now = func() time.Time { return now }
+	one, _, err := a.login(adminName, testPassword)
+	if err != nil || a.verified(one) {
+		t.Fatal("sign-in unexpectedly grants verified writes")
+	}
+	two, _, err := a.login(adminName, testPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.verify(one, testPassword); err != nil || !a.verified(one) || a.verified(two) {
+		t.Fatal("verification must be limited to the current session")
+	}
+	now = now.Add(5 * time.Minute)
+	if a.verified(one) {
+		t.Fatal("verification did not expire")
+	}
+	if _, err := a.verify(one, testPassword); err != nil {
+		t.Fatal(err)
+	}
+	updated, err := a.changePassword(one, "Updated!1234")
+	if err != nil || !a.session(updated).SignedIn || a.session(one).SignedIn || a.session(two).SignedIn || a.verified(updated) {
+		t.Fatal("password change must revoke previous sessions and their verification")
+	}
+}

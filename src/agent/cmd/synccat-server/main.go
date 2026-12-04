@@ -13,9 +13,11 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"time"
 
+	"synccat/agent/internal/observe"
 	"synccat/agent/internal/syncthing"
 	"synccat/agent/internal/webadmin"
 )
@@ -93,8 +95,27 @@ func serve(args []string) error {
 	gate := make(chan struct{}, 1)
 	gate <- struct{}{}
 	var webServer *http.Server
+	var console *webadmin.Console
+	var background sync.WaitGroup
 	if *webListen != "" {
-		webServer, err = startWeb(ctx, *webListen, *webAssets, *state, manager, gate)
+		observation := observe.New(*state, os.Getenv("SYNCCAT_OBSERVATION_OFF") == "1")
+		defer observation.Close()
+		console = &webadmin.Console{Manager: manager, Observation: observation, Spaces: *spaces, State: *state, Gate: gate}
+		activity, activityErr := webadmin.OpenActivity(*state)
+		if activityErr != nil {
+			log.Print("文件活动数据库初始化失败。")
+		} else {
+			defer activity.Close()
+			console.Activity = activity
+		}
+		backups, backupErr := webadmin.NewBackups(ctx, console, "/backups", "/run/synccat-backup-secrets")
+		if backupErr != nil {
+			log.Print("备份任务配置无法读取。")
+		} else {
+			console.Backups = backups
+			defer func() { cancel(); backups.Close() }()
+		}
+		webServer, err = startWeb(ctx, *webListen, *webAssets, console)
 		if errors.Is(err, webadmin.ErrActivationCode) {
 			return fmt.Errorf("Web 管理端启动失败：%w", err)
 		}
@@ -111,6 +132,14 @@ func serve(args []string) error {
 		return err
 	}
 	<-gate
+	if webServer != nil {
+		defer func() { cancel(); background.Wait() }()
+		background.Go(func() { recordObservation(ctx, console) })
+		background.Go(func() { console.RecordActivity(ctx) })
+		if console.Backups != nil {
+			background.Go(console.Backups.Schedule)
+		}
+	}
 
 	server := &http.Server{
 		Handler:           newControlHandler(manager, *spaces, uint16(*port), gate),
@@ -124,14 +153,7 @@ func serve(args []string) error {
 	go func() { serving <- server.Serve(listener) }()
 	log.Printf("SyncCat %s · Syncthing %s · TCP/UDP %d", appVersion, engineVersion, *port)
 
-	var result error
-	select {
-	case <-ctx.Done():
-	case <-manager.Done():
-		result = errors.New("受管同步引擎已退出。")
-	case err := <-serving:
-		result = err
-	}
+	result := waitForEngine(ctx, manager, gate, serving)
 	cancel()
 	shutdown, finish := context.WithTimeout(context.Background(), 15*time.Second)
 	defer finish()
@@ -145,4 +167,34 @@ func serve(args []string) error {
 		return err
 	}
 	return result
+}
+
+func waitForEngine(ctx context.Context, manager *syncthing.Manager, gate chan struct{}, serving <-chan error) error {
+	for {
+		var done <-chan struct{}
+		select {
+		case gate <- struct{}{}:
+			done = manager.Done()
+			<-gate
+		case <-ctx.Done():
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case err := <-serving:
+			return err
+		case <-done:
+			select {
+			case gate <- struct{}{}:
+				current := manager.Done()
+				<-gate
+				if current == done {
+					return errors.New("受管同步引擎已退出。")
+				}
+			case <-ctx.Done():
+				return nil
+			}
+		}
+	}
 }

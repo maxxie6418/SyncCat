@@ -23,6 +23,7 @@ services:
     volumes:
       - node-state:/var/lib/synccat
       - space-data:/spaces
+      - backup-data:/backups
     healthcheck:
       test: ["CMD", "synccat-server", "ctl", "health"]
       interval: 15s
@@ -38,3 +39,4 @@ services:
 volumes:
   node-state:
   space-data:
+  backup-data:

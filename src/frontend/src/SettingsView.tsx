@@ -3,6 +3,7 @@ import { Modal } from './Modal';
 import { UpdateControls } from './UpdateControls';
 import { Card, DisabledAction, Tabs, Tip } from './ui';
 import type { Workspace } from './useWorkspace';
+import { AdministratorSettings, TransferSettings } from './web/ServerSettings';
 import './settings.css';
 
 export type Theme = 'system' | 'light' | 'dark';
@@ -33,9 +34,8 @@ export function SettingsView({ ws, theme, setTheme, openDeveloperTools }: {
     { label: 'Syncthing', value: snapshot?.engineVersion },
     { label: '锁定引擎版本', value: snapshot?.expectedEngineVersion },
     { label: 'Tailscale（tsnet）' },
-    { label: '运行环境', value: desktop ? '桌面客户端' : '网页预览' },
-    { label: '配置目录' },
-    { label: '数据目录' },
+    { label: '运行环境', value: ws.web ? 'Docker 服务节点' : desktop ? '桌面客户端' : '网页预览' },
+    ...(!ws.web ? [{ label: '配置目录' }, { label: '数据目录' }] : []),
   ];
 
   return <div className="settings-view">
@@ -53,19 +53,19 @@ export function SettingsView({ ws, theme, setTheme, openDeveloperTools }: {
         </Card>}
       </> },
       { id: 'sync', label: '同步与体验', content: <>
-        <Card title="传输策略">{['本机默认路线', '全局上传上限', '全局下载上限'].map(name =>
-          <Setting key={name} name={name}><PendingSelect name={name} /></Setting>)}</Card>
+        {ws.web ? <TransferSettings /> : <Card title="传输策略">{['本机默认路线', '全局上传上限', '全局下载上限'].map(name =>
+          <Setting key={name} name={name}><PendingSelect name={name} /></Setting>)}</Card>}
         {desktop && <Card title="自动暂停">
           <Setting name="计费网络暂停" description="暂未接入"><PendingSwitch name="计费网络暂停" /></Setting>
           <Setting name="低电量暂停" description="暂未接入"><PendingSwitch name="低电量暂停" /></Setting>
         </Card>}
       </> },
       { id: 'security', label: '安全与日志', content: <>
-        <Card title="安全口令"><Setting name="冻结与解冻验证"><DisabledAction>修改口令</DisabledAction></Setting></Card>
+        {ws.web ? <AdministratorSettings /> : <Card title="安全口令"><Setting name="冻结与解冻验证"><DisabledAction>修改口令</DisabledAction></Setting></Card>}
         <Card title="日志保留上限">
-          <Setting name="文件活动记录"><span className="muted">暂未接入</span></Setting>
-          {desktop ? <Setting name="网络诊断（JSONL）">
-            <button className="text-btn" type="button" onClick={openDeveloperTools}>打开开发者工具</button>
+          <Setting name="文件活动记录"><span className="muted">{ws.web ? '30 天 · SQLite 有界存储' : '暂未接入'}</span></Setting>
+          {ws.connected ? <Setting name="网络诊断（JSONL）">
+            <button className="text-btn" type="button" onClick={openDeveloperTools}>{ws.web ? '打开 AI 诊断中心' : '打开开发者工具'}</button>
           </Setting> : null}
         </Card>
       </> },
@@ -76,7 +76,7 @@ export function SettingsView({ ws, theme, setTheme, openDeveloperTools }: {
         <div className="settings-stack">
           <Card title="引擎维护">
             <Setting name="重启同步引擎" description="同步会在重启期间短暂停止。">
-              <button type="button" className="btn" disabled={!desktop || busy} onClick={() => setRestarting(true)}>重启引擎</button>
+              <button type="button" className="btn" disabled={!ws.connected || busy} onClick={() => setRestarting(true)}>重启引擎</button>
             </Setting>
           </Card>
           {desktop && <Card title="卸载"><Setting name="卸载 SyncCat"><DisabledAction>卸载选项</DisabledAction></Setting></Card>}
@@ -85,7 +85,7 @@ export function SettingsView({ ws, theme, setTheme, openDeveloperTools }: {
     ]} />
     {restarting && <Modal title="重启同步引擎" busy={busy} onCancel={() => setRestarting(false)} onSubmit={async event => {
       event.preventDefault();
-      if (!desktop || busy) return;
+      if (!ws.connected || busy) return;
       await ws.restart();
       setRestarting(false);
     }} actions={<>

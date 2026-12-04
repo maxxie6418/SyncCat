@@ -17,7 +17,7 @@ func TestHTTPSActivationSetsAccountAndConsumesCode(t *testing.T) {
 	}
 	state := filepath.Join(root, "auth.json")
 	overview := func(context.Context) (Status, error) { return Status{DeviceName: "test-node"}, nil }
-	handler, err := New(state, root, "https://synccat.example.com", testCode, overview)
+	handler, err := New(state, root, "https://synccat.example.com", testCode, overview, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +71,7 @@ func TestHTTPSActivationSetsAccountAndConsumesCode(t *testing.T) {
 	request("POST", public+"/api/auth/activate", activation(testCode, "another!1234"), nil, public, 409)
 	request("POST", public+"/api/auth/logout", "{}", session, public, 200)
 	request("GET", public+"/api/status", "", session, "", 401)
-	handler, err = New(state, root, public, "", overview)
+	handler, err = New(state, root, public, "", overview, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

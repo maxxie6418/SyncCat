@@ -23,7 +23,7 @@ export function Topology({ ws, samples, title, selected, onSelect }: {
   const snapshot = ws.snapshot;
   const ready = snapshot?.engineState === 'ready';
   const peers = ready ? snapshot.devices ?? [] : [];
-  const status = engineStatus(snapshot, ws.readError, ws.desktopConnected);
+  const status = engineStatus(snapshot, ws.readError, ws.connected);
   const rows = Math.max(2, peers.length);
   const localId = snapshot?.deviceId;
   function select(id: string) { onSelect?.(id === selected ? '' : id); }

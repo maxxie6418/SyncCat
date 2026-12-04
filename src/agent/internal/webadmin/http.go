@@ -30,6 +30,7 @@ type Status struct {
 
 type webAdmin struct {
 	auth      *auth
+	activity  *Activity
 	status    func(context.Context) (Status, error)
 	now       func() time.Time
 	proxyHost string
@@ -41,7 +42,7 @@ type sessionView struct {
 	LockedUntil     int64 `json:"lockedUntil,omitempty"`
 }
 
-func New(stateFile, assets, origin, activationCode string, status func(context.Context) (Status, error)) (http.Handler, error) {
+func New(stateFile, assets, origin, activationCode string, status func(context.Context) (Status, error), console *Console) (http.Handler, error) {
 	credentials, err := openAuth(stateFile, activationCode)
 	if err != nil {
 		return nil, err
@@ -71,6 +72,10 @@ func New(stateFile, assets, origin, activationCode string, status func(context.C
 	mux.HandleFunc("POST /api/auth/activate", admin.activate)
 	mux.HandleFunc("POST /api/auth/logout", admin.logout)
 	mux.HandleFunc("GET /api/status", admin.getStatus)
+	if console != nil {
+		admin.activity = console.Activity
+		mux.Handle("/api/console/", admin.consoleHandler(console))
+	}
 	protected := http.NewCrossOriginProtection().Handler(mux)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !isLocalHost(r) && (!secureRequest(r) || proxyHost == "" || !strings.EqualFold(r.Host, proxyHost)) {
@@ -147,6 +152,7 @@ func (a *webAdmin) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	token, until, err := a.auth.login(input.Username, input.Password)
+	a.recordSignin(r, "password", until, err)
 	a.finishAuthentication(w, r, token, until, err)
 }
 
@@ -160,6 +166,7 @@ func (a *webAdmin) activate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	token, until, err := a.auth.activate(input.Code, input.Username, input.Password)
+	a.recordSignin(r, "activation", until, err)
 	a.finishAuthentication(w, r, token, until, err)
 }
 

@@ -44,7 +44,7 @@ type Request struct {
 	Mode     string `json:"mode"`
 }
 
-type addSpaceResult struct {
+type AddSpaceResult struct {
 	Snapshot
 	SpaceID string `json:"spaceId"`
 	Created bool   `json:"created"`
@@ -363,7 +363,7 @@ func (m *Manager) Action(ctx context.Context, req Request) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		return addSpaceResult{Snapshot: m.Snapshot(ctx), SpaceID: spaceID, Created: created}, nil
+		return AddSpaceResult{Snapshot: m.Snapshot(ctx), SpaceID: spaceID, Created: created}, nil
 	}
 	if id == "" {
 		return nil, errors.New("缺少同步空间标识。")

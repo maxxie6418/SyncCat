@@ -11,7 +11,7 @@ FROM golang:1.27.4-bookworm AS build
 
 ARG TARGETARCH
 WORKDIR /src
-RUN apt-get update && apt-get install -y --no-install-recommends jq \
+RUN apt-get update && apt-get install -y --no-install-recommends jq bzip2 \
     && rm -rf /var/lib/apt/lists/*
 
 COPY scripts/syncthing.lock.json ./syncthing.lock.json
@@ -32,6 +32,19 @@ RUN set -eu; \
     printf 'Official unmodified Syncthing %s (MPL-2.0)\nCorresponding source: https://github.com/syncthing/syncthing/tree/%s\nOfficial release: %s\nArchive SHA-256: %s\n' "$version" "$version" "$url" "$digest" > /out/notices/SOURCE.txt; \
     rm -rf /tmp/engine /tmp/engine.tar.gz
 
+RUN set -eu; \
+    version=0.19.1; \
+    archive="restic_${version}_linux_amd64.bz2"; \
+    digest=f415415624dcc452f2a02b8c33641791a8c6d6d3b65bbb3543fcf9a25151585c; \
+    curl --fail --location --silent --show-error --retry 3 --connect-timeout 20 \
+      --output /tmp/restic.bz2 "https://github.com/restic/restic/releases/download/v$version/$archive"; \
+    printf '%s  %s\n' "$digest" /tmp/restic.bz2 | sha256sum -c -; \
+    bzip2 -dc /tmp/restic.bz2 > /out/restic; \
+    chmod 0755 /out/restic; \
+    curl --fail --location --silent --show-error --retry 3 --connect-timeout 20 \
+      --output /out/restic-license.txt "https://raw.githubusercontent.com/restic/restic/v$version/LICENSE"; \
+    rm /tmp/restic.bz2
+
 COPY VERSION ./VERSION
 COPY agent/go.mod agent/go.sum ./agent/
 COPY agent/cmd/synccat-server ./agent/cmd/synccat-server
@@ -48,10 +61,13 @@ RUN set -eu; \
 
 FROM debian:bookworm-slim
 
-RUN install -d -m 0700 -o 10001 -g 10001 /var/lib/synccat /spaces
+RUN apt-get update && apt-get install -y --no-install-recommends rclone \
+    && rm -rf /var/lib/apt/lists/* \
+    && install -d -m 0700 -o 10001 -g 10001 /var/lib/synccat /spaces /backups /run/synccat-backup-secrets
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
-COPY --from=build /out/syncthing /out/synccat-server /usr/local/bin/
+COPY --from=build /out/syncthing /out/synccat-server /out/restic /usr/local/bin/
 COPY --from=build /out/notices/ /usr/share/licenses/syncthing/
+COPY --from=build /out/restic-license.txt /usr/share/licenses/restic/LICENSE
 COPY --from=web /frontend/dist-web/ /usr/share/synccat/web/
 ENV HOME=/var/lib/synccat
 USER 10001:10001

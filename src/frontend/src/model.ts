@@ -79,6 +79,7 @@ export interface Snapshot {
   deviceName?: string;
   engineStartedAt?: string;
   engineMemoryBytes?: number;
+  engineUsage?: ObservationUsage;
   onlineDeviceCount?: number;
   traffic?: { at: string; inBytesTotal: number; outBytesTotal: number };
   observedAt: string;
@@ -122,6 +123,7 @@ export interface ObservationRecord {
   reason?: string;
   inBytes?: number;
   outBytes?: number;
+  intervalMs?: number;
   agent?: ObservationUsage;
   engine?: ObservationUsage;
 }

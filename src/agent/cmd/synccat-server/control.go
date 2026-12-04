@@ -12,13 +12,9 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
-	"path/filepath"
 	"strconv"
-	"strings"
 	"time"
-	"unicode"
 
 	"synccat/agent/internal/syncthing"
 )
@@ -140,7 +136,7 @@ func execute(ctx context.Context, manager *syncthing.Manager, spaces string, por
 	case len(args) == 3 && args[0] == "space":
 		switch args[1] {
 		case "add":
-			path, err := prepareDirectory(spaces, args[2])
+			path, err := syncthing.PrepareServiceDirectory(spaces, args[2])
 			if err != nil {
 				return nil, err
 			}
@@ -157,7 +153,7 @@ func execute(ctx context.Context, manager *syncthing.Manager, spaces string, por
 		}
 		return manager.Action(ctx, syncthing.Request{Action: action, ID: args[2], DeviceID: args[3]})
 	case len(args) == 5 && args[0] == "space" && args[1] == "accept":
-		path, err := prepareDirectory(spaces, args[4])
+		path, err := syncthing.PrepareServiceDirectory(spaces, args[4])
 		if err != nil {
 			return nil, err
 		}
@@ -167,13 +163,9 @@ func execute(ctx context.Context, manager *syncthing.Manager, spaces string, por
 }
 
 func setAddress(ctx context.Context, manager *syncthing.Manager, device, address string) (syncthing.Snapshot, error) {
-	parsed, err := url.Parse(address)
-	if err != nil || (parsed.Scheme != "tcp" && parsed.Scheme != "quic") || parsed.User != nil ||
-		parsed.Hostname() == "" || parsed.Path != "" || parsed.RawQuery != "" || parsed.ForceQuery || parsed.Fragment != "" {
-		return syncthing.Snapshot{}, errors.New("请输入有效的 tcp://主机:端口 或 quic://主机:端口。")
-	}
-	if port, err := strconv.ParseUint(parsed.Port(), 10, 16); err != nil || port == 0 {
-		return syncthing.Snapshot{}, errors.New("同步地址需要明确端口。")
+	addresses, err := syncthing.ServiceAddresses(address)
+	if err != nil {
+		return syncthing.Snapshot{}, err
 	}
 	id, err := manager.DeviceID(device)
 	if err != nil {
@@ -182,28 +174,8 @@ func setAddress(ctx context.Context, manager *syncthing.Manager, device, address
 	if _, _, err := manager.PeerRouting(ctx, id); err != nil {
 		return syncthing.Snapshot{}, err
 	}
-	if err := manager.WritePeerRouting(ctx, id, []string{parsed.String(), "dynamic"}, nil); err != nil {
+	if err := manager.WritePeerRouting(ctx, id, addresses, nil); err != nil {
 		return syncthing.Snapshot{}, err
 	}
 	return manager.Snapshot(ctx), nil
-}
-
-func prepareDirectory(spaces, name string) (string, error) {
-	if name == "" || name == "." || name == ".." || strings.TrimSpace(name) != name ||
-		strings.ContainsAny(name, "/\\") || strings.IndexFunc(name, unicode.IsControl) >= 0 {
-		return "", errors.New("请填一个目录名，可使用引号包含空格。")
-	}
-	root, err := os.OpenRoot(spaces)
-	if err != nil {
-		return "", errors.New("空间卷不可用。")
-	}
-	defer root.Close()
-	if err := root.Mkdir(name, 0700); err != nil && !errors.Is(err, os.ErrExist) {
-		return "", errors.New("无法创建空间目录。")
-	}
-	info, err := root.Lstat(name)
-	if err != nil || !info.IsDir() {
-		return "", errors.New("空间目录必须是文件卷中的普通目录。")
-	}
-	return filepath.Join(spaces, name), nil
 }

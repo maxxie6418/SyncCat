@@ -57,6 +57,7 @@ type Snapshot struct {
 	DeviceName        string          `json:"deviceName,omitempty"`
 	EngineStartedAt   string          `json:"engineStartedAt,omitempty"`
 	EngineMemoryBytes *int64          `json:"engineMemoryBytes,omitempty"`
+	EngineUsage       *observe.Usage  `json:"engineUsage,omitempty"`
 	OnlineDeviceCount *int            `json:"onlineDeviceCount,omitempty"`
 	Traffic           *TransferTotals `json:"traffic,omitempty"`
 	ObservedAt        string          `json:"observedAt"`
