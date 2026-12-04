@@ -20,3 +20,9 @@ Go 沿用仓库的 1.27.4 工具链，Web 构建用 Node 26.13.0 与现有前端
 Windows 全量 Go 测试使用锁定的实际 Syncthing 引擎，Web 认证测试、Windows 和 Linux 目标 `go vet`、桌面与 Web 前端生产构建均通过。
 
 最终离线包 `SyncCat-v0.5.0-alpha.7-linux-amd64-docker.tar.gz`，SHA-256 `e4c16450a8a5ea50e3f76b675f4c06cdb42363bb1d420f822da74c1182242867`。[首次登录与部署](../../../src/deploy/docker/README.md#web-管理端首次登录)
+
+## GitHub 源码部署补验
+
+默认分支 `main` 未包含 Docker 部署定义。Docker 分支新增单文件入口 `src/deploy/docker/compose.source.yaml`，复用离线版服务配置，并从仓库上下文构建。私有仓库需要为部署平台提供读取权限。[源码部署步骤](../../../src/deploy/docker/README.md#从-github-仓库部署)
+
+从 GitHub 重新克隆 Docker 分支，确认 Compose 能解析构建路径、镜像标签和双卷配置。本机构建拉取 Docker Hub 基础镜像时反复发生 TLS 握手超时，冷构建待复验。导入已校验的 `alpha.7` 离线镜像后，使用同一份源码 Compose 带 `--no-build --pull never` 启动，容器健康检查为 `ready`，Web 会话接口正常响应。
