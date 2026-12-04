@@ -165,7 +165,7 @@ func run(ctx context.Context, manager *syncthing.Manager, network *tailnet.Manag
 	network.Restore()
 	manager.SetTailnetPathProbe(network.HasBridgeSession)
 	invites := shareinvite.New(manager, make(chan struct{}, 1), "", "", shareinvite.Tailnet{
-		Listen: network.ListenInvite, Dialer: network.InviteDialer,
+		Listen: network.ListenInvite, Dialer: network.InviteDialer, SyncPort: tailnet.InviteSyncPort(),
 		Bind: func(ctx context.Context, m *syncthing.Manager, device string, address netip.Addr, added bool) error {
 			return network.BindInvite(ctx, m, device, address, added)
 		},

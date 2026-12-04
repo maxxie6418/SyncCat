@@ -6,7 +6,13 @@ import (
 	"net"
 	"net/netip"
 	"slices"
+	"strconv"
 )
+
+func InviteSyncPort() uint16 {
+	port, _ := strconv.ParseUint(syncPort, 10, 16)
+	return uint16(port)
+}
 
 func (m *Manager) ListenInvite(ctx context.Context, port string) (net.Listener, netip.Addr, error) {
 	status := m.Status(ctx)

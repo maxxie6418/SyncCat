@@ -78,9 +78,10 @@ type record struct {
 
 // Tailnet callbacks are called with the same gate used by the desktop agent.
 type Tailnet struct {
-	Listen func(context.Context, string) (net.Listener, netip.Addr, error)
-	Dialer func(context.Context) func(context.Context, string, string) (net.Conn, error)
-	Bind   func(context.Context, *syncthing.Manager, string, netip.Addr, bool) error
+	Listen   func(context.Context, string) (net.Listener, netip.Addr, error)
+	Dialer   func(context.Context) func(context.Context, string, string) (net.Conn, error)
+	Bind     func(context.Context, *syncthing.Manager, string, netip.Addr, bool) error
+	SyncPort uint16
 }
 
 type Service struct {
@@ -285,13 +286,14 @@ func (s *Service) join(ctx context.Context, request Request) (string, error) {
 	}
 	var addresses []string
 	ip := endpoint.ip()
-	if !(endpoint.Pinned && isTailnet(ip)) && info.Port != 0 {
+	bindTailnet := endpoint.Pinned && isTailnet(ip) && remote.dial != nil && s.tailnet.Bind != nil
+	if !bindTailnet && info.Port != 0 {
 		origin, _ := url.Parse(endpoint.Origin)
 		addresses = []string{"tcp://" + net.JoinHostPort(origin.Hostname(), strconv.Itoa(int(info.Port))), "dynamic"}
 	}
 	err = s.Local(ctx, func() error {
 		added, err := s.manager.JoinLinkSpace(ctx, req, addresses)
-		if err != nil || s.tailnet.Bind == nil || !endpoint.Pinned || !isTailnet(ip) {
+		if err != nil || !bindTailnet {
 			return err
 		}
 		return s.tailnet.Bind(ctx, s.manager, req.DeviceID, ip, added)
@@ -309,13 +311,17 @@ func (s *Service) redeem(ctx context.Context, token [32]byte, action string, req
 	if invite == nil || !invite.info.Expires.After(s.now()) {
 		return Info{}, errExpired
 	}
+	info := invite.info
+	if tailPeer.IsValid() && s.tailnet.SyncPort != 0 {
+		info.Port = s.tailnet.SyncPort
+	}
 	if action == "inspect" {
 		if req.Password != "" {
 			if err := invite.checkPassword(req.Password, s.now()); err != nil {
 				return Info{}, err
 			}
 		}
-		return invite.info, nil
+		return info, nil
 	}
 	device, err := req.verify(invite.issuer)
 	if err != nil {
@@ -325,7 +331,7 @@ func (s *Service) redeem(ctx context.Context, token [32]byte, action string, req
 		return Info{}, errUsed
 	}
 	if invite.complete {
-		return invite.info, nil
+		return info, nil
 	}
 	if err := invite.checkPassword(req.Password, s.now()); err != nil {
 		return Info{}, err
@@ -356,7 +362,7 @@ func (s *Service) redeem(ctx context.Context, token [32]byte, action string, req
 		return Info{}, err
 	}
 	invite.complete = true
-	return invite.info, nil
+	return info, nil
 }
 
 func (invite *record) checkPassword(password string, now time.Time) error {

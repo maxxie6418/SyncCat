@@ -43,6 +43,20 @@ func TestInvitePasswordAndExpiry(t *testing.T) {
 	}
 }
 
+func TestInvitationAdvertisesTheSyncPortOfItsNetwork(t *testing.T) {
+	s := New(nil, make(chan struct{}, 1), "", "", Tailnet{SyncPort: 22000})
+	key := sha256.Sum256([]byte("route fixture"))
+	s.links[key] = &record{info: Info{Expires: time.Now().Add(lifetime), Port: 57123}}
+	ordinary, err := s.redeem(t.Context(), key, "inspect", claim{}, netip.Addr{})
+	if err != nil || ordinary.Port != 57123 {
+		t.Fatalf("native endpoint: %+v, %v", ordinary, err)
+	}
+	tail, err := s.redeem(t.Context(), key, "inspect", claim{}, netip.MustParseAddr("100.64.0.42"))
+	if err != nil || tail.Port != 22000 {
+		t.Fatalf("Tailnet endpoint: %+v, %v", tail, err)
+	}
+}
+
 func waitFor(t *testing.T, description string, predicate func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(28 * time.Second)
