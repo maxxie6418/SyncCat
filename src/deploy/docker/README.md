@@ -1,22 +1,27 @@
-# SyncCat Docker 云端测试版
+# SyncCat Docker 服务节点
 
-首包运行在 Linux x86_64，使用 Docker Engine 与 Docker Compose v2。它作为一台 SyncCat 设备参与 Syncthing 原生同步，可保存常驻副本并在设备错峰上线时交换文件。使用可运行 Docker 的账号通过 SSH 登录宿主机，再用 Compose 命令管理节点。
+SyncCat Docker 版可作为常驻服务节点部署到 Linux x86_64 服务器、HomeLab 或支持 Docker 的 NAS。每个节点可独立与桌面端或其他 Docker 节点配对，保存共享空间的完整文件。使用 Docker Engine 与 Compose v2，通过宿主机 SSH 管理。
 
 ## 部署离线包
 
-将 `SyncCat-v*-linux-amd64-docker.tar.gz` 上传到 Linux 服务器，在专用部署目录中解包。以下以首个候选包为例。
+将同一个版本的离线包上传到各台服务器，在各自的部署目录解包。首次部署会自动创建独立的状态卷和文件卷。
 
 ```bash
-tar -xzf SyncCat-v0.5.0-alpha.5-linux-amd64-docker.tar.gz
+tar -xzf SyncCat-v0.5.0-alpha.6-linux-amd64-docker.tar.gz
 sha256sum -c SHA256SUMS
 docker image load -i image.tar
+```
+
+在各台服务器的 `.env` 设置易识别的 `SYNCCAT_NODE_NAME`，例如 `synccat-storage-01`。启动后记录 `status` 返回的 `deviceName` 与 `deviceId`。不同宿主机均可使用 Compose 项目名 `synccat`。同一宿主机部署多个节点时，每个节点使用独立部署目录、项目名和端口，并在下文所有 `-p synccat` 命令中使用对应项目名。[Compose 主机名设置](https://docs.docker.com/reference/compose-file/services/#hostname)
+
+```bash
 docker compose -p synccat up -d --wait
 docker compose -p synccat exec -T synccat synccat-server ctl status
 ```
 
 `status` 的 `engineState` 应为 `ready`，同时显示 SyncCat 版本、引擎版本、Device ID、设备、空间与待处理邀请。启动失败时执行 `docker compose -p synccat logs --tail=100 synccat`。离线包已附带镜像和所需的 `.env`。[Docker 镜像载入说明](https://docs.docker.com/reference/cli/docker/image/load/)
 
-默认发布 `22001/tcp` 和 `22001/udp`，对应原生 TCP 和 QUIC 数据传输。在云安全组和主机防火墙允许所需来源访问这两个端口，并允许节点出站连接 Syncthing 的全局发现和中继。端口冲突时可在 `.env` 设置 `SYNCCAT_SYNC_PORT`，Compose 会同步修改监听与映射。需要绑定指定宿主机网卡时设置 `SYNCCAT_BIND_ADDRESS`。Syncthing 控制接口监听容器内的回环地址，SyncCat 管理命令使用非公开 Unix socket。[Syncthing 防火墙说明](https://docs.syncthing.net/users/firewall.html)
+默认发布 `22001/tcp` 和 `22001/udp`，对应原生 TCP 和 QUIC。按目标部署网络配置上游防火墙和 Docker 发布端口的访问范围；使用全局发现或公共中继时放行相关出站连接。可在 `.env` 设置 `SYNCCAT_SYNC_PORT` 和 `SYNCCAT_BIND_ADDRESS`。Syncthing 控制接口留在容器回环地址，SyncCat 管理命令使用 Unix socket。[Syncthing 防火墙说明](https://docs.syncthing.net/users/firewall.html) · [Docker 发布端口与防火墙](https://docs.docker.com/engine/network/packet-filtering-firewalls/)
 
 ## 与 Windows 配对和共享
 
@@ -55,6 +60,24 @@ docker compose -p synccat exec -T synccat synccat-server ctl device address WIND
 
 全部命令见 `docker compose -p synccat exec -T synccat synccat-server ctl --help`。
 
+## Docker 节点之间的配对
+
+在两台服务器上分别定义便捷命令 `ctl`。下文用 A、B 表示两个独立的服务节点。
+
+```bash
+ctl() { docker compose -p synccat exec -T synccat synccat-server ctl "$@"; }
+ctl status
+```
+
+先在 B 执行 `ctl pairing open`。在 A 执行 `ctl device add B_DEVICE_ID`。如果 B 有 A 可达的固定地址，在 A 执行 `ctl device address B_DEVICE_ID tcp://B_HOST:22001`，自定义端口时填写实际值。B 的 `status` 出现 A 的请求后，执行 `ctl device confirm A_DEVICE_ID`。
+
+等两端的 `ctl status` 都显示对方已连接。在 A 执行 `ctl space add shared` 并记录返回的 `spaceId`，再执行 `ctl space share FOLDER_ID B_DEVICE_ID`。待 B 收到邀请，在 B 执行 `ctl space accept FOLDER_ID A_DEVICE_ID shared`。用以下命令在 A 写入测试文件，分别在 A、B 核对哈希。反向测试时在 B 写入另一个文件并在 A 核对。
+
+```bash
+docker compose -p synccat exec -T synccat sh -c 'printf "%s\n" "Synced from A" > /spaces/shared/from-a.txt'
+docker compose -p synccat exec -T synccat sha256sum /spaces/shared/from-a.txt
+```
+
 ## 数据、停机和升级
 
 | 命名卷 | 内容 |
@@ -64,7 +87,43 @@ docker compose -p synccat exec -T synccat synccat-server ctl device address WIND
 
 日常停机用 `docker compose -p synccat stop`。`down` 会移除容器和项目网络；加上 `-v` 会同时删除这两个卷。
 
-升级前记录 `status` 中的 Device ID 和一份既有测试文件的哈希，停机后保存两个卷的副本。把新包解到独立目录，校验并载入镜像，把旧部署的端口和绑定地址设置带入新 `.env`。在新目录执行 `docker compose -p synccat up -d --wait`，再核对 Device ID 和文件哈希。固定的 Compose 项目名 `synccat` 让新容器复用原卷；候选阶段如需回滚，使用升级前一并保存的镜像与数据卷副本。[Compose 重建说明](https://docs.docker.com/reference/cli/docker/compose/up/) · [Compose 命名卷](https://docs.docker.com/reference/compose-file/volumes/)
+升级前记录 `status` 中的 Device ID、空间列表和一份既有文件的哈希，停机后保存两个卷的副本。把新包解到独立目录，校验并载入镜像，把旧部署的节点名、端口和绑定地址带入新 `.env`。用原 Compose 项目名运行 `docker compose -p synccat up -d --wait`，再核对 Device ID、空间和文件哈希。需要回滚时，停止已升级的项目，保留它的数据卷。用旧版本镜像和升级前的卷副本，按下一节操作恢复至新 Compose 项目的一对空卷。核对身份与文件后，由恢复出的节点继续服务。[Compose 重建说明](https://docs.docker.com/reference/cli/docker/compose/up/) · [Compose 命名卷](https://docs.docker.com/reference/compose-file/volumes/)
+
+## 将已有节点迁移到另一台服务器
+
+在旧服务器停止节点后，将两个卷导出到权限受限的目录。状态归档包含节点私钥。以下命令在部署目录执行，输出目录会由最后一条命令显示。
+
+```bash
+(
+  set -e
+  umask 077
+  backup_dir="$(mktemp -d "$PWD/synccat-snapshot.XXXXXXXX")"
+  docker compose -p synccat stop
+  docker compose -p synccat run --rm --no-deps -T --entrypoint tar synccat -C /var/lib/synccat -cf - . > "$backup_dir/node-state.tar"
+  docker compose -p synccat run --rm --no-deps -T --entrypoint tar synccat -C /spaces -cf - . > "$backup_dir/space-data.tar"
+  (cd "$backup_dir" && sha256sum node-state.tar space-data.tar > SHA256SUMS)
+  printf '%s\n' "$backup_dir"
+)
+```
+
+在新服务器解包并载入旧节点所用的同一版本镜像，准备好 `.env` 和 Compose，待两份归档恢复后再首次启动服务。把导出的目录安全传输到目标端，在部署目录执行以下命令，将 `SNAPSHOT_DIR` 替换为归档目录。命令先验证目标两份卷均为空。若解包中途失败，使用一对新的空卷重试。旧节点在迁移过程保持停机。
+
+```bash
+(
+  set -e
+  snapshot_dir="SNAPSHOT_DIR"
+  (cd "$snapshot_dir" && sha256sum -c SHA256SUMS)
+  docker compose -p synccat run --rm --no-deps -T --entrypoint sh synccat -ec \
+    'test -z "$(ls -A /var/lib/synccat)" && test -z "$(ls -A /spaces)"'
+  docker compose -p synccat run --rm --no-deps -T --entrypoint sh synccat -ec \
+    'test -z "$(ls -A /var/lib/synccat)" && tar -C /var/lib/synccat -xf -' < "$snapshot_dir/node-state.tar"
+  docker compose -p synccat run --rm --no-deps -T --entrypoint sh synccat -ec \
+    'test -z "$(ls -A /spaces)" && tar -C /spaces -xf -' < "$snapshot_dir/space-data.tar"
+  docker compose -p synccat up -d --wait
+)
+```
+
+核对原 Device ID、共享空间和代表性文件的 SHA-256。如果对端配置了固定地址，随目标服务器地址更新。新建独立同步节点时，从空卷启动以生成自己的 Device ID。此处的停机卷归档用于迁移和版本回滚。[Docker 卷备份与迁移](https://docs.docker.com/engine/storage/volumes/#back-up-restore-or-migrate-data-volumes)
 
 ## 代码和镜像管理
 

@@ -1,6 +1,7 @@
 services:
   synccat:
     image: synccat:v${SYNCCAT_VERSION:?Set SYNCCAT_VERSION to the value from the release package}
+    hostname: "${SYNCCAT_NODE_NAME:-synccat}"
     platform: linux/amd64
     pull_policy: never
     command: ["serve", "--port", "${SYNCCAT_SYNC_PORT:-22001}"]
