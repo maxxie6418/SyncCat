@@ -1,0 +1,6 @@
+.developer-tools-view { display: grid; gap: var(--gutter); min-width: 0; padding-bottom: 14px; }
+.observation-history { display: grid; gap: 8px; min-width: 0; }
+.observation-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-block: 4px 8px; }
+.observation-actions .setting-select { min-width: min(160px, 100%); }
+.observation-history p { margin-block: 0; }
+.observation-empty { margin: 12px; }

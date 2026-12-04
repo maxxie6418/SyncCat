@@ -21,7 +21,9 @@ function PendingSwitch({ name }: { name: string }) {
   return <input type="checkbox" role="switch" className="setting-switch" aria-label={name + '（暂未接入）'} title="暂未接入" disabled />;
 }
 
-export function SettingsView({ ws, theme, setTheme }: { ws: Workspace; theme: Theme; setTheme: (theme: Theme) => void }) {
+export function SettingsView({ ws, theme, setTheme, openDeveloperTools }: {
+  ws: Workspace; theme: Theme; setTheme: (theme: Theme) => void; openDeveloperTools: () => void;
+}) {
   const [restarting, setRestarting] = useState(false);
   const desktop = ws.desktopConnected;
   const busy = Boolean(ws.pending);
@@ -62,7 +64,9 @@ export function SettingsView({ ws, theme, setTheme }: { ws: Workspace; theme: Th
         <Card title="安全口令"><Setting name="冻结与解冻验证"><DisabledAction>修改口令</DisabledAction></Setting></Card>
         <Card title="日志保留上限">
           <Setting name="文件活动记录"><span className="muted">暂未接入</span></Setting>
-          <Setting name="诊断日志（JSONL）"><span className="muted">暂未接入</span></Setting>
+          {desktop ? <Setting name="网络诊断（JSONL）">
+            <button className="text-btn" type="button" onClick={openDeveloperTools}>打开开发者工具</button>
+          </Setting> : null}
         </Card>
       </> },
       { id: 'engine', label: desktop ? '引擎与卸载' : '引擎与运行', content: <>

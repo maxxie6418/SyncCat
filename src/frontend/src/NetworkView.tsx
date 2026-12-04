@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { RateChart, SpeedReadings, trafficRates } from './EngineActivity';
 import type { useTrafficHistory } from './EngineActivity';
 import { deviceStatus, displayTime, engineStatus, nativePathLabel } from './model';
+import { ObservationHistory, observedPathLabel } from './ObservationHistory';
 import { peerName, Topology } from './Topology';
 import { Badge, Card, DisabledAction, Tabs, Tip } from './ui';
 import type { Workspace } from './useWorkspace';
@@ -38,6 +39,9 @@ export function NetworkView({ ws, samples, openExit }: {
   const scope = [{ id: '', label: '本机链路' }, ...(local ? [local] : []), ...peers.map(item => ({ id: item.id, label: peerName(item) }))];
   const scopedPeers = peer ? [peer] : peers;
   const connected = scopedPeers.filter(item => item.connected);
+  const observation = snapshot?.observation;
+  const recentPaths = observation?.at && snapshot && !observation.gap && Date.parse(snapshot.observedAt) - observation.at < 15_000
+    ? observation.paths : [];
   const paths = connected.flatMap(item => item.connections?.length ? item.connections.map(link => link.path) : item.paths?.length ? item.paths : [item.path]);
   const rates = trafficRates(snapshot, samples, peer?.id, 60_000);
   const nodes = scopedPeers.map(item => ({
@@ -82,14 +86,21 @@ export function NetworkView({ ws, samples, openExit }: {
     </div>
     <section className="card network-records" aria-label="网络观测记录">
       <Tabs label="观测记录类型" items={[
-        { id: 'events', label: '最近传输', actions: <select className="setting-select" aria-label="传输状态筛选（暂未接入）" disabled><option>全部状态</option></select>,
-          content: <NetworkTable columns={['时间', '传输内容', '同步空间', '发送 → 接收', '实际路径', '大小', '状态']} empty="传输记录暂未接入" /> },
+        { id: 'events', label: '观测历史', content: <>
+          {observation?.writeGap || observation?.gap ? <p className="muted observation-empty" role="status">本机采集存在缺口，部分时段缺少记录。</p> : null}
+          <ObservationHistory mode="regular" available={ws.desktopConnected} deviceId={peer?.id} />
+        </> },
         { id: 'nodes', label: '节点状态', content: <NetworkTable columns={['节点', '状态', '实际路径']} rows={nodes} empty="暂无节点数据" /> },
         { id: 'links', label: '链路明细', content: <NetworkTable columns={['对端设备', '所选通道', '实际路径', '本机出口', '采样时间']} empty="暂无已连接链路"
-          rows={connected.map(item => ({ id: item.id, cells: [peerName(item), <span className="muted">—</span>,
-            (item.paths?.length ? item.paths : [item.path]).map(nativePathLabel).join(' / '),
-            <button className="text-btn" type="button" onClick={() => openExit(item.id)}>核对本机出口</button>,
-            <time className="mono" dateTime={snapshot?.observedAt}>{displayTime(snapshot?.observedAt) || '—'}</time>] }))} /> },
+          rows={connected.map(item => {
+            const paths = recentPaths.filter(link => link.deviceId === item.id);
+            const labels = paths.length ? paths.map(link => observedPathLabel(link.channel, link.path))
+              : (item.paths?.length ? item.paths : [item.path]).map(nativePathLabel);
+            const at = paths.length && observation?.at ? new Date(observation.at).toISOString() : snapshot?.observedAt;
+            return { id: item.id, cells: [peerName(item), item.selectedRoute === 'tailnet' ? 'Tailnet' : item.selectedRoute === 'native' ? '原生' : '—',
+              [...new Set(labels)].join(' / '), <button className="text-btn" type="button" onClick={() => openExit(item.id)}>核对本机出口</button>,
+              <time className="mono" dateTime={at}>{displayTime(at) || '—'}</time>] };
+          })} /> },
         { id: 'compare', label: '通道对比', content: <>
           <div className="network-compare"><span className="muted">需要同一对设备的两条通道样本</span><DisabledAction>内存测速</DisabledAction></div>
           <NetworkTable columns={['通道', '平均速率', '峰值速率', '直连占比', '样本数']} empty="通道对比暂未接入" />

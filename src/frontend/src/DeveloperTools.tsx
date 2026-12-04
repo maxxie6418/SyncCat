@@ -1,0 +1,60 @@
+import { useEffect, useState } from 'react';
+import { ObservationHistory } from './ObservationHistory';
+import { peerName } from './Topology';
+import { desktop } from './runtime';
+import { Card } from './ui';
+import type { Workspace } from './useWorkspace';
+
+function RemainingTime({ expiresAt }: { expiresAt: number }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const seconds = Math.max(0, Math.ceil((expiresAt - now) / 1000));
+  return <span className="mono" role="timer">{Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')}</span>;
+}
+
+export function DeveloperTools({ ws }: { ws: Workspace }) {
+  const devices = ws.snapshot?.devices ?? [];
+  const observation = ws.snapshot?.observation;
+  const session = observation?.session;
+  const [selected, setSelected] = useState('');
+  const [busy, setBusy] = useState(false);
+  const activeDevice = devices.find(device => device.id === session?.deviceId);
+  const picked = devices.find(device => device.id === selected);
+
+  async function change(device: string | null) {
+    setBusy(true);
+    try {
+      await desktop.observationChange(device);
+      await ws.refresh();
+    } catch (error) {
+      ws.reportError(typeof error === 'string' ? error : '无法更新本机诊断会话。');
+    } finally { setBusy(false); }
+  }
+
+  return <div className="developer-tools-view">
+    <header className="page-header">
+      <div className="page-title-wrap"><h1>开发者工具</h1></div>
+    </header>
+    <Card title="深度网络诊断" action={session ? <RemainingTime key={session.expiresAt} expiresAt={session.expiresAt} /> : null}>
+      <p className="muted">选择一台对端，采集连接、切换及本机进程资源数据。诊断最多运行 15 分钟，采样期间会增加后台开销。</p>
+      <div className="observation-actions">
+        <select className="setting-select" aria-label="诊断对端" value={session?.deviceId ?? picked?.id ?? ''}
+          disabled={Boolean(session) || busy} onChange={event => setSelected(event.target.value)}>
+          <option value="">选择对端设备</option>
+          {session && !activeDevice ? <option value={session.deviceId}>当前诊断对端</option> : null}
+          {devices.map(device => <option key={device.id} value={device.id}>{peerName(device)}</option>)}
+        </select>
+        {session ? <button className="btn" type="button" disabled={busy} onClick={() => void change(null)}>结束诊断</button>
+          : <button className="btn primary" type="button" disabled={busy || !picked || !observation || observation.disabled || ws.snapshot?.engineState !== 'ready'}
+            onClick={() => { if (picked) void change(picked.id); }}>开始诊断</button>}
+      </div>
+      {observation?.writeGap ? <p className="muted" role="status">存储暂不可用，部分诊断记录可能缺失。</p> : null}
+    </Card>
+    <Card title="诊断记录" tip="CPU 与磁盘数值为观测时的进程累计值。">
+      <ObservationHistory mode="diagnostic" available={ws.desktopConnected} deviceId={picked?.id ?? session?.deviceId} />
+    </Card>
+  </div>;
+}

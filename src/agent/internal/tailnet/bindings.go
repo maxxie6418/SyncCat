@@ -133,6 +133,16 @@ func (m *Manager) peerStatus(ctx context.Context) (*ipnstate.Status, error) {
 	return status, nil
 }
 
+func (m *Manager) SelectedRoute(device string) string {
+	if m.bindingError != nil {
+		return ""
+	}
+	if entry, found := m.bindings[device]; found && entry.Route != nil && !entry.Route.Restore {
+		return "tailnet"
+	}
+	return "native"
+}
+
 func (m *Manager) DeviceNetwork(ctx context.Context, device string) (DeviceNetwork, error) {
 	if m.bindingError != nil {
 		return DeviceNetwork{}, m.bindingError
@@ -142,13 +152,10 @@ func (m *Manager) DeviceNetwork(ctx context.Context, device string) (DeviceNetwo
 		return DeviceNetwork{}, err
 	}
 	current, authorized := scopeOf(snapshot)
-	result := DeviceNetwork{Authorized: authorized, Route: "native", Peers: []Peer{}}
+	result := DeviceNetwork{Authorized: authorized, Route: m.SelectedRoute(device), Peers: []Peer{}}
 	if entry, found := m.bindings[device]; found {
 		result.Node, result.Name = entry.Node, entry.Name
 		result.Bound = authorized && entry.Scope == current
-		if entry.Route != nil && !entry.Route.Restore {
-			result.Route = "tailnet"
-		}
 	}
 	if authorized {
 		for _, peer := range snapshot.Peer {

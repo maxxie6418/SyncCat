@@ -10,14 +10,15 @@ import (
 )
 
 type Device struct {
-	ID          string             `json:"id"`
-	Name        string             `json:"name"`
-	Paused      bool               `json:"paused"`
-	Connected   *bool              `json:"connected,omitempty"`
-	Path        string             `json:"path,omitempty"`
-	Paths       []string           `json:"paths,omitempty"`
-	Address     string             `json:"address,omitempty"`
-	Connections []DeviceConnection `json:"connections,omitempty"`
+	ID            string             `json:"id"`
+	Name          string             `json:"name"`
+	Paused        bool               `json:"paused"`
+	Connected     *bool              `json:"connected,omitempty"`
+	Path          string             `json:"path,omitempty"`
+	Paths         []string           `json:"paths,omitempty"`
+	Address       string             `json:"address,omitempty"`
+	Connections   []DeviceConnection `json:"connections,omitempty"`
+	SelectedRoute string             `json:"selectedRoute,omitempty"`
 }
 
 type deviceConfig struct {

@@ -7,6 +7,7 @@ import type { Workspace } from './useWorkspace';
 
 export function Sidebar({ ws, page, navigate }: { ws: Workspace, page: Page, navigate: (page: Page) => void }) {
   const { snapshot } = ws;
+  const items = ws.desktopConnected ? navigation : navigation.filter(item => item.id !== 'developer');
   const status = engineStatus(snapshot, ws.readError, ws.desktopConnected);
   const ready = snapshot?.engineState === 'ready';
   const problems = ready ? snapshot.spaces.filter(space => spaceStatus(space).tone === 'error').length : 0;
@@ -53,8 +54,8 @@ export function Sidebar({ ws, page, navigate }: { ws: Workspace, page: Page, nav
     void ws.copyValue(fields.map(field => field.label + '：' + field.value).join('\n'), '本机身份信息');
   }
   return <aside className="sidebar">
-    <nav aria-label="主导航"><div className="nav-list">{navigation.map((item, index) => <Fragment key={item.id}>
-      {item.group !== navigation[index - 1]?.group ? <div className="nav-label">{item.group}</div> : null}
+    <nav aria-label="主导航"><div className="nav-list">{items.map((item, index) => <Fragment key={item.id}>
+      {item.group !== items[index - 1]?.group ? <div className="nav-label">{item.group}</div> : null}
       <button type="button" aria-current={page === item.id ? 'page' : undefined} className="nav-item" onClick={() => navigate(item.id)}>
         <span>{item.title}</span>{item.id === 'overview' ? <Badge status={navStatus} /> : null}
       </button>

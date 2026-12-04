@@ -2,11 +2,44 @@ package tailnet
 
 import (
 	"context"
+	"maps"
 	"net/netip"
 	"strings"
 
 	"tailscale.com/ipn/ipnstate"
 )
+
+// CapturePaths takes a read-only copy on the request loop. One status call
+// supplies paths for all concurrently observed bridge connections.
+func (m *Manager) CapturePaths() func(context.Context, map[string]struct{}) map[string]string {
+	client, bindings := m.client, maps.Clone(m.bindings)
+	return func(ctx context.Context, devices map[string]struct{}) map[string]string {
+		if client == nil || len(devices) == 0 {
+			return nil
+		}
+		status, err := client.Status(ctx)
+		if err != nil {
+			return nil
+		}
+		scope, authorized := scopeOf(status)
+		if !authorized {
+			return nil
+		}
+		peers := make(map[string]*ipnstate.PeerStatus, len(status.Peer))
+		for _, peer := range status.Peer {
+			if peer != nil && len(peer.TailscaleIPs) > 0 {
+				peers[string(peer.ID)] = peer
+			}
+		}
+		paths := make(map[string]string, len(devices))
+		for device := range devices {
+			if entry, found := bindings[device]; found && entry.Scope == scope {
+				paths[device] = peerPath(peers[entry.Node]).Transport
+			}
+		}
+		return paths
+	}
+}
 
 type PathObservation struct {
 	Transport string `json:"transport"`

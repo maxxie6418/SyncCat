@@ -1,5 +1,5 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
-import type { AddSpaceResult, DeviceNetwork, ExitObservation, Snapshot, SyncMode, TailnetStatus } from './model';
+import type { AddSpaceResult, DeviceNetwork, ExitObservation, ObservationPage, ObservationQuery, ObservationStatus, Snapshot, SyncMode, TailnetStatus } from './model';
 
 export const desktopConnected = isTauri();
 
@@ -26,6 +26,9 @@ export const desktop = {
   peer: (request: PeerRequest) => invoke<Snapshot>('peer_action', { request }),
   deviceNetwork: (request: DeviceNetworkRequest) => invoke<DeviceNetwork>('peer_action', { request }),
   inspectExit: (deviceId: string) => invoke<ExitObservation>('peer_action', { request: { action: 'inspect_exit', deviceId } }),
+  observationQuery: (query: ObservationQuery) => invoke<ObservationPage>('observation_query', { query }),
+  observationChange: (deviceId: string | null) => invoke<ObservationStatus>('observation_change', { deviceId }),
+  observationExport: (query: ObservationQuery) => invoke<number | null>('observation_export', { query }),
   accept: async (id: string, deviceId: string, mode: SyncMode) => (await invoke<Snapshot | null>('accept_space', { id, deviceId, mode })) ?? 'cancelled' as const,
   setSpaceMode: (id: string, mode: SyncMode) => invoke<Snapshot>('set_space_mode', { id, mode }),
   setPaused: (id: string, paused: boolean) => invoke<Snapshot>('set_paused', { id, paused }),

@@ -25,6 +25,7 @@ export interface Device {
   paused: boolean;
   connected?: boolean;
   path?: 'tcp' | 'quic' | 'relay' | 'tailnet';
+  selectedRoute?: 'native' | 'tailnet';
   paths?: NonNullable<Device['path']>[];
   address?: string;
   connections?: { path?: Device['path']; startedAt: string; inBytesTotal: number; outBytesTotal: number }[];
@@ -87,6 +88,58 @@ export interface Snapshot {
   pendingDevices?: PendingDevice[] | null;
   pairingClosesAt?: number;
   invitations?: Invitation[] | null;
+  observation?: ObservationStatus;
+}
+
+export interface ObservationPath {
+  deviceId: string;
+  channel: string;
+  path: string;
+}
+
+export interface ObservationStatus {
+  at?: number;
+  paths: ObservationPath[];
+  gap?: string;
+  writeGap: boolean;
+  disabled: boolean;
+  session?: { deviceId: string; startedAt: number; expiresAt: number };
+}
+
+export interface ObservationUsage {
+  cpuMillis?: number;
+  workingSetBytes?: number;
+  readBytes?: number;
+  writtenBytes?: number;
+}
+
+export interface ObservationRecord {
+  at: number;
+  kind: string;
+  device?: string;
+  channel?: string;
+  path?: string;
+  reason?: string;
+  inBytes?: number;
+  outBytes?: number;
+  agent?: ObservationUsage;
+  engine?: ObservationUsage;
+}
+
+export interface ObservationCursor { segment: number; before: number }
+
+export interface ObservationQuery {
+  mode: 'regular' | 'diagnostic';
+  deviceId?: string;
+  from: number;
+  to: number;
+  cursor?: ObservationCursor;
+}
+
+export interface ObservationPage {
+  records: ObservationRecord[];
+  next?: ObservationCursor;
+  gap: boolean;
 }
 
 export interface AddSpaceResult extends Snapshot {

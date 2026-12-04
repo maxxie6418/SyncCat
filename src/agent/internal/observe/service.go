@@ -1,0 +1,353 @@
+package observe
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+const regularInterval = 5 * time.Second
+
+type Source struct {
+	Read      func(context.Context) (Reading, error)
+	Events    func(context.Context, int) ([]EngineEvent, error)
+	EnginePID int
+}
+
+type EngineEvent struct {
+	ID     int
+	At     time.Time
+	Device string
+	Opened bool
+}
+
+type Series struct {
+	minute time.Time
+	totals map[Path]Record
+}
+
+type Service struct {
+	disk store
+	mu   sync.Mutex
+	view Status
+	// The agent loop schedules the only sampler. Commands can enqueue typed
+	// diagnostic events while the sampler is reading or writing.
+	active      atomic.Bool
+	worker      sync.WaitGroup
+	next        time.Time
+	tracker     Tracker
+	series      Series
+	gap         string
+	pending     []Record
+	dropped     bool
+	lastPrune   time.Time
+	lastUsage   time.Time
+	eventID     int
+	eventRun    int64
+	eventEngine time.Time
+}
+
+func New(root string, disabled bool) *Service {
+	return &Service{disk: store{root: filepath.Join(root, "network-observation")}, view: Status{Disabled: disabled, Paths: []Path{}}}
+}
+
+func (s *Service) Status(now time.Time) Status {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.expire(now)
+	return s.view // Published slices and Session values are immutable.
+}
+
+func (s *Service) Start(now time.Time, device string) (Status, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.expire(now)
+	if s.view.Disabled {
+		return s.view, errors.New("此运行实例已关闭网络采集。")
+	}
+	if s.view.Session != nil {
+		return s.view, errors.New("已有诊断会话，请先结束当前会话。")
+	}
+	s.view.Session = &Session{Device: device, Started: now.UnixMilli(), Expires: now.Add(15 * time.Minute).UnixMilli()}
+	s.enqueue(Record{At: now.UnixMilli(), Kind: "diagnostic_started", Device: device})
+	s.next = time.Time{}
+	return s.view, nil
+}
+
+func (s *Service) Stop(now time.Time) Status {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.expire(now)
+	s.finish(now, "manual")
+	s.next = time.Time{}
+	return s.view
+}
+
+func (s *Service) expire(now time.Time) {
+	if session := s.view.Session; session != nil && now.UnixMilli() >= session.Expires {
+		s.finish(time.UnixMilli(session.Expires), "expired")
+	}
+}
+
+func (s *Service) finish(now time.Time, reason string) {
+	if session := s.view.Session; session != nil {
+		s.enqueue(Record{At: now.UnixMilli(), Kind: "diagnostic_ended", Device: session.Device, Reason: reason})
+		s.view.Session = nil
+	}
+}
+
+func (s *Service) enqueue(item Record) {
+	if len(s.pending) == 256 {
+		s.dropped = true
+		return
+	}
+	s.pending = append(s.pending, item)
+}
+
+func (s *Service) Route(now time.Time, device, target string, complete, failed bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.expire(now)
+	if s.view.Session == nil || s.view.Session.Device != device {
+		return
+	}
+	if target != "native" && target != "tailnet" {
+		target = "unknown"
+	}
+	kind := "route_requested"
+	if failed {
+		kind = "route_failed"
+	} else if complete {
+		kind = "route_applied"
+	}
+	s.enqueue(Record{At: now.UnixMilli(), Kind: kind, Device: device, Channel: target})
+}
+
+func (s *Service) Exit(now time.Time, device, exit string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.expire(now)
+	if s.view.Session == nil || s.view.Session.Device != device {
+		return
+	}
+	switch exit {
+	case "loopback", "direct", "explicit-proxy":
+	default:
+		exit = "unknown"
+	}
+	s.enqueue(Record{At: now.UnixMilli(), Kind: "exit_observed", Device: device, Reason: exit})
+}
+
+func (s *Service) Bridge(now time.Time, device string, opened bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.expire(now)
+	if s.view.Session == nil || s.view.Session.Device != device {
+		return
+	}
+	kind := "bridge_closed"
+	if opened {
+		kind = "bridge_opened"
+	}
+	s.enqueue(Record{At: now.UnixMilli(), Kind: kind, Device: device, Channel: "tailnet"})
+}
+
+func (s *Service) Tick(ctx context.Context, now time.Time, source func() Source) {
+	s.mu.Lock()
+	s.expire(now)
+	if s.view.Disabled || now.Before(s.next) || !s.active.CompareAndSwap(false, true) {
+		s.mu.Unlock()
+		return
+	}
+	interval := regularInterval
+	if s.view.Session != nil {
+		interval = time.Second
+	}
+	s.next = now.Add(interval)
+	session := s.view.Session
+	s.mu.Unlock()
+	captured := source()
+	s.worker.Add(1)
+	go func() {
+		defer s.worker.Done()
+		defer s.active.Store(false)
+		s.sample(ctx, captured, interval, session)
+	}()
+}
+
+func (s *Service) sample(ctx context.Context, source Source, interval time.Duration, session *Session) {
+	var reading Reading
+	var err error
+	if source.Read != nil {
+		sampleCtx, done := context.WithTimeout(ctx, min(2*time.Second, interval))
+		reading, err = source.Read(sampleCtx)
+		done()
+	}
+	if ctx.Err() != nil {
+		return
+	}
+	now := time.Now()
+	var records []Record
+	paths := []Path{}
+	gap := ""
+	if source.Read == nil || err != nil {
+		gap = "source_unavailable"
+		if s.gap == "" {
+			records = append(records, Record{At: now.UnixMilli(), Kind: "gap", Reason: gap})
+		}
+		s.tracker = Tracker{}
+	} else {
+		records, paths = s.tracker.update(now, reading, 3*regularInterval)
+		if s.gap != "" {
+			records = append(records, Record{At: now.UnixMilli(), Kind: "resumed"})
+		}
+	}
+	s.gap = gap
+	s.mu.Lock()
+	s.expire(now)
+	if s.view.Session != session {
+		session = nil
+	}
+	s.view.At, s.view.Paths, s.view.Gap = now.UnixMilli(), paths, gap
+	deep := s.takeEvents(now)
+	writeGap := s.view.WriteGap
+	s.mu.Unlock()
+	if session != nil {
+		for _, item := range records {
+			if item.Device == "" || item.Device == session.Device {
+				item.Device = session.Device
+				deep = append(deep, item)
+			}
+		}
+		if err == nil && source.Read != nil && source.Events != nil {
+			deep = append(deep, s.engineEvents(ctx, source, reading.Engine, session)...)
+		}
+		if now.Sub(s.lastUsage) >= regularInterval {
+			s.lastUsage = now
+			agent, engine := processUsage(os.Getpid()), processUsage(source.EnginePID)
+			if agent != nil || engine != nil {
+				deep = append(deep, Record{At: now.UnixMilli(), Kind: "resources", Device: session.Device, Agent: agent, Engine: engine})
+			}
+		}
+	}
+	regular := s.series.add(now, records)
+	if writeGap {
+		regular = append(regular, Record{At: now.UnixMilli(), Kind: "gap", Reason: "storage_unavailable"})
+	}
+	s.persist(now, regular, deep)
+}
+
+func (s *Service) engineEvents(ctx context.Context, source Source, engine time.Time, session *Session) []Record {
+	if session.Started != s.eventRun || engine != s.eventEngine {
+		s.eventRun, s.eventEngine, s.eventID = session.Started, engine, 0
+	}
+	bounded, cancel := context.WithTimeout(ctx, 150*time.Millisecond)
+	defer cancel()
+	events, err := source.Events(bounded, s.eventID)
+	if err != nil {
+		return nil // The engine long-polls when there are no events to return.
+	}
+	var records []Record
+	for _, event := range events {
+		s.eventID = max(s.eventID, event.ID)
+		when := event.At.UnixMilli()
+		if event.Device != session.Device || when < session.Started || when >= session.Expires {
+			continue
+		}
+		kind := "engine_disconnected"
+		if event.Opened {
+			kind = "engine_connected"
+		}
+		records = append(records, Record{At: when, Device: session.Device, Kind: kind})
+	}
+	return records
+}
+
+func (s *Service) takeEvents(now time.Time) []Record {
+	items := s.pending
+	s.pending = nil
+	if s.dropped {
+		items = append(items, Record{At: now.UnixMilli(), Kind: "gap", Reason: "event_queue_full"})
+		s.dropped = false
+	}
+	return items
+}
+
+func (s *Service) persist(now time.Time, regular, deep []Record) {
+	prune := now.Sub(s.lastPrune) >= time.Hour
+	if len(regular) == 0 && len(deep) == 0 && !prune {
+		return
+	}
+	failed := false
+	if len(regular) != 0 || prune {
+		failed = s.disk.append("regular", regular, now) != nil
+	}
+	if len(deep) != 0 || prune {
+		failed = s.disk.append("diagnostic", deep, now) != nil || failed
+	}
+	if prune && !failed {
+		s.lastPrune = now
+	}
+	s.mu.Lock()
+	s.view.WriteGap = failed
+	s.mu.Unlock()
+}
+
+func (s *Service) Query(query Query) (Page, error) {
+	return s.disk.query(query, time.Now())
+}
+
+func (s *Service) Close() {
+	s.worker.Wait()
+	now := time.Now()
+	s.mu.Lock()
+	s.finish(now, "shutdown")
+	deep := s.takeEvents(now)
+	s.mu.Unlock()
+	if !s.view.Disabled {
+		s.persist(now, s.series.flush(), deep)
+	}
+}
+
+func (s *Series) flush() []Record {
+	items := make([]Record, 0, len(s.totals))
+	for _, item := range s.totals {
+		items = append(items, item)
+	}
+	s.totals = nil
+	return items
+}
+
+func (s *Series) add(now time.Time, records []Record) []Record {
+	minute := now.Truncate(time.Minute)
+	var finished []Record
+	if s.minute != minute || s.totals == nil {
+		finished = s.flush()
+		s.minute, s.totals = minute, make(map[Path]Record)
+	}
+	intervals := make(map[Path]int64)
+	for _, item := range records {
+		if item.Kind != "traffic" {
+			finished = append(finished, item)
+			continue
+		}
+		key := Path{Device: item.Device, Channel: item.Channel, Path: item.Path}
+		total, known := s.totals[key]
+		if !known {
+			total = Record{At: minute.UnixMilli(), Kind: "traffic", Device: item.Device, Channel: item.Channel, Path: item.Path}
+		}
+		total.In, total.Out = total.In+item.In, total.Out+item.Out
+		s.totals[key] = total
+		intervals[key] = max(intervals[key], item.IntervalMS)
+	}
+	for key, elapsed := range intervals {
+		total := s.totals[key]
+		total.IntervalMS += elapsed
+		s.totals[key] = total
+	}
+	return finished
+}

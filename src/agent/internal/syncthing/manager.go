@@ -15,6 +15,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"synccat/agent/internal/observe"
 )
 
 type Manager struct {
@@ -62,6 +64,7 @@ type Snapshot struct {
 	PendingDevices    []pendingDevice `json:"pendingDevices"`
 	PairingClosesAt   int64           `json:"pairingClosesAt,omitempty"`
 	Invitations       []Invitation    `json:"invitations"`
+	Observation       *observe.Status `json:"observation,omitempty"`
 }
 
 type TransferTotals struct {

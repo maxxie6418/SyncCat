@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 
+mod observation;
 mod sidecar;
 mod update;
 
@@ -222,6 +223,9 @@ fn main() {
             authorize_tailnet,
             add_space,
             peer_action,
+            observation::observation_query,
+            observation::observation_change,
+            observation::observation_export,
             accept_space,
             set_space_mode,
             rename_space,

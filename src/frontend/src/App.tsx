@@ -4,6 +4,7 @@ import type { Page } from './layout';
 import { useTrafficHistory } from './EngineActivity';
 import { Overview } from './Overview';
 import { DevicesView } from './DevicesView';
+import { DeveloperTools } from './DeveloperTools';
 import { Sidebar } from './Sidebar';
 import { SpacesView } from './SpacesView';
 import { NetworkView } from './NetworkView';
@@ -64,7 +65,8 @@ export function App() {
     network: <NetworkView ws={data} samples={samples} openExit={id => showDevices({ exitDevice: id })} />,
     browser: <BrowserView ws={data} selectedId={selected} />,
     devices: <DevicesView ws={data} showPairing={destination.pairing} exitDevice={destination.exitDevice} />,
-    settings: <SettingsView ws={data} theme={theme} setTheme={setTheme} />,
+    developer: <DeveloperTools ws={data} />,
+    settings: <SettingsView ws={data} theme={theme} setTheme={setTheme} openDeveloperTools={() => navigate('developer')} />,
   };
 
   return <div className="app-shell">

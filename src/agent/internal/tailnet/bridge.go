@@ -25,10 +25,17 @@ type bridgePolicy struct {
 	engine   string
 	allowed  map[string]binding
 	sessions map[net.Conn]liveSession
+	onChange func(time.Time, string, bool)
 }
 
 func newBridgePolicy() *bridgePolicy {
 	return &bridgePolicy{sessions: make(map[net.Conn]liveSession)}
+}
+
+func (m *Manager) ObserveBridgeChanges(change func(time.Time, string, bool)) {
+	m.bridgePolicy.mu.Lock()
+	m.bridgePolicy.onChange = change
+	m.bridgePolicy.mu.Unlock()
 }
 
 func (p *bridgePolicy) update(engine string, allowed map[string]binding) {
@@ -63,13 +70,21 @@ func (p *bridgePolicy) track(connection net.Conn, session liveSession) bool {
 		return false
 	}
 	p.sessions[connection] = session
+	if p.onChange != nil {
+		p.onChange(time.Now(), session.device, true)
+	}
 	return true
 }
 
 func (p *bridgePolicy) untrack(connection net.Conn) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	delete(p.sessions, connection)
+	if session, found := p.sessions[connection]; found {
+		delete(p.sessions, connection)
+		if p.onChange != nil {
+			p.onChange(time.Now(), session.device, false)
+		}
+	}
 }
 
 func (p *bridgePolicy) closeDevice(id string) {

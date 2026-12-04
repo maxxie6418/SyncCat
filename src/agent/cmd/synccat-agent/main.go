@@ -10,9 +10,11 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"syscall"
 	"time"
 
+	"synccat/agent/internal/observe"
 	"synccat/agent/internal/syncthing"
 	"synccat/agent/internal/tailnet"
 )
@@ -28,13 +30,38 @@ type response struct {
 
 type request struct {
 	syncthing.Request
-	Enabled *bool  `json:"enabled"`
-	Node    string `json:"node"`
-	Route   string `json:"route"`
+	Enabled *bool         `json:"enabled"`
+	Node    string        `json:"node"`
+	Route   string        `json:"route"`
+	Query   observe.Query `json:"query"`
 }
 
-func execute(ctx context.Context, manager *syncthing.Manager, network *tailnet.Manager, req request) (any, error) {
+func execute(ctx context.Context, manager *syncthing.Manager, network *tailnet.Manager, observation *observe.Service, req request) (any, error) {
 	switch req.Action {
+	case "observation_status":
+		return observation.Status(time.Now()), nil
+	case "observation_versions":
+		versions := map[string]string{"synccat": appVersion, "syncthing": engineVersion}
+		if info, ok := debug.ReadBuildInfo(); ok {
+			for _, module := range info.Deps {
+				if module.Path == "tailscale.com" {
+					versions["tsnet"] = module.Version
+					break
+				}
+			}
+		}
+		return versions, nil
+	case "observation_start":
+		device, err := manager.DeviceID(req.DeviceID)
+		if err != nil {
+			return nil, err
+		}
+		if _, _, err = manager.PeerRouting(ctx, device); err != nil {
+			return nil, err
+		}
+		return observation.Start(time.Now(), device)
+	case "observation_stop":
+		return observation.Stop(time.Now()), nil
 	case "prepare_update":
 		return manager.PrepareUpdate(ctx)
 	case "tailnet_status":
@@ -56,11 +83,14 @@ func execute(ctx context.Context, manager *syncthing.Manager, network *tailnet.M
 		return network.AuthorizationURL(ctx)
 	case "inspect_exit":
 		result, err := manager.Action(ctx, req.Request)
-		if observation, ok := result.(syncthing.ExitObservation); err == nil && ok && observation.Channel == "tailnet" {
+		if exit, ok := result.(syncthing.ExitObservation); err == nil && ok {
 			device, _ := manager.DeviceID(req.DeviceID)
-			path := network.ObservedPath(ctx, device)
-			observation.AddTailnetPath(ctx, path.Transport, path.Endpoint, path.Region)
-			return observation, nil
+			if exit.Channel == "tailnet" {
+				path := network.ObservedPath(ctx, device)
+				exit.AddTailnetPath(ctx, path.Transport, path.Endpoint, path.Region)
+			}
+			observation.Exit(time.Now(), device, exit.Exit)
+			return exit, nil
 		}
 		return result, err
 	case "device_network", "tailnet_bind", "tailnet_unbind", "device_route":
@@ -80,7 +110,9 @@ func execute(ctx context.Context, manager *syncthing.Manager, network *tailnet.M
 				err = network.Forget(req.DeviceID)
 			}
 		case "device_route":
+			observation.Route(time.Now(), req.DeviceID, req.Route, false, false)
 			err = network.SetRoute(ctx, manager, req.DeviceID, req.Route)
+			observation.Route(time.Now(), req.DeviceID, req.Route, true, err != nil)
 		}
 		if err != nil {
 			return nil, err
@@ -109,7 +141,7 @@ func execute(ctx context.Context, manager *syncthing.Manager, network *tailnet.M
 	}
 }
 
-func run(ctx context.Context, manager *syncthing.Manager, network *tailnet.Manager, input io.Reader, output io.Writer) {
+func run(ctx context.Context, manager *syncthing.Manager, network *tailnet.Manager, observation *observe.Service, input io.Reader, output io.Writer) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	lines := make(chan []byte, 8)
@@ -131,8 +163,16 @@ func run(ctx context.Context, manager *syncthing.Manager, network *tailnet.Manag
 	manager.SetTailnetPathProbe(network.HasBridgeSession)
 	maintenance := time.NewTicker(2500 * time.Millisecond)
 	defer maintenance.Stop()
+	sampling := time.NewTicker(time.Second)
+	defer sampling.Stop()
 	enc := json.NewEncoder(output)
+	queries := make(chan response, 1)
+	readingHistory := false
 	for {
+		available := lines
+		if readingHistory {
+			available = nil
+		}
 		select {
 		case <-ctx.Done():
 			return
@@ -140,7 +180,14 @@ func run(ctx context.Context, manager *syncthing.Manager, network *tailnet.Manag
 			maintenanceCtx, done := context.WithTimeout(ctx, 2*time.Second)
 			network.MaintainRoutes(maintenanceCtx, manager)
 			done()
-		case line, ok := <-lines:
+		case tick := <-sampling.C:
+			observation.Tick(ctx, tick, func() observe.Source { return captureObservation(manager, network) })
+		case reply := <-queries:
+			readingHistory = false
+			if enc.Encode(reply) != nil {
+				return
+			}
+		case line, ok := <-available:
 			if !ok {
 				return
 			}
@@ -148,12 +195,31 @@ func run(ctx context.Context, manager *syncthing.Manager, network *tailnet.Manag
 			result := response{}
 			if json.Unmarshal(line, &req) != nil {
 				result.Error = "无效的应用请求。"
+			} else if req.Action == "observation_query" {
+				readingHistory = true
+				go func(query observe.Query) {
+					data, err := observation.Query(query)
+					if err != nil {
+						queries <- response{Error: "无法查询本机网络记录，请核对筛选和存储状态。"}
+						return
+					}
+					queries <- response{OK: true, Data: data}
+				}(req.Query)
+				continue
 			} else {
-				data, err := execute(ctx, manager, network, req)
+				data, err := execute(ctx, manager, network, observation, req)
 				if err != nil {
 					result.Error = err.Error()
 				} else {
 					result.OK = true
+					if snapshot, ok := data.(syncthing.Snapshot); ok {
+						view := observation.Status(time.Now())
+						snapshot.Observation = &view
+						for i := range snapshot.Devices {
+							snapshot.Devices[i].SelectedRoute = network.SelectedRoute(snapshot.Devices[i].ID)
+						}
+						data = snapshot
+					}
 					result.Data = data
 				}
 			}
@@ -162,6 +228,35 @@ func run(ctx context.Context, manager *syncthing.Manager, network *tailnet.Manag
 			}
 		}
 	}
+}
+
+func captureObservation(manager *syncthing.Manager, network *tailnet.Manager) observe.Source {
+	source := manager.CaptureObservation()
+	if source.Read == nil {
+		return source
+	}
+	read, readPaths := source.Read, network.CapturePaths()
+	source.Read = func(ctx context.Context) (observe.Reading, error) {
+		reading, err := read(ctx)
+		if err != nil {
+			return reading, err
+		}
+		devices := make(map[string]struct{})
+		for _, link := range reading.Links {
+			if link.Channel == "tailnet" {
+				devices[link.Device] = struct{}{}
+			}
+		}
+		paths := readPaths(ctx, devices)
+		for i := range reading.Links {
+			link := &reading.Links[i]
+			if path := paths[link.Device]; path != "" && link.Channel == "tailnet" {
+				link.Path = path
+			}
+		}
+		return reading, nil
+	}
+	return source
 }
 func main() {
 	binary := flag.String("engine", "", "official Syncthing executable")
@@ -179,7 +274,10 @@ func main() {
 	}
 	network := tailnet.New(*data)
 	defer network.Close()
+	observation := observe.New(*data, os.Getenv("SYNCCAT_OBSERVATION_OFF") == "1")
+	defer observation.Close()
+	network.ObserveBridgeChanges(observation.Bridge)
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-	run(ctx, manager, network, os.Stdin, os.Stdout)
+	run(ctx, manager, network, observation, os.Stdin, os.Stdout)
 }
