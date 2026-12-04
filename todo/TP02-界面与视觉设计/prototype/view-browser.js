@@ -247,11 +247,13 @@
       const space = library[platform].find(item => item.name === name);
       if (!space) return null;
       if (!path) return { space };
-      for (const folder of space.folders) {
-        const file = (space.entries[folder.id] || []).find(item => item.kind === 'file' && currentPath(folder, item) === path);
-        if (file) return { space, folder, file };
-      }
-      return null;
+      const pieces = path.split('/');
+      const fileName = pieces.pop();
+      if (!fileName || [...pieces, fileName].some(part => !part || part === '.' || part === '..')) return null;
+      const folder = space.folders.find(item => item.path === '/' + pieces.join('/'));
+      if (!folder) return null;
+      const file = space.entries[folder.id]?.find(item => item.kind === 'file' && item.name === fileName);
+      return { space, folder, file, fileName };
     }
 
     function getSpace() {
@@ -307,7 +309,7 @@
            ${webRole !== 'read' && canRead(sp) ? '<button type="button" class="btn btn-sm" data-web-upload>上传文件</button>' : ''}
            <button type="button" class="btn btn-sm" data-web-signout>退出 Web 会话</button>
            ${ui.iconBtn({ icon: 'sync', label: '刷新目录', tip: '刷新当前空间目录索引', onClick: "SyncCatUI.pushToast('已刷新当前目录内容')" })}`
-        : `${ui.iconBtn({ icon: 'folderOpen', label: '系统打开目录', tip: '在系统文件管理器中打开当前目录', onClick: `SyncCatUI.pushToast('已定位本机目录：${sp.pcRoot.replace(/\\/g, '\\\\')}')` })}
+        : `${ui.iconBtn({ icon: 'folderOpen', label: '系统打开目录', tip: '在系统文件管理器中打开当前目录', id: 'btnBrowserOpenFolder' })}
            ${ui.iconBtn({ icon: 'sync', label: '刷新目录', tip: '刷新当前空间目录索引', onClick: "SyncCatUI.pushToast('已刷新当前目录内容')" })}`;
 
       return `
@@ -410,8 +412,8 @@
             <div class="browser-foot-bar">
               <span class="kpi-sub mono">${ui.esc(file.dims || '只读图片预览')} · 保护原图哈希</span>
               <div style="display:flex;gap:6px;">
-                <button type="button" class="btn btn-sm" onclick="SyncCatUI.pushToast('已下载原图：${ui.esc(file.name)}')">下载原图</button>
-                ${platform === 'pc' ? `<button type="button" class="btn btn-primary btn-sm" onclick="SyncCatUI.pushToast('已调用本机默认图片软件打开：${ui.esc(file.name)}')">本机软件打开</button>` : ''}
+                <button type="button" class="btn btn-sm" data-br-download>下载原图</button>
+                ${platform === 'pc' ? '<button type="button" class="btn btn-primary btn-sm" data-br-system-open>本机软件打开</button>' : ''}
               </div>
             </div>
           </div>`;
@@ -422,8 +424,8 @@
             <strong style="font-size:13px;">${ui.esc(file.name)}</strong>
             <div class="kpi-sub">${ui.esc(file.size)} · 当前格式不支持在线预览或编辑</div>
             <div style="display:flex;gap:8px;margin-top:4px;">
-              <button type="button" class="btn btn-primary btn-sm" onclick="SyncCatUI.pushToast('已开始下载：${ui.esc(file.name)}')">下载文件</button>
-              ${platform === 'pc' ? `<button type="button" class="btn btn-sm" onclick="SyncCatUI.pushToast('已调用系统关联程序打开：${ui.esc(file.name)}')">系统打开</button>` : ''}
+              <button type="button" class="btn btn-primary btn-sm" data-br-download>下载文件</button>
+              ${platform === 'pc' ? '<button type="button" class="btn btn-sm" data-br-system-open>系统打开</button>' : ''}
             </div>
           </div>`;
       }
@@ -505,14 +507,16 @@
     }
 
     function bindDetailEvents() {
-      host.querySelector('#btnBrowserDownload')?.addEventListener('click', () => {
+      const download = () => {
         const file = getActiveFile();
-        if (file.payload || file.content) ui.downloadPreview(file.name, file.payload || file.content);
+        if (file.payload || file.content !== undefined) ui.downloadPreview(file.name, file.payload ?? file.content, file.payload?.type || 'text/plain;charset=utf-8');
         else if (file.image) {
           const link = Object.assign(document.createElement('a'), { href: file.image, download: file.name });
           link.click();
         } else ui.pushToast('已发起下载样例');
-      });
+      };
+      host.querySelectorAll('#btnBrowserDownload, [data-br-download]').forEach(button => button.addEventListener('click', download));
+      host.querySelector('[data-br-system-open]')?.addEventListener('click', () => ui.pushToast('系统打开样例 · ' + getActiveFile().name));
       const openRecovery = (callback) => {
         const space = getSpace();
         const folder = space.folders.find(item => item.id === activeFolderId);
@@ -695,6 +699,7 @@
     }
 
     host.addEventListener('click', event => {
+      if (event.target.closest('#btnBrowserOpenFolder')) ui.pushToast('本机目录样例 · ' + getSpace().pcRoot);
       if (event.target.closest('[data-web-upload]')) upload();
       if (event.target.closest('[data-web-signout]')) { webRole = ''; viewMode = 'preview'; renderAll(); }
     });
@@ -717,13 +722,21 @@
       getFile(name, path) { return locate(name, path)?.file; },
       canRestore(name, path) {
         const target = locate(name, path);
-        return Boolean(target && canRead(target.space) && canWrite());
+        return Boolean(target?.folder && canRead(target.space) && canWrite());
       },
       applyVersion(name, path, version) {
         const found = locate(name, path);
-        if (!found?.file) return false;
-        const file = found.file;
-        Object.assign(file, { content: version.content, image: version.image, size: version.size, modifiedAt: timestamp.format(new Date()), synced: '待同步' });
+        if (!found?.folder) return false;
+        const now = timestamp.format(new Date());
+        const file = found.file || {
+          kind: 'file', id: 'restored-' + ++uploadId, name: found.fileName,
+          ext: found.fileName.split('.').at(-1).toLowerCase(), createdAt: now
+        };
+        if (!found.file) {
+          found.space.entries[found.folder.id].push(file);
+          found.folder.count++;
+        }
+        Object.assign(file, { content: version.content, image: version.image, size: version.size, modifiedAt: now, synced: '待同步' });
         drafts[platform].delete(file.id);
         renderAll();
         return true;

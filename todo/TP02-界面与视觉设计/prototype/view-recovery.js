@@ -188,20 +188,20 @@
 
     function restoreVersion(file, version) {
       const opened = readCurrent(file);
-      if (!opened || !canRestore(file, version)) return;
+      if (!canRestore(file, version)) return;
       ui.previewAction({
-        title: '原位恢复', size: 'm', actionLabel: '归档当前版并恢复',
+        title: '原位恢复', size: 'm', actionLabel: opened ? '归档当前版并恢复' : '恢复到原路径',
         bodyHtml: `<p class="mono">${ui.esc(file.space)} / ${ui.esc(file.path)}</p>
-          <p>恢复 ${formatTime(version.archivedAt)} 的版本，当前文件会先存入历史版本。恢复后的文件可能同步到其他设备。</p>
+          <p>恢复 ${formatTime(version.archivedAt)} 的版本。${opened ? '当前文件会先存入历史版本。' : '将在原路径重新创建文件。'}恢复后的文件可能同步到其他设备。</p>
           <p class="backup-warning" data-restore-error role="status"></p>`
       }, (form, dialog) => {
         const current = readCurrent(file);
-        if (!current || current.modifiedAt !== opened.modifiedAt || !canRestore(file, version)) {
+        if (current?.modifiedAt !== opened?.modifiedAt || !canRestore(file, version)) {
           form.querySelector('[data-restore-error]').textContent = '当前文件或访问权限已变化，请重新检查。';
           return false;
         }
         if (!preview.restore(file, version, current, writeCurrent)) {
-          form.querySelector('[data-restore-error]').textContent = '写入未完成，当前版本已保留在历史版本。';
+          form.querySelector('[data-restore-error]').textContent = opened ? '写入未完成，当前版本已保留在历史版本。' : '写入未完成，请检查目标目录。';
           return false;
         }
         dialog.addEventListener('close', () => {

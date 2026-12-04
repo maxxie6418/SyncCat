@@ -334,6 +334,7 @@
     });
     document.addEventListener('pointerdown', event => {
       if (!openPeer || document.querySelector('dialog[open]') || editor.contains(event.target)) return;
+      if (event.target.closest('.device-scope-switch')) return;
       if (table.contains(event.target) && event.target.closest('[data-peer-action="expand"]')) return;
       closeEditor(false);
     });

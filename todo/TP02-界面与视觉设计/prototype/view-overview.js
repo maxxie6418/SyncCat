@@ -16,9 +16,19 @@
           ${ui.iconBtn({ icon: 'sync', id: 'btnOverviewScan', label: '扫描全部', tip: '扫描全部：扫描所有同步目录，检测差异后自动触发更新队列', onClick: "SyncCatUI.pushToast('已扫描全部空间，差异已加入更新队列')" })}
           ${ui.iconBtn({ icon: 'pause', id: 'btnPauseTransfer', label: '暂停传输', tip: '暂停传输：暂时中止所有网络传输（点击可恢复）', onClick: 'togglePauseTransfer()' })}
           ${ui.iconBtn({ icon: 'plus', label: '新建空间', tip: '添加一个新的本地同步空间', primary: true, onClick: 'openNewSpace()' })}
-          <button type="button" class="icon-btn overview-notifications" aria-haspopup="dialog" aria-label="待处理通知" data-tip="待处理通知">
-            ${ui.icons.bell}<span class="overview-notification-count mono" aria-hidden="true" hidden></span>
-          </button>
+          <div class="overview-notification-area">
+            <button type="button" class="icon-btn overview-notifications" aria-haspopup="dialog" aria-controls="overviewNoticePanel"
+              aria-expanded="false" aria-label="待处理通知" data-tip="待处理通知">
+              ${ui.icons.bell}<span class="overview-notification-count mono" aria-hidden="true" hidden></span>
+            </button>
+            <section class="preview-dialog overview-notice-panel" id="overviewNoticePanel" role="dialog" aria-labelledby="overviewNoticeTitle" hidden>
+              <div class="preview-dialog-frame">
+                <header><h2 id="overviewNoticeTitle">待处理通知</h2><button type="button" class="icon-btn" aria-label="关闭通知" data-close-overview-notices>×</button></header>
+                <div class="preview-dialog-body"></div>
+                <footer><button type="button" class="btn" data-close-overview-notices>关闭</button></footer>
+              </div>
+            </section>
+          </div>
         </div>`
     });
     const row1Html = `
@@ -108,10 +118,10 @@
         <table>
           <thead><tr><th>空间</th><th>本地路径</th><th>设备</th><th>状态</th></tr></thead>
           <tbody>
-            <tr><td><strong>syncCat</strong></td><td class="kpi-sub mono">E:\\SyncCat (含 /ob)</td><td class="kpi-sub">4 台</td><td>${ui.statusBadge('已同步', 'green')}</td></tr>
+            <tr><td><strong>syncCat</strong></td><td class="kpi-sub mono">E:\\SyncCat (含 /ob)</td><td class="kpi-sub">4 台</td><td data-overview-conflicts="syncCat"></td></tr>
             <tr><td><strong>Eagle 资源库</strong></td><td class="kpi-sub mono">D:\\EagleLibrary</td><td class="kpi-sub">3 台</td><td data-overview-space-progress></td></tr>
             <tr><td><strong>工作资料</strong></td><td class="kpi-sub mono">D:\\Work\\Docs</td><td class="kpi-sub">4 台</td><td>${ui.statusBadge('已同步', 'green')}</td></tr>
-            <tr><td><strong>设计素材</strong></td><td class="kpi-sub mono">E:\\SyncCat\\设计</td><td class="kpi-sub">2 台</td><td>${ui.statusBadge('1 冲突', 'amber')}</td></tr>
+            <tr><td><strong>设计素材</strong></td><td class="kpi-sub mono">E:\\SyncCat\\设计</td><td class="kpi-sub">2 台</td><td data-overview-conflicts="设计素材"></td></tr>
           </tbody>
         </table>
       </div>`;
@@ -169,21 +179,21 @@
       </div>`;
 
     host.innerHTML = [headerHtml, row1Html, row2Html, row3Html].join('');
-    const notificationButton = host.querySelector('.overview-notifications');
+    const notificationArea = host.querySelector('.overview-notification-area');
+    const notificationButton = notificationArea.querySelector('.overview-notifications');
     const notificationCount = notificationButton.querySelector('.overview-notification-count');
+    const noticePanel = notificationArea.querySelector('#overviewNoticePanel');
+    const noticeBody = noticePanel.querySelector('.preview-dialog-body');
+    const noticeCloseButton = noticePanel.querySelector('[data-close-overview-notices]');
     let notifications = [];
-    let noticeDialog;
 
     function setNotifications(items) {
       notifications = items;
       notificationCount.textContent = items.length;
       notificationCount.hidden = !items.length;
       notificationButton.setAttribute('aria-label', items.length ? `待处理通知，${items.length} 项` : '待处理通知');
-      if (noticeDialog?.open) {
-        const body = noticeDialog.querySelector('.preview-dialog-body');
-        if (body.contains(document.activeElement)) noticeDialog.querySelector('header button').focus();
-        body.innerHTML = noticeListHtml();
-      }
+      if (noticeBody.contains(document.activeElement)) noticeCloseButton.focus({ preventScroll: true });
+      noticeBody.innerHTML = noticeListHtml();
     }
 
     function noticeListHtml() {
@@ -197,18 +207,36 @@
       </ul>` : '<p class="overview-notice-empty">暂无待处理通知</p>';
     }
 
+    function closeNotifications() {
+      if (noticePanel.hidden) return;
+      if (noticePanel.contains(document.activeElement)) notificationButton.focus({ preventScroll: true });
+      noticePanel.hidden = true;
+      notificationButton.setAttribute('aria-expanded', 'false');
+    }
+
     notificationButton.addEventListener('click', () => {
-      const dialog = ui.previewDialog({ title: '待处理通知', bodyHtml: noticeListHtml(), size: 's' });
-      dialog.classList.add('overview-notice-dialog');
-      noticeDialog = dialog;
-      dialog.addEventListener('close', () => { noticeDialog = null; }, { once: true });
-      dialog.addEventListener('click', event => {
-        const button = event.target.closest('[data-overview-notice]');
-        if (!button) return;
-        const item = notifications[button.dataset.overviewNotice];
-        dialog.addEventListener('close', item.open, { once: true });
-        dialog.close();
-      });
+      if (!noticePanel.hidden) { closeNotifications(); return; }
+      noticePanel.hidden = false;
+      notificationButton.setAttribute('aria-expanded', 'true');
+      document.getElementById('globalTooltip').classList.remove('show');
+      noticeCloseButton.focus({ preventScroll: true });
+    });
+    noticePanel.addEventListener('click', event => {
+      if (event.target.closest('[data-close-overview-notices]')) { closeNotifications(); return; }
+      const button = event.target.closest('[data-overview-notice]');
+      if (!button) return;
+      closeNotifications();
+      notifications[button.dataset.overviewNotice].open();
+    });
+    document.addEventListener('click', event => {
+      // 切换画幅或平台时保持通知打开，便于直接核对布局和清单。
+      if (noticePanel.hidden || notificationArea.contains(event.target) || event.target.closest('#platformSwitch, #sizeSwitch')) return;
+      closeNotifications();
+    }, { capture: true });
+    document.addEventListener('keydown', event => {
+      if (event.key !== 'Escape' || event.defaultPrevented || noticePanel.hidden) return;
+      event.preventDefault();
+      closeNotifications();
     });
 
     function setServiceState({ paused, restarting, uptime, queue, upload, download }) {
@@ -259,7 +287,15 @@
     }
 
     setServiceState(initialState);
-    return { setServiceState, setNotifications };
+    return {
+      setServiceState, setNotifications, closeNotifications,
+      setConflicts(files) {
+        for (const cell of host.querySelectorAll('[data-overview-conflicts]')) {
+          const count = files.filter(file => file.space === cell.dataset.overviewConflicts).length;
+          cell.innerHTML = count ? ui.statusBadge(count + ' 冲突', 'amber') : ui.statusBadge('已同步', 'green');
+        }
+      }
+    };
   }
 
   global.renderOverviewPage = renderOverviewPage;

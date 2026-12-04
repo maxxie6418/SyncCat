@@ -113,9 +113,11 @@
         const index = restoreCount++;
         const at = today(`15:35:${String(index % 60).padStart(2, '0')}`);
         const entry = { at, space: file.space, path: file.path, device: node, fileId: file.id };
-        const saved = { ...current, id: `${file.id}-restore-backup-${index}`, archivedAt: at, reason: '原位恢复前留存' };
-        archives[file.id] = [saved, ...(archives[file.id] ?? [])];
-        events.unshift({ ...entry, type: 'archive', summary: saved.reason, versionId: saved.id });
+        if (current) {
+          const saved = { ...current, id: `${file.id}-restore-backup-${index}`, archivedAt: at, reason: '原位恢复前留存' };
+          archives[file.id] = [saved, ...(archives[file.id] ?? [])];
+          events.unshift({ ...entry, type: 'archive', summary: saved.reason, versionId: saved.id });
+        }
         if (!apply(file, version)) return false;
         events.unshift({ ...entry, type: 'restore', summary: '原位恢复完成 · 等待同步', versionId: version.id });
         return true;

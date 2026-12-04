@@ -49,7 +49,9 @@
 .icon-btn.primary:hover { filter: brightness(1.07); background: var(--brand); color: #fff; }
 .icon-btn.paused { background: var(--amber-soft); border-color: rgba(217, 119, 6, 0.45); color: var(--amber); }
 
-.overview-notifications { position: relative; margin-left: 4px; }
+.overview-notification-area { position: relative; display: flex; margin-inline-start: 4px; }
+.overview-notifications { position: relative; }
+.overview-notifications[aria-expanded="true"] { background: var(--brand-soft); color: var(--brand); transform: none; }
 .overview-notification-count {
   position: absolute; top: -5px; right: -5px; min-width: 16px; height: 16px;
   padding-inline: 4px; border-radius: 8px; background: var(--brand); color: #fff;
@@ -112,7 +114,10 @@
   background: var(--bg-card); color: var(--text-primary); box-shadow: var(--shadow-float);
 }
 .preview-dialog-s { width: min(420px, 100%); height: min(270px, 100%); }
-.overview-notice-dialog { width: min(100%, clamp(350px, 35cqi, 420px)); }
+.overview-notice-panel {
+  position: absolute; inset-block-start: calc(100% + 6px); inset-inline-end: 0; z-index: 40;
+  width: clamp(350px, 35cqi, 420px); height: 270px;
+}
 .preview-dialog-frame { height: 100%; display: grid; grid-template-rows: 52px minmax(0, 1fr) 56px; }
 .preview-dialog-frame > :is(header, footer) { display: flex; align-items: center; gap: 8px; padding-inline: 16px; }
 .preview-dialog-frame > header { justify-content: space-between; border-bottom: 1px solid var(--border); }
@@ -829,9 +834,9 @@ tr:last-child td { border-bottom: none; }
   .main-content.is-flush { overflow-y: auto; }
   .grid-3-2, .spec-grid-2, .spaces-split, .browser-split { grid-template-columns: 1fr; flex: none; }
   .spaces-master-col { border-right: none; border-bottom: 1px solid var(--border); max-height: 330px; }
-  .overview-notice-dialog { height: min(244px, 100%); }
-  .overview-notice-dialog .preview-dialog-frame { grid-template-rows: 44px minmax(0, 1fr) 46px; }
-  .overview-notice-dialog .preview-dialog-body { padding: 12px; }
+  .overview-notice-panel { height: 244px; }
+  .overview-notice-panel .preview-dialog-frame { grid-template-rows: 44px minmax(0, 1fr) 46px; }
+  .overview-notice-panel .preview-dialog-body { padding: 12px; }
   .overview-notice { gap: 8px; padding-block: 8px; }
   .spaces-detail-pane { overflow-y: visible; padding: 14px; }
   .browser-tree-col { border-right: none; border-bottom: 1px solid var(--border); max-height: 170px; }

@@ -5,6 +5,10 @@
 }
 .records-pane { min-width: 0; }
 .records-pane[hidden] { display: none; }
+#viewActivity [data-activity-export][hidden], [data-peer-action="pair-window"][hidden] { display: none; }
+.quick-results { display: grid; gap: 4px; list-style: none; }
+.recovery-conflict-row { display: flex; align-items: center; gap: 6px; }
+.recovery-conflict-row .recovery-item { flex: 1; min-width: 0; }
 #recoveryNavCount[hidden] { display: none; }
 .records-filters {
   display: flex;

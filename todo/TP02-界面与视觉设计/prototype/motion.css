@@ -5,7 +5,7 @@
   animation: preview-page-in 160ms var(--preview-ease-out);
 }
 
-:is(.preview-dialog[open], .space-invitation:not(.hidden), .identity-popover.open, .dpeer-editor:not([hidden]), .tray-preview:not([hidden]), .toast-item) {
+:is(.preview-dialog[open], .overview-notice-panel:not([hidden]), .space-invitation:not(.hidden), .identity-popover.open, .dpeer-editor:not([hidden]), .tray-preview:not([hidden]), .toast-item) {
   animation: preview-overlay-in 180ms var(--preview-ease-out);
 }
 

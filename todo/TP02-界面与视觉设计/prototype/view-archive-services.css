@@ -37,7 +37,7 @@
 
 .archive-toolbar { margin-bottom: var(--col-gap); }
 .archive-toolbar .records-search { flex-basis: clamp(140px, 15cqw, 205px); }
-.archive-workbench, .backup-workbench, .extension-split {
+.archive-workbench, .backup-workbench {
   display: grid;
   align-items: start;
   grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.65fr);
@@ -106,25 +106,20 @@
 .archive-page img, .archive-image img { display: block; width: auto; max-width: 100%; max-height: 280px; object-fit: contain; }
 .archive-csv tbody td { font-variant-numeric: tabular-nums; }
 
-.backup-workbench, .extension-split { grid-template-columns: minmax(180px, 0.9fr) minmax(0, 1.7fr); }
+.backup-workbench { grid-template-columns: minmax(180px, 0.9fr) minmax(0, 1.7fr); }
 .backup-detail { gap: 12px; }
-.backup-facts, .extension-detail .records-facts { font-size: 12px; }
-.backup-facts dd, .extension-detail dd { min-width: 0; overflow-wrap: anywhere; }
+.backup-facts { font-size: 12px; }
+.backup-facts dd { min-width: 0; overflow-wrap: anywhere; }
 .backup-warning { color: var(--red); font-size: 12px; }
 .backup-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 7px; }
 .backup-snapshots { padding-top: 8px; border-top: 1px solid var(--border); }
 .backup-snapshots h3 { margin-bottom: 6px; }
 .backup-form { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
 .backup-destination { display: grid; grid-column: 1 / -1; gap: 12px; }
-.backup-detail h2, .extension-detail h2 { font-size: 14px; font-weight: 650; }
+.backup-detail h2 { font-size: 14px; font-weight: 650; }
 
-.extension-toolbar { display: flex; justify-content: space-between; flex-wrap: wrap; align-items: center; gap: 8px; }
-.extension-toolbar > .records-filter-row { flex: 1 1 330px; }
-.extension-detail .records-facts > div { grid-template-columns: 8em minmax(0, 1fr); }
 .extension-name { display: flex; gap: 8px; align-items: center; min-width: 0; }
-.extension-name div { min-width: 0; }
-.extension-name strong, .extension-name h3 { font-size: 13px; font-weight: 650; }
-.extension-name small { display: block; margin-top: 2px; font-size: 11.5px; color: var(--text-muted); }
+.extension-name h3 { font-size: 13px; font-weight: 650; }
 .extension-icon {
   display: grid;
   place-items: center;
@@ -137,10 +132,6 @@
   background: var(--bg-subtle);
 }
 .extension-icon svg { width: 16px; height: 16px; }
-.extension-table { overflow-x: auto; }
-.extension-table table { min-width: 465px; }
-.extension-table :is(td, th) { padding: 8px; }
-.extension-table td:not(:first-child) { white-space: nowrap; }
 .extension-controls { display: flex; align-items: center; gap: 8px; }
 .extension-controls .btn:disabled { opacity: .55; cursor: default; }
 .extension-switch {
@@ -161,9 +152,10 @@
 .extension-categories { display: grid; gap: 16px; }
 .extension-categories h2 { margin-bottom: 7px; font-size: 12px; color: var(--text-secondary); }
 .extension-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(250px, 100%), 1fr)); gap: var(--col-gap); }
-.extension-card, .extension-detail { gap: 10px; }
-.extension-card p, .extension-detail p { color: var(--text-secondary); font-size: 12px; }
-.extension-card .extension-controls, .extension-detail .extension-controls { justify-content: flex-end; }
+.extension-card { gap: 10px; }
+.extension-card p { color: var(--text-secondary); font-size: 12px; }
+.extension-card > .kpi-sub { overflow-wrap: anywhere; }
+.extension-card .extension-controls { justify-content: flex-end; }
 
 @container app (max-width: 1160px) {
   .archive-folders.archive-workbench { grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.5fr); }
@@ -172,7 +164,7 @@
   .archive-directories section { min-width: 110px; }
 }
 @container app (max-width: 790px) {
-  .archive-workbench, .archive-folders.archive-workbench, .backup-workbench, .extension-split { grid-template-columns: minmax(0, 1fr); }
+  .archive-workbench, .archive-folders.archive-workbench, .backup-workbench { grid-template-columns: minmax(0, 1fr); }
   .archive-workbench > .archive-folders { grid-column: auto; }
   .archive-preview-body { max-height: 280px; }
 }

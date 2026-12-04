@@ -164,6 +164,16 @@
     let invitationPending = true;
     const pairedDevices = [...PAIRED_DEVICES];
     const stoppedShares = new Map();
+    const resolvedConflicts = { pc: new Set(), web: new Set() };
+    const pendingConflict = record => record.type === 'conflict' && !resolvedConflicts[platform].has(record);
+
+    function spaceBadge(space) {
+      if (space.paused) return ui.statusBadge('已暂停', 'gray');
+      if (space.status.includes('冲突') && !space.history.some(pendingConflict)) {
+        return ui.statusBadge(space.progress === 100 ? '已同步' : '同步中', space.progress === 100 ? 'green' : 'blue');
+      }
+      return ui.statusBadge(space.status, space.statusType);
+    }
 
     function getActiveSpace() {
       return SPACES_DATA.find(s => s.id === activeId) || SPACES_DATA[0];
@@ -264,8 +274,8 @@
       const target = dialog.querySelector('[data-verify-target]');
       const update = () => {
         const peer = space.peers.find(item => item.name === target.value);
-        const stale = !peer || peer.link === '离线' || peer.pct == null;
-        const conflicts = space.history.some(item => item.type === 'conflict' && !item.resolved);
+        const stale = !peer || peer.link === '离线' || peer.link === '未连接' || peer.pct == null;
+        const conflicts = space.history.some(pendingConflict);
         const state = stale ? ['证据不足', 'gray', '目标离线或缺少可确认的观测，连通后可重试。']
           : conflicts || spPending(peer) ? ['仍在等待', 'amber', '当前仍有同步项或冲突需要处理。']
             : ['可接续', 'green', '该目标的空间进度已完成，当前没有待处理冲突。'];
@@ -291,9 +301,7 @@
       return filtered.map(item => {
         const isActive = item.id === activeId;
         const itemPath = platform === 'web' ? item.webPath : item.pcPath;
-        const badge = item.paused
-          ? ui.statusBadge('已暂停', 'gray')
-          : ui.statusBadge(item.status, item.statusType);
+        const badge = spaceBadge(item);
         const accent = COLOR_MAP[item.color] || 'var(--brand)';
 
         const subDockHtml = item.subfolders.length ? `
@@ -336,11 +344,9 @@
     function buildDetailPaneHtml() {
       const sp = getActiveSpace();
       const localPath = platform === 'web' ? sp.webPath : sp.pcPath;
-      const statusBadge = sp.paused
-        ? ui.statusBadge('已暂停', 'gray')
-        : ui.statusBadge(sp.status, sp.statusType);
+      const statusBadge = spaceBadge(sp);
 
-      const openBtnTip = platform === 'web' ? '在受限内容浏览器中打开此空间' : '一键打开本机文件夹';
+      const openBtnTip = '在内容浏览中打开此空间';
       const detailHeaderHtml = `
         <div class="page-header">
           <div class="page-title-wrap">
@@ -349,7 +355,7 @@
             ${statusBadge}
           </div>
           <div class="header-actions">
-            ${ui.iconBtn({ icon: 'sync', label: '扫描此空间', tip: '立即扫描当前空间本地变更', onClick: `SyncCatUI.pushToast('已触发「${sp.name}」增量扫描')` })}
+            ${ui.iconBtn({ icon: 'sync', label: '扫描此空间', tip: '立即扫描当前空间本地变更', id: 'btnSpaceScan' })}
             ${ui.iconBtn({ icon: 'folderOpen', label: '浏览空间', tip: openBtnTip, id: 'btnSpaceBrowse' })}
             ${ui.iconBtn({ icon: sp.paused ? 'play' : 'pause', id: 'btnSpacePause', label: sp.paused ? '恢复同步' : '暂停同步', tip: sp.paused ? '恢复此空间同步' : '暂停此空间同步' })}
           </div>
@@ -418,9 +424,9 @@
               <td class="kpi-sub mono" style="white-space:nowrap;">${ui.esc(h.time)}</td>
               <td>${ui.statusBadge(h.label, h.badge)}</td>
               <td class="mono" style="max-width:240px;overflow-wrap:anywhere;" title="${ui.esc(h.path)}">
-                ${h.type === 'conflict' && !h.resolved ? `<button type="button" class="btn btn-sm" data-space-conflict="${ui.esc(h.path)}">${ui.esc(h.path)}</button>` : ui.esc(h.path)}</td>
+                ${pendingConflict(h) ? `<button type="button" class="btn btn-sm" data-space-conflict="${ui.esc(h.path)}">${ui.esc(h.path)}</button>` : ui.esc(h.path)}</td>
               <td class="kpi-sub">${ui.esc(h.peer)}</td>
-              <td class="kpi-sub mono">${ui.esc(h.size)}</td>
+              <td class="kpi-sub mono">${ui.esc(resolvedConflicts[platform].has(h) ? '已处理' : h.size)}</td>
             </tr>`).join('')
         : `<tr><td colspan="5" class="kpi-sub" style="text-align:center;padding:14px 6px;">当前筛选条件下暂无文件活动记录</td></tr>`;
 
@@ -500,7 +506,7 @@
                 <span class="setting-name">忽略规则 (.stignore)</span>
                 <span class="setting-desc">排除临时文件或缓存目录，避免无效同步</span>
               </div>
-              <button type="button" class="btn btn-sm" onclick="SyncCatUI.pushToast('「${sp.name}」当前生效 ${sp.ignores} 条 .stignore 忽略规则')">已配置 ${sp.ignores} 条</button>
+              <button type="button" class="btn btn-sm" id="btnSpaceIgnoreRules">已配置 ${sp.ignores} 条</button>
             </div>
           </div>`
       });
@@ -532,6 +538,13 @@
     function bindDetailEvents() {
       const detailEl = host.querySelector('#spacesDetailPane');
       if (!detailEl) return;
+      detailEl.querySelector('#btnSpaceScan')?.addEventListener('click', () => {
+        ui.pushToast(`已触发「${getActiveSpace().name}」增量扫描`);
+      });
+      detailEl.querySelector('#btnSpaceIgnoreRules')?.addEventListener('click', () => {
+        const space = getActiveSpace();
+        ui.pushToast(`「${space.name}」当前生效 ${space.ignores} 条 .stignore 忽略规则`);
+      });
 
       detailEl.querySelectorAll('[data-filter]').forEach(btn => {
         btn.addEventListener('click', () => {
@@ -706,12 +719,7 @@
         const space = SPACES_DATA.find(item => item.name === file.space);
         const record = space?.history.find(item => item.path === file.path && item.type === 'conflict');
         if (!record) return;
-        record.resolved = true;
-        record.size = '已处理';
-        if (space.statusType === 'red' && !space.history.some(item => item.type === 'conflict' && !item.resolved)) {
-          space.status = '已同步';
-          space.statusType = 'green';
-        }
+        resolvedConflicts[platform].add(record);
         refreshListAndDetail();
       },
       getInvitationNotice() {

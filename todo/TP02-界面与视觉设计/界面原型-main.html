@@ -43,6 +43,7 @@
       </div>
       <button type="button" class="btn" id="btnTrayPreview" aria-haspopup="dialog" aria-expanded="false">托盘菜单</button>
       <button type="button" class="btn" id="btnFirstRunGuide" aria-haspopup="dialog">首次使用</button>
+      <button type="button" class="btn" id="btnModalPreview" aria-haspopup="dialog">弹窗原型</button>
       <button type="button" class="btn btn-primary hidden" id="btnRestartAppPreview">重新打开 SyncCat</button>
       <button class="btn" id="btnVisualRules">视觉规则</button>
     </div>
@@ -282,12 +283,23 @@
       openPairing() { switchMainView('devices'); devicesPage.openPeers(); },
       openTailnet() { switchMainView('devices'); devicesPage.openTailnet(); }
     });
-    document.getElementById('btnFirstRunGuide').addEventListener('click', workflows.openGuide);
+    const modalLayer = document.getElementById('previewModalLayer');
+    document.getElementById('btnFirstRunGuide').addEventListener('click', () => {
+      if (!backgroundStopped && modalLayer.hidden) workflows.openGuide();
+    });
+    document.getElementById('btnModalPreview').addEventListener('click', () => {
+      if (backgroundStopped || !modalLayer.hidden) return;
+      SyncCatUI.previewAction({
+        title: '暂停同步', size: 'm', actionLabel: '确认暂停',
+        bodyHtml: '<p class="preview-note">暂停后，当前节点会停止收发文件，恢复同步后继续传输。</p>'
+      }, () => SyncCatUI.pushToast('已确认暂停（原型演示）'));
+    });
     document.getElementById('btnQuickSearch').addEventListener('click', workflows.openSearch);
     document.getElementById('btnRecentActivity').addEventListener('click', () => openActivityForPath());
     document.addEventListener('keydown', event => {
-      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'k' || event.repeat || backgroundStopped || document.querySelector('dialog[open]')) return;
+      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'k' || event.repeat || backgroundStopped || !modalLayer.hidden) return;
       event.preventDefault();
+      overviewPage.closeNotifications();
       workflows.openSearch();
     });
     document.getElementById('btnShowQueue').addEventListener('click', () => {
@@ -296,7 +308,9 @@
     });
     function updateRecoveryCount() {
       const badge = document.getElementById('recoveryNavCount');
-      const count = recoveryPreviews[activePlatform].getPendingConflicts().length;
+      const conflicts = recoveryPreviews[activePlatform].getPendingConflicts();
+      const count = conflicts.length;
+      overviewPage.setConflicts(conflicts);
       badge.hidden = !count;
       badge.textContent = count;
       badge.setAttribute('aria-label', count + ' 项待处理冲突');
@@ -327,7 +341,7 @@
     // 2. 全局 Tooltip 悬停提示
     const tooltip = document.getElementById('globalTooltip');
     document.addEventListener('mouseover', (e) => {
-      const target = e.target.closest('[data-tip]');
+      const target = e.target.closest('[data-tip]:not([aria-expanded="true"])');
       if (!target) return;
       tooltip.textContent = target.getAttribute('data-tip') || '';
       const rect = target.getBoundingClientRect();
@@ -470,6 +484,7 @@
     let backgroundStopped = false;
     let pausedBeforeExit = false;
     function quitPreview() {
+      overviewPage.closeNotifications();
       pausedBeforeExit = services.pc.getState().paused;
       if (!pausedBeforeExit) services.pc.togglePause();
       backgroundStopped = true;
@@ -527,7 +542,7 @@
         const isWeb = btn.dataset.platform === 'web';
         const platformChanged = activePlatform !== btn.dataset.platform;
         if (platformChanged) {
-          document.querySelector('#previewModalLayer dialog[open]:not(.overview-notice-dialog)')?.close();
+          modalLayer.querySelector('dialog[open]')?.close();
         }
         activePlatform = btn.dataset.platform;
         tray.close();
@@ -618,7 +633,10 @@
     document.addEventListener('visibilitychange', updateViewSampling);
     updateViewSampling();
     function switchMainView(view) {
-      if (view !== currentView) document.querySelector('#previewModalLayer dialog[open]')?.close();
+      if (view !== currentView) {
+        modalLayer.querySelector('dialog[open]')?.close();
+        overviewPage.closeNotifications();
+      }
       if (currentView === 'devices' && view !== 'devices') devicesPage.closePeerPolicy();
       currentView = view;
       if (view !== 'rules') lastContentView = view;
