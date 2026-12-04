@@ -247,6 +247,9 @@ func (m *Manager) allowedDir(input string) (string, error) {
 	if filepath.Dir(p) == p || overlap(m.root, p) {
 		return "", errors.New("无法选择磁盘根目录、应用数据目录或其上级目录。")
 	}
+	if m.spaceRoot != "" && filepath.Dir(p) != m.spaceRoot {
+		return "", errors.New("服务节点只能选择空间数据目录下的直属目录。")
+	}
 	return p, nil
 }
 

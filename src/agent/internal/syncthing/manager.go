@@ -31,6 +31,8 @@ type Manager struct {
 	engineMemoryBytes                 *int64
 	verified                          bool
 	nativeSync, networkPrepared       bool
+	nativePort                        uint16
+	spaceRoot                         string
 	markerReviews                     map[string]markerReview
 	peerProgress                      map[folderPeerKey]PeerProgress
 	pairingUntil                      time.Time
@@ -98,6 +100,31 @@ func New(binary, root, app, expected string) (*Manager, error) {
 		nativeSync: true, peerProgress: make(map[folderPeerKey]PeerProgress)}, nil
 }
 
+// NewService confines folder registration to the service's data mount and uses a stable sync port.
+func NewService(binary, state, spaces, app, expected string, port uint16) (*Manager, error) {
+	if port == 0 || !filepath.IsAbs(spaces) {
+		return nil, errors.New("服务节点需要绝对空间目录和固定同步端口。")
+	}
+	spaceRoot, err := filepath.EvalSymlinks(spaces)
+	if err != nil {
+		return nil, errors.New("空间数据目录不可用。")
+	}
+	info, err := os.Stat(spaceRoot)
+	if err != nil || !info.IsDir() || filepath.Dir(spaceRoot) == spaceRoot {
+		return nil, errors.New("空间数据目录必须是独立目录。")
+	}
+	m, err := New(binary, state, app, expected)
+	if err != nil {
+		return nil, err
+	}
+	if overlap(m.root, spaceRoot) {
+		m.Close()
+		return nil, errors.New("空间数据目录与应用状态目录重叠。")
+	}
+	m.nativePort, m.spaceRoot = port, spaceRoot
+	return m, nil
+}
+
 // Start returns after spawning. Snapshot verifies the responding engine before exposing any business action.
 func (m *Manager) Start(ctx context.Context) error {
 	m.stop()
@@ -108,6 +135,20 @@ func (m *Manager) Start(ctx context.Context) error {
 		return err
 	}
 	return nil
+}
+
+// Done closes when the currently managed process exits. Call after a successful Start.
+func (m *Manager) Done() <-chan struct{} { return m.done }
+
+func (m *Manager) Health(ctx context.Context) error {
+	state, reason := m.status(ctx)
+	if state != "ready" {
+		if reason != "" {
+			return errors.New(reason)
+		}
+		return errUnavailable
+	}
+	return m.prepareNetwork(ctx)
 }
 func (m *Manager) probe(ctx context.Context, args ...string) ([]byte, error) {
 	probe, cancel := context.WithTimeout(ctx, 8*time.Second)

@@ -1,0 +1,15 @@
+**
+!VERSION
+!agent/
+!agent/go.mod
+!agent/go.sum
+!agent/cmd/
+!agent/cmd/synccat-server/
+!agent/cmd/synccat-server/*.go
+!agent/internal/
+!agent/internal/observe/
+!agent/internal/observe/*.go
+!agent/internal/syncthing/
+!agent/internal/syncthing/*.go
+!scripts/
+!scripts/syncthing.lock.json
