@@ -44,7 +44,7 @@ try {
 } finally {
     foreach ($file in 'image.tar', 'compose.yaml', 'deploy.sh', 'README.md', '.env', 'SHA256SUMS', $archive) {
         $path = Join-Path $stage.FullName $file
-        if (Test-Path -LiteralPath $path -PathType Leaf) { Remove-Item -LiteralPath $path }
+        if (Test-Path -LiteralPath $path -PathType Leaf) { Remove-Item -LiteralPath $path -Force }
     }
     Remove-Item -LiteralPath $stage.FullName
 }
