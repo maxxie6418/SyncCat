@@ -17,12 +17,14 @@ import (
 	"time"
 
 	"synccat/agent/internal/syncthing"
+	"synccat/agent/internal/webadmin"
 )
 
 var appVersion = "dev"
 var engineVersion = "unlocked"
 
 const defaultSocket = "/tmp/synccat/control.sock"
+const defaultState = "/var/lib/synccat"
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
@@ -41,6 +43,8 @@ func run(args []string) error {
 		return serve(args[1:])
 	case "ctl":
 		return control(args[1:])
+	case "web-activation-status":
+		return printActivationStatus()
 	default:
 		return errors.New("请使用 synccat-server --help 查看用法。")
 	}
@@ -49,7 +53,7 @@ func run(args []string) error {
 func serve(args []string) error {
 	flags := flag.NewFlagSet("serve", flag.ContinueOnError)
 	binary := flags.String("engine", "/usr/local/bin/syncthing", "official Syncthing executable")
-	state := flags.String("state", "/var/lib/synccat", "persistent application state")
+	state := flags.String("state", defaultState, "persistent application state")
 	spaces := flags.String("spaces", "/spaces", "persistent sync folders")
 	port := flags.Uint("port", 22001, "native TCP and UDP sync port")
 	socket := flags.String("socket", defaultSocket, "local control socket")
@@ -84,15 +88,30 @@ func serve(args []string) error {
 	if err := os.Chmod(*socket, 0600); err != nil {
 		return errors.New("无法限制本地管理套接字权限。")
 	}
+
+	// Manager state is shared by the Unix control socket and the Web overview.
+	gate := make(chan struct{}, 1)
+	gate <- struct{}{}
+	var webServer *http.Server
+	if *webListen != "" {
+		webServer, err = startWeb(ctx, *webListen, *webAssets, *state, manager, gate)
+		if errors.Is(err, webadmin.ErrActivationCode) {
+			return fmt.Errorf("Web 管理端启动失败：%w", err)
+		}
+		if err != nil {
+			log.Printf("Web 管理端启动失败：%s", err)
+		} else {
+			defer webServer.Close()
+		}
+	}
 	if err := manager.Start(ctx); err != nil {
 		if ctx.Err() != nil {
 			return nil
 		}
 		return err
 	}
+	<-gate
 
-	// Manager state is shared by the Unix control socket and the Web overview.
-	gate := make(chan struct{}, 1)
 	server := &http.Server{
 		Handler:           newControlHandler(manager, *spaces, uint16(*port), gate),
 		BaseContext:       func(net.Listener) context.Context { return ctx },
@@ -103,13 +122,6 @@ func serve(args []string) error {
 	}
 	serving := make(chan error, 1)
 	go func() { serving <- server.Serve(listener) }()
-	var webServer *http.Server
-	if *webListen != "" {
-		webServer, err = startWeb(ctx, *webListen, *webAssets, *state, manager, gate)
-		if err != nil {
-			log.Printf("Web 管理端启动失败：%s", err)
-		}
-	}
 	log.Printf("SyncCat %s · Syncthing %s · TCP/UDP %d", appVersion, engineVersion, *port)
 
 	var result error

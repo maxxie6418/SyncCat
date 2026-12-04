@@ -10,26 +10,26 @@ Docker 源码部署使用 GitHub 的 `codex/docker-service-node` 分支和 `src/
 git clone --branch codex/docker-service-node --single-branch https://github.com/maxxie6418/SyncCat.git
 cd SyncCat
 export SYNCCAT_VERSION="$(tr -d '\r\n' < src/VERSION)"
-docker compose -p synccat -f src/deploy/docker/compose.source.yaml up -d --build --wait
+bash src/deploy/docker/deploy.sh --source
 docker compose -p synccat -f src/deploy/docker/compose.source.yaml ps
 ```
 
-若部署平台从仓库启动 Compose，为它设置相同的分支和 Compose 文件路径，并将 `SYNCCAT_VERSION` 设置为该分支 `src/VERSION` 的值。这个入口用仓库中的 Dockerfile 构建镜像，并复用同项目的状态卷和文件卷。后续使用本文命令时，在 `docker compose -p synccat` 后加 `-f src/deploy/docker/compose.source.yaml`，并保持 `SYNCCAT_VERSION` 已设置。使用预构建镜像时，按下节部署离线包。[Compose 构建规范](https://docs.docker.com/reference/compose-file/build/)
+若部署平台从仓库启动 Compose，为它设置相同的分支和 Compose 文件路径，将 `SYNCCAT_VERSION` 设置为该分支 `src/VERSION` 的值。未配置管理员的节点还需在平台私有部署配置中设置 `SYNCCAT_ACTIVATION_CODE`，值为自己选定的六位数字，保留前导零。这个入口用仓库中的 Dockerfile 构建镜像，并复用同项目的状态卷和文件卷。后续使用本文命令时，在 `docker compose -p synccat` 后加 `-f src/deploy/docker/compose.source.yaml`，并保持 `SYNCCAT_VERSION` 已设置。使用预构建镜像时，按下节部署离线包。[Compose 构建规范](https://docs.docker.com/reference/compose-file/build/)
 
 ## 部署离线包
 
 将同一个版本的离线包上传到各台服务器，在各自的部署目录解包。首次部署会自动创建独立的状态卷和文件卷。
 
 ```bash
-tar -xzf SyncCat-v0.5.0-alpha.7-linux-amd64-docker.tar.gz
+tar -xzf SyncCat-v0.5.0-alpha.8-linux-amd64-docker.tar.gz
 sha256sum -c SHA256SUMS
 docker image load -i image.tar
 ```
 
-在各台服务器的 `.env` 设置易识别的 `SYNCCAT_NODE_NAME`，例如 `synccat-storage-01`。启动后记录 `status` 返回的 `deviceName` 与 `deviceId`。不同宿主机均可使用 Compose 项目名 `synccat`。同一宿主机部署多个节点时，每个节点使用独立部署目录、项目名和端口，并在下文所有 `-p synccat` 命令中使用对应项目名。[Compose 主机名设置](https://docs.docker.com/reference/compose-file/services/#hostname)
+在各台服务器的 `.env` 设置易识别的 `SYNCCAT_NODE_NAME`，例如 `synccat-storage-01`。启动后记录 `status` 返回的 `deviceName` 与 `deviceId`。不同宿主机均可使用 Compose 项目名 `synccat`。同一宿主机部署多个节点时，每个节点使用独立部署目录和端口，运行脚本前通过 `COMPOSE_PROJECT_NAME` 指定对应项目名，并替换下文所有 `-p synccat` 参数。[Compose 主机名设置](https://docs.docker.com/reference/compose-file/services/#hostname)
 
 ```bash
-docker compose -p synccat up -d --wait
+bash deploy.sh
 docker compose -p synccat exec -T synccat synccat-server ctl status
 ```
 
@@ -39,15 +39,17 @@ docker compose -p synccat exec -T synccat synccat-server ctl status
 
 ## Web 管理端首次登录
 
-Web 默认发布在宿主机 `127.0.0.1:17680`。远程部署时，在管理端电脑开 SSH 转发，再打开 `http://127.0.0.1:17680`。
+首次部署前，在运行 `deploy.sh` 的目录下把自己选定的六位数字写入私有 `.env` 的 `SYNCCAT_ACTIVATION_CODE`。如果留空，交互式部署会要求输入，终端隐藏输入内容。如果容器在管理员设置前被重新创建，重新提供该激活码即可。代部署工具遇到新节点缺少激活码时，先向部署发起人询问，再经部署平台的私有配置或 `.env` 提供。管理员账号和密码由用户在网页设置。
+
+配置了 HTTPS 管理域名时，直接打开该域名。Web 默认也发布在宿主机 `127.0.0.1:17680`。仅使用本地入口时，可在管理端电脑打开 SSH 转发，再访问 `http://127.0.0.1:17680`。
 
 ```bash
 ssh -N -L 17680:127.0.0.1:17680 USER@SERVER
 ```
 
-首次使用账号 `admin`、密码 `admin321`，登录后按提示换成至少 8 位、同时包含英文字母和数字的新密码。改密完成后进入节点状态页。5 分钟内累计失败 3 次会锁定登录 10 分钟，重启容器不会清除已记录的失败和锁定。每台服务器单独完成初始化。需要修改宿主机 Web 端口时在 `.env` 设置 `SYNCCAT_WEB_PORT`。同一宿主机的多个节点各自使用独立 Web 端口。
+首次打开网页时，输入激活码、管理员账号和新密码。密码至少 8 位，同时包含英文字母和数字。保存后直接进入节点状态页，激活码立即失效，后续使用账号和密码登录。5 分钟内累计输错激活码或登录凭据 3 次会锁定 10 分钟，锁定随状态卷保存。已配置管理员的节点升级时沿用现有账号和密码。每台服务器单独完成初始化。需要修改宿主机 Web 端口时在 `.env` 设置 `SYNCCAT_WEB_PORT`。同一宿主机的多个节点各自使用独立 Web 端口。
 
-配置宿主机 HTTPS 反向代理时，将相应的 HTTPS 源地址填入 `SYNCCAT_WEB_ORIGIN`，例如 `https://sync.example.com`。代理指向本机 Web 端口，保留访问域名的 `Host`，并以实际协议覆盖 `X-Forwarded-Proto`。首次改密仍通过本地入口完成。按部署网络限制 Web 端口的外部访问，尤其在较旧的 Docker Engine 上。[Docker 端口发布](https://docs.docker.com/engine/network/port-publishing/)
+配置宿主机 HTTPS 反向代理时，将相应的 HTTPS 源地址填入 `SYNCCAT_WEB_ORIGIN`，例如 `https://sync.example.com`。代理指向本机 Web 端口，保留访问域名的 `Host`，并以实际协议覆盖 `X-Forwarded-Proto`。按部署网络限制 Web 端口的外部访问，尤其在较旧的 Docker Engine 上。[Docker 端口发布](https://docs.docker.com/engine/network/port-publishing/)
 
 ## 与 Windows 配对和共享
 

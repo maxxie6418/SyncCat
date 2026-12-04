@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"net"
 	"net/http"
@@ -15,6 +16,19 @@ import (
 	"synccat/agent/internal/syncthing"
 	"synccat/agent/internal/webadmin"
 )
+
+func printActivationStatus() error {
+	needed, err := webadmin.NeedsActivation(filepath.Join(defaultState, "web-auth.json"))
+	if err != nil {
+		return err
+	}
+	if needed {
+		fmt.Println("required")
+	} else {
+		fmt.Println("configured")
+	}
+	return nil
+}
 
 func startWeb(ctx context.Context, address, assets, state string, manager *syncthing.Manager, gate chan struct{}) (*http.Server, error) {
 	status := func(ctx context.Context) (webadmin.Status, error) {
@@ -32,7 +46,11 @@ func startWeb(ctx context.Context, address, assets, state string, manager *synct
 			EngineVersion: snap.EngineVersion, EngineState: snap.State, SpaceCount: len(snap.Spaces), DeviceCount: len(snap.Devices),
 		}, nil
 	}
-	handler, err := webadmin.New(filepath.Join(state, "web-auth.json"), assets, os.Getenv("SYNCCAT_WEB_ORIGIN"), status)
+	code := os.Getenv("SYNCCAT_ACTIVATION_CODE")
+	if err := os.Unsetenv("SYNCCAT_ACTIVATION_CODE"); err != nil {
+		return nil, err
+	}
+	handler, err := webadmin.New(filepath.Join(state, "web-auth.json"), assets, os.Getenv("SYNCCAT_WEB_ORIGIN"), code, status)
 	if err != nil {
 		return nil, err
 	}

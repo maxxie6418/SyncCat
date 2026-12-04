@@ -2,24 +2,37 @@ package webadmin
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 	"sync"
 	"testing"
 	"time"
 )
 
-func TestLoginLockPersistsAndExpires(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "auth.json")
-	a, err := openAuth(path)
+const testCode = "083472"
+const testPassword = "new!1234"
+
+func activatedAuth(t *testing.T, path string) *auth {
+	t.Helper()
+	a, err := openAuth(path, testCode)
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, _, err := a.activate(testCode, adminName, testPassword); err != nil {
+		t.Fatal(err)
+	}
+	return a
+}
+
+func TestLoginLockPersistsAndExpires(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "auth.json")
+	a := activatedAuth(t, path)
 	now := time.Date(2026, 12, 4, 5, 0, 0, 0, time.UTC)
 	a.now = func() time.Time { return now }
 	fail := func(after time.Duration, want error) time.Time {
 		t.Helper()
 		now = now.Add(after)
-		_, _, until, err := a.login(adminName, "wrong321", true)
+		_, until, err := a.login(adminName, "wrong321")
 		if !errors.Is(err, want) {
 			t.Fatalf("login error %v, want %v", err, want)
 		}
@@ -32,30 +45,27 @@ func TestLoginLockPersistsAndExpires(t *testing.T) {
 	if until != now.Add(10*time.Minute) {
 		t.Fatalf("wrong lock expiry: %v", until)
 	}
-	a, err = openAuth(path)
+	a, err := openAuth(path, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	a.now = func() time.Time { return now }
-	if _, _, restored, err := a.login(adminName, initialPassword, true); err != errLocked || !restored.Equal(until) {
+	if _, restored, err := a.login(adminName, testPassword); err != errLocked || !restored.Equal(until) {
 		t.Fatalf("lock did not survive reopening: expiry %v, error %v", restored, err)
 	}
 	now = until
-	if _, firstLogin, _, err := a.login(adminName, initialPassword, true); err != nil || !firstLogin {
+	if _, _, err := a.login(adminName, testPassword); err != nil {
 		t.Fatalf("login should succeed once the lock expires: %v", err)
 	}
 }
 
 func TestConcurrentFailuresShareNodeLock(t *testing.T) {
-	a, err := openAuth(filepath.Join(t.TempDir(), "auth.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	a := activatedAuth(t, filepath.Join(t.TempDir(), "auth.json"))
 	var workers sync.WaitGroup
 	results := make(chan error, 3)
 	for range 3 {
 		workers.Go(func() {
-			_, _, _, err := a.login(adminName, "wrong321", true)
+			_, _, err := a.login(adminName, "wrong321")
 			results <- err
 		})
 	}
@@ -72,5 +82,84 @@ func TestConcurrentFailuresShareNodeLock(t *testing.T) {
 	}
 	if failures != 2 || locks != 1 {
 		t.Fatalf("expected 2 failures and 1 lock, got %d and %d", failures, locks)
+	}
+}
+
+func TestActivationLockPersistsAndOnlyOneSetupSucceeds(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "auth.json")
+	for _, code := range []string{"", "00000", "1234567", "１２３４５６", "09876x"} {
+		if _, err := openAuth(path, code); err != ErrActivationCode {
+			t.Fatalf("invalid deployment code gave error %v", err)
+		}
+	}
+	a, err := openAuth(path, testCode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 4, 5, 0, 0, 0, time.UTC)
+	a.now = func() time.Time { return now }
+	for _, want := range []error{errCode, errCode, errLocked} {
+		if _, _, err := a.activate("374290", adminName, testPassword); err != want {
+			t.Fatalf("activation error %v, want %v", err, want)
+		}
+	}
+	a, err = openAuth(path, testCode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.now = func() time.Time { return now }
+	if _, until, err := a.activate(testCode, adminName, testPassword); err != errLocked || until != now.Add(loginLock) {
+		t.Fatalf("activation lock did not survive reopening: %v, %v", err, until)
+	}
+	now = now.Add(loginLock)
+	var workers sync.WaitGroup
+	results := make(chan error, 2)
+	for range 2 {
+		workers.Go(func() {
+			_, _, err := a.activate(testCode, adminName, testPassword)
+			results <- err
+		})
+	}
+	workers.Wait()
+	first, second := <-results, <-results
+	if !(first == nil && second == errActivated || second == nil && first == errActivated) {
+		t.Fatalf("expected one successful activation and one conflict, got %v and %v", first, second)
+	}
+}
+
+func TestUpgradeReadsLegacyAccountAndRequiresCodeForPendingInstall(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "auth.json")
+	a := &auth{file: path}
+	legacy := authState{MustChange: true}
+	if err := setPassword(&legacy, "admin321"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.save(legacy); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := openAuth(path, ""); err != ErrActivationCode {
+		t.Fatalf("legacy pending install should require a code, got %v", err)
+	}
+	legacy.MustChange = false
+	if err := setPassword(&legacy, testPassword); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.save(legacy); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	upgraded, err := openAuth(path, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := upgraded.login(adminName, testPassword); err != nil {
+		t.Fatalf("legacy login should still work: %v", err)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil || string(after) != string(data) {
+		t.Fatal("opening configured legacy state should preserve the on-disk record")
 	}
 }

@@ -10,59 +10,97 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
 const (
 	adminName       = "admin"
-	initialPassword = "admin321"
 	loginWindow     = 5 * time.Minute
 	loginLock       = 10 * time.Minute
 	sessionLifetime = 8 * time.Hour
 )
 
 var (
-	errCredentials = errors.New("账号或密码错误。")
-	errLocked      = errors.New("登录已锁定。")
-	errBootstrap   = errors.New("请先通过服务器本地入口完成首次登录和密码修改。")
-	errSession     = errors.New("请重新登录。")
-	errPassword    = errors.New("新密码至少 8 位，且必须同时包含英文字母和数字。")
-	errUnchanged   = errors.New("请使用与初始密码不同的新密码。")
-	errStore       = errors.New("无法保存登录状态，请稍后重试。")
+	errCredentials     = errors.New("账号或密码错误。")
+	errLocked          = errors.New("登录已锁定。")
+	errBootstrap       = errors.New("请先设置管理员账号。")
+	errActivated       = errors.New("管理员账号已设置，请登录。")
+	errCode            = errors.New("激活码错误。")
+	errUsername        = errors.New("账号应为 1 至 64 个字符，且不能包含控制字符。")
+	errSession         = errors.New("请重新登录。")
+	errPassword        = errors.New("新密码至少 8 位，且必须同时包含英文字母和数字。")
+	errDefaultPassword = errors.New("请设置一个不同于旧版默认密码的新密码。")
+	errStore           = errors.New("无法保存登录状态，请稍后重试。")
 )
 
+// ErrActivationCode means the first-run credentials have not been supplied.
+var ErrActivationCode = errors.New("请在部署配置中设置六位数字激活码 SYNCCAT_ACTIVATION_CODE 后再启动。")
+
 type authState struct {
-	Salt        []byte      `json:"salt"`
-	Hash        []byte      `json:"hash"`
+	Username    string      `json:"username,omitempty"`
+	Salt        []byte      `json:"salt,omitempty"`
+	Hash        []byte      `json:"hash,omitempty"`
 	MustChange  bool        `json:"mustChange"`
 	Failures    []time.Time `json:"failures,omitempty"`
 	LockedUntil time.Time   `json:"lockedUntil,omitempty"`
 }
 
 type auth struct {
-	mu       sync.Mutex
-	state    authState
-	file     string
-	sessions map[string]time.Time
-	now      func() time.Time
+	mu             sync.Mutex
+	state          authState
+	file           string
+	activationCode string
+	sessions       map[string]time.Time
+	now            func() time.Time
 }
 
-func openAuth(file string) (*auth, error) {
-	a := &auth{file: file, sessions: make(map[string]time.Time), now: time.Now}
+func readAuthState(file string) (authState, error) {
+	var state authState
 	data, err := os.ReadFile(file)
 	if errors.Is(err, os.ErrNotExist) {
-		state := authState{MustChange: true}
-		if err := setPassword(&state, initialPassword); err != nil {
-			return nil, err
-		}
-		return a, a.save(state)
+		return authState{MustChange: true}, nil
 	}
-	if err != nil || json.Unmarshal(data, &a.state) != nil || len(a.state.Salt) != 16 || len(a.state.Hash) != 32 {
-		return nil, errStore
+	if err != nil || json.Unmarshal(data, &state) != nil {
+		return authState{}, errStore
+	}
+	if len(state.Salt) == 16 && len(state.Hash) == 32 {
+		if !state.MustChange && state.Username == "" {
+			state.Username = adminName
+		}
+		return state, nil
+	}
+	if state.MustChange && len(state.Salt) == 0 && len(state.Hash) == 0 {
+		return state, nil
+	}
+	return authState{}, errStore
+}
+
+func NeedsActivation(file string) (bool, error) {
+	state, err := readAuthState(file)
+	return state.MustChange, err
+}
+
+func openAuth(file, code string) (*auth, error) {
+	state, err := readAuthState(file)
+	if err != nil {
+		return nil, err
+	}
+	a := &auth{file: file, state: state, sessions: make(map[string]time.Time), now: time.Now}
+	if state.MustChange {
+		if !validCode(code) {
+			return nil, ErrActivationCode
+		}
+		a.activationCode = code
 	}
 	return a, nil
+}
+
+func validCode(code string) bool {
+	return len(code) == 6 && strings.IndexFunc(code, func(ch rune) bool { return ch < '0' || ch > '9' }) == -1
 }
 
 func passwordKey(password string, salt []byte) ([]byte, error) {
@@ -112,25 +150,28 @@ func (a *auth) save(state authState) error {
 	return nil
 }
 
-func (a *auth) login(username, password string, local bool) (string, bool, time.Time, error) {
+func (a *auth) login(username, password string) (string, time.Time, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	now := a.now()
-	if a.state.MustChange && !local {
-		return "", false, time.Time{}, errBootstrap
+	if a.state.MustChange {
+		return "", time.Time{}, errBootstrap
 	}
 	if now.Before(a.state.LockedUntil) {
-		return "", false, a.state.LockedUntil, errLocked
+		return "", a.state.LockedUntil, errLocked
 	}
 	hash, err := passwordKey(password, a.state.Salt)
 	if err != nil {
-		return "", false, time.Time{}, errStore
+		return "", time.Time{}, errStore
 	}
 	now = a.now()
-	if subtle.ConstantTimeCompare(hash, a.state.Hash) == 1 && username == adminName {
-		return a.startSession(now), a.state.MustChange, time.Time{}, nil
+	if subtle.ConstantTimeCompare(hash, a.state.Hash) == 1 && strings.TrimSpace(username) == a.state.Username {
+		return a.startSession(now), time.Time{}, nil
 	}
+	return a.rejectAttempt(now, errCredentials)
+}
 
+func (a *auth) rejectAttempt(now time.Time, reason error) (string, time.Time, error) {
 	state := a.state
 	state.Failures = nil
 	cutoff := now.Add(-loginWindow)
@@ -146,12 +187,12 @@ func (a *auth) login(username, password string, local bool) (string, bool, time.
 	if err := a.save(state); err != nil {
 		// Still enforce the limit within this process if the volume is temporarily unwritable.
 		a.state = state
-		return "", false, time.Time{}, err
+		return "", time.Time{}, err
 	}
 	if now.Before(state.LockedUntil) {
-		return "", false, state.LockedUntil, errLocked
+		return "", state.LockedUntil, errLocked
 	}
-	return "", false, time.Time{}, errCredentials
+	return "", time.Time{}, reason
 }
 
 func (a *auth) startSession(now time.Time) string {
@@ -172,7 +213,7 @@ func (a *auth) session(token string) sessionView {
 	defer a.mu.Unlock()
 	now := a.now()
 	alive := now.Before(a.sessions[token])
-	view := sessionView{SignedIn: alive, MustChange: alive && a.state.MustChange}
+	view := sessionView{SignedIn: alive, NeedsActivation: a.state.MustChange}
 	if now.Before(a.state.LockedUntil) {
 		view.LockedUntil = a.state.LockedUntil.UnixMilli()
 	}
@@ -185,30 +226,36 @@ func (a *auth) logout(token string) {
 	delete(a.sessions, token)
 }
 
-func (a *auth) changeInitialPassword(token, password string, local bool) (string, error) {
+func (a *auth) activate(code, username, password string) (string, time.Time, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	now := a.now()
-	if !a.state.MustChange || !now.Before(a.sessions[token]) {
-		return "", errSession
+	if !a.state.MustChange {
+		return "", time.Time{}, errActivated
 	}
-	if !local {
-		return "", errBootstrap
+	if now.Before(a.state.LockedUntil) {
+		return "", a.state.LockedUntil, errLocked
 	}
-	if password == initialPassword {
-		return "", errUnchanged
+	username = strings.TrimSpace(username)
+	if username == "" || utf8.RuneCountInString(username) > 64 || strings.ContainsFunc(username, unicode.IsControl) {
+		return "", time.Time{}, errUsername
 	}
 	if !qualifies(password) {
-		return "", errPassword
+		return "", time.Time{}, errPassword
 	}
-	state := a.state
+	if password == "admin321" {
+		return "", time.Time{}, errDefaultPassword
+	}
+	if subtle.ConstantTimeCompare([]byte(code), []byte(a.activationCode)) != 1 {
+		return a.rejectAttempt(now, errCode)
+	}
+	state := authState{Username: username}
 	if err := setPassword(&state, password); err != nil {
-		return "", err
+		return "", time.Time{}, err
 	}
-	state.MustChange = false
 	if err := a.save(state); err != nil {
-		return "", err
+		return "", time.Time{}, err
 	}
-	clear(a.sessions)
-	return a.startSession(now), nil
+	a.activationCode = ""
+	return a.startSession(a.now()), time.Time{}, nil
 }

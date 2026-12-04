@@ -8,6 +8,7 @@ body {
 }
 
 main { width: min(100% - 32px, 416px); margin: clamp(28px, 14vh, 145px) auto 36px; }
+main.activation { margin-top: clamp(20px, 6vh, 58px); }
 main.wide { width: min(100% - 32px, 680px); margin-top: clamp(28px, 9vh, 96px); }
 header, .overview-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 header { margin: 0 0 16px; }

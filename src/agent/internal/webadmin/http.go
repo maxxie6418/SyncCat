@@ -36,12 +36,16 @@ type webAdmin struct {
 }
 
 type sessionView struct {
-	SignedIn    bool  `json:"signedIn"`
-	MustChange  bool  `json:"mustChange,omitempty"`
-	LockedUntil int64 `json:"lockedUntil,omitempty"`
+	SignedIn        bool  `json:"signedIn"`
+	NeedsActivation bool  `json:"needsActivation,omitempty"`
+	LockedUntil     int64 `json:"lockedUntil,omitempty"`
 }
 
-func New(stateFile, assets, origin string, status func(context.Context) (Status, error)) (http.Handler, error) {
+func New(stateFile, assets, origin, activationCode string, status func(context.Context) (Status, error)) (http.Handler, error) {
+	credentials, err := openAuth(stateFile, activationCode)
+	if err != nil {
+		return nil, err
+	}
 	var proxyHost string
 	if origin != "" {
 		parsed, err := url.Parse(origin)
@@ -55,10 +59,6 @@ func New(stateFile, assets, origin string, status func(context.Context) (Status,
 	if err != nil {
 		return nil, errors.New("无法读取 Web 管理界面。")
 	}
-	credentials, err := openAuth(stateFile)
-	if err != nil {
-		return nil, err
-	}
 	admin := &webAdmin{auth: credentials, status: status, now: credentials.now, proxyHost: proxyHost}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, _ *http.Request) {
@@ -68,7 +68,7 @@ func New(stateFile, assets, origin string, status func(context.Context) (Status,
 	mux.Handle("GET /assets/", http.StripPrefix("/assets/", http.FileServer(http.Dir(filepath.Join(assets, "assets")))))
 	mux.HandleFunc("GET /api/auth/session", admin.getSession)
 	mux.HandleFunc("POST /api/auth/login", admin.login)
-	mux.HandleFunc("POST /api/auth/password", admin.changePassword)
+	mux.HandleFunc("POST /api/auth/activate", admin.activate)
 	mux.HandleFunc("POST /api/auth/logout", admin.logout)
 	mux.HandleFunc("GET /api/status", admin.getStatus)
 	protected := http.NewCrossOriginProtection().Handler(mux)
@@ -146,7 +146,24 @@ func (a *webAdmin) login(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &input) {
 		return
 	}
-	token, mustChange, until, err := a.auth.login(input.Username, input.Password, isLocalHost(r))
+	token, until, err := a.auth.login(input.Username, input.Password)
+	a.finishAuthentication(w, r, token, until, err)
+}
+
+func (a *webAdmin) activate(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		Code     string `json:"code"`
+		Username string `json:"username"`
+		Password string `json:"password"`
+	}
+	if !readJSON(w, r, &input) {
+		return
+	}
+	token, until, err := a.auth.activate(input.Code, input.Username, input.Password)
+	a.finishAuthentication(w, r, token, until, err)
+}
+
+func (a *webAdmin) finishAuthentication(w http.ResponseWriter, r *http.Request, token string, until time.Time, err error) {
 	if err != nil {
 		status := http.StatusUnauthorized
 		body := map[string]any{"error": err.Error()}
@@ -156,8 +173,10 @@ func (a *webAdmin) login(w http.ResponseWriter, r *http.Request) {
 			body["lockedUntil"] = until.UnixMilli()
 			seconds := max(1, int((until.Sub(a.now())+time.Second-1)/time.Second))
 			w.Header().Set("Retry-After", strconv.Itoa(seconds))
-		case errBootstrap:
-			status = http.StatusForbidden
+		case errBootstrap, errActivated:
+			status = http.StatusConflict
+		case errUsername, errPassword, errDefaultPassword:
+			status = http.StatusBadRequest
 		case errStore:
 			status = http.StatusServiceUnavailable
 		}
@@ -165,31 +184,6 @@ func (a *webAdmin) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.auth.logout(cookie(r))
-	setCookie(w, r, token, int(sessionLifetime/time.Second))
-	writeJSON(w, http.StatusOK, sessionView{SignedIn: true, MustChange: mustChange})
-}
-
-func (a *webAdmin) changePassword(w http.ResponseWriter, r *http.Request) {
-	var input struct {
-		Password string `json:"password"`
-	}
-	if !readJSON(w, r, &input) {
-		return
-	}
-	token, err := a.auth.changeInitialPassword(cookie(r), input.Password, isLocalHost(r))
-	if err != nil {
-		status := http.StatusBadRequest
-		switch err {
-		case errSession:
-			status = http.StatusUnauthorized
-		case errBootstrap:
-			status = http.StatusForbidden
-		case errStore:
-			status = http.StatusServiceUnavailable
-		}
-		writeJSON(w, status, map[string]string{"error": err.Error()})
-		return
-	}
 	setCookie(w, r, token, int(sessionLifetime/time.Second))
 	writeJSON(w, http.StatusOK, sessionView{SignedIn: true})
 }
@@ -204,10 +198,6 @@ func (a *webAdmin) getStatus(w http.ResponseWriter, r *http.Request) {
 	view := a.auth.session(cookie(r))
 	if !view.SignedIn {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": errSession.Error()})
-		return
-	}
-	if view.MustChange {
-		writeJSON(w, http.StatusForbidden, map[string]string{"error": "请先修改初始密码。"})
 		return
 	}
 	status, err := a.status(r.Context())

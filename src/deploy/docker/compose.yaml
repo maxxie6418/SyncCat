@@ -7,6 +7,7 @@ services:
     command: ["serve", "--port", "${SYNCCAT_SYNC_PORT:-22001}", "--web-listen", ":17680"]
     environment:
       SYNCCAT_WEB_ORIGIN: "${SYNCCAT_WEB_ORIGIN:-}"
+      SYNCCAT_ACTIVATION_CODE: "${SYNCCAT_ACTIVATION_CODE:-}"
     init: true
     restart: unless-stopped
     stop_grace_period: 25s

@@ -4,7 +4,7 @@ import logo from '../assets/synccat-logo.svg';
 import '../tokens.css';
 import './web.css';
 
-type Session = { signedIn: boolean; mustChange?: boolean; lockedUntil?: number };
+type Session = { signedIn: boolean; needsActivation?: boolean; lockedUntil?: number };
 type Status = {
   deviceName: string;
   deviceId: string;
@@ -42,7 +42,11 @@ async function api<T>(path: string, body?: Record<string, unknown>, signal?: Abo
 
 const toMessage = (reason: unknown) => reason instanceof Error ? reason.message : '请求失败，请重试。';
 
-function SignIn({ onSession, initialLock }: { onSession: (session: Session) => void; initialLock?: number }) {
+function Authenticate({ activation, onSession, initialLock }: {
+  activation: boolean;
+  onSession: (session: Session) => void;
+  initialLock?: number;
+}) {
   const [lockedUntil, setLockedUntil] = useState(initialLock);
   const [error, setError] = useState('');
   const [pending, setPending] = useState(false);
@@ -56,87 +60,68 @@ function SignIn({ onSession, initialLock }: { onSession: (session: Session) => v
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (pending || lockedUntil) return;
-    setPending(true);
-    setError('');
     const form = event.currentTarget;
     const fields = new FormData(form);
-    try {
-      onSession(await api<Session>('/api/auth/login', {
-        username: fields.get('username'),
-        password: fields.get('password'),
-      }));
-    } catch (reason) {
-      if (reason instanceof RequestError && reason.lockedUntil) {
-        setLockedUntil(reason.lockedUntil);
-      } else {
-        setError(toMessage(reason));
-      }
-      const password = form.elements.namedItem('password');
-      if (password instanceof HTMLInputElement) password.value = '';
-    } finally {
-      setPending(false);
-    }
-  }
-
-  const feedback = lockedUntil
-    ? `登录已锁定，${new Date(lockedUntil).toLocaleTimeString('zh-CN', { hour12: false })} 后可重试。`
-    : error;
-  return (
-    <section className="card">
-      <h1>登录节点</h1>
-      <form onSubmit={submit}>
-        <label htmlFor="username">账号</label>
-        <input id="username" name="username" autoComplete="username" defaultValue="admin" required />
-        <label htmlFor="password">密码</label>
-        <input id="password" name="password" type="password" autoComplete="current-password" required />
-        <p className="feedback" role="alert">{feedback}</p>
-        <button className="primary" type="submit" disabled={pending || !!lockedUntil}>
-          {pending ? '正在登录…' : '登录'}
-        </button>
-      </form>
-    </section>
-  );
-}
-
-function ChangePassword({ onSession }: { onSession: (session: Session) => void }) {
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState('');
-
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (pending) return;
-    const fields = new FormData(event.currentTarget);
+    const username = fields.get('username');
     const password = fields.get('password');
-    if (password !== fields.get('confirm')) {
+    if (activation && password !== fields.get('confirm')) {
       setError('两次输入的密码不一致。');
       return;
     }
     setPending(true);
     setError('');
     try {
-      onSession(await api<Session>('/api/auth/password', { password }));
+      const session = activation
+        ? await api<Session>('/api/auth/activate', { code: fields.get('code'), username, password })
+        : await api<Session>('/api/auth/login', { username, password });
+      onSession(session);
     } catch (reason) {
-      if (reason instanceof RequestError && reason.status === 401) {
-        onSession({ signedIn: false });
+      if (reason instanceof RequestError && reason.status === 409) {
+        window.location.reload();
+      } else if (reason instanceof RequestError && reason.lockedUntil) {
+        setLockedUntil(reason.lockedUntil);
       } else {
         setError(toMessage(reason));
+      }
+      if (!activation) {
+        const passwordInput = form.elements.namedItem('password');
+        if (passwordInput instanceof HTMLInputElement) passwordInput.value = '';
       }
     } finally {
       setPending(false);
     }
   }
 
+  const feedback = lockedUntil
+    ? `尝试次数过多，${new Date(lockedUntil).toLocaleTimeString('zh-CN', { hour12: false })} 后可重试。`
+    : error;
   return (
     <section className="card">
-      <h1>修改初始密码</h1>
-      <p id="password-rule">新密码至少 8 位，须同时包含英文字母和数字。</p>
+      <h1>{activation ? '设置管理员账号' : '登录节点'}</h1>
       <form onSubmit={submit}>
-        <label htmlFor="new-password">新密码</label>
-        <input id="new-password" name="password" type="password" minLength={8} required aria-describedby="password-rule" autoComplete="new-password" />
-        <label htmlFor="confirm-password">确认新密码</label>
-        <input id="confirm-password" name="confirm" type="password" required autoComplete="new-password" />
-        <p className="feedback" role="alert">{error}</p>
-        <button className="primary" type="submit" disabled={pending}>{pending ? '正在保存…' : '保存并进入'}</button>
+        {activation ? (
+          <>
+            <label htmlFor="code">部署时设置的激活码</label>
+            <input id="code" name="code" type="password" inputMode="numeric" pattern="[0-9]{6}"
+              minLength={6} maxLength={6} autoComplete="off" required />
+          </>
+        ) : null}
+        <label htmlFor="username">账号</label>
+        <input id="username" name="username" autoComplete="username" defaultValue={activation ? 'admin' : ''} maxLength={64} required />
+        <label htmlFor="password">密码</label>
+        <input id="password" name="password" type="password" autoComplete={activation ? 'new-password' : 'current-password'}
+          minLength={activation ? 8 : undefined} aria-describedby={activation ? 'password-rule' : undefined} required />
+        {activation ? (
+          <>
+            <p id="password-rule">密码至少 8 位，须同时包含英文字母和数字。</p>
+            <label htmlFor="confirm-password">确认密码</label>
+            <input id="confirm-password" name="confirm" type="password" minLength={8} required autoComplete="new-password" />
+          </>
+        ) : null}
+        <p className="feedback" role="alert">{feedback}</p>
+        <button className="primary" type="submit" disabled={pending || !!lockedUntil}>
+          {activation ? (pending ? '正在保存…' : '保存并进入') : (pending ? '正在登录…' : '登录')}
+        </button>
       </form>
     </section>
   );
@@ -211,15 +196,15 @@ function App() {
   }
 
   return (
-    <main className={session?.signedIn && !session.mustChange ? 'wide' : undefined}>
+    <main className={session?.signedIn ? 'wide' : session?.needsActivation ? 'activation' : undefined}>
       <header>
         <div className="brand"><img alt="" src={logo} /><span>SyncCat</span></div>
         {session?.signedIn ? <button className="secondary" onClick={logout} disabled={leaving}>退出登录</button> : null}
       </header>
       {error ? <p className="alert" role="alert">{error}</p> : null}
       {session ? (
-        !session.signedIn ? <SignIn onSession={setSession} initialLock={session.lockedUntil} />
-          : session.mustChange ? <ChangePassword onSession={setSession} /> : <Overview onSession={setSession} />
+        session.signedIn ? <Overview onSession={setSession} />
+          : <Authenticate activation={!!session.needsActivation} onSession={setSession} initialLock={session.lockedUntil} />
       ) : error ? <button className="secondary" onClick={() => window.location.reload()}>重试</button>
         : <p role="status">正在连接 SyncCat…</p>}
     </main>
