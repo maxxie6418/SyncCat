@@ -33,7 +33,7 @@ func main() {
 
 func run(args []string) error {
 	if len(args) == 0 || args[0] == "help" || args[0] == "--help" {
-		fmt.Println("synccat-server serve | ctl\n" + controlHelp)
+		fmt.Print("synccat-server serve | ctl\n" + controlHelp)
 		return nil
 	}
 	switch args[0] {
@@ -53,6 +53,8 @@ func serve(args []string) error {
 	spaces := flags.String("spaces", "/spaces", "persistent sync folders")
 	port := flags.Uint("port", 22001, "native TCP and UDP sync port")
 	socket := flags.String("socket", defaultSocket, "local control socket")
+	webListen := flags.String("web-listen", "", "Web management HTTP listen address")
+	webAssets := flags.String("web-assets", "/usr/share/synccat/web", "built Web management interface")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
@@ -89,8 +91,10 @@ func serve(args []string) error {
 		return err
 	}
 
+	// Manager state is shared by the Unix control socket and the Web overview.
+	gate := make(chan struct{}, 1)
 	server := &http.Server{
-		Handler:           newControlHandler(manager, *spaces, uint16(*port)),
+		Handler:           newControlHandler(manager, *spaces, uint16(*port), gate),
 		BaseContext:       func(net.Listener) context.Context { return ctx },
 		ReadHeaderTimeout: 3 * time.Second,
 		ReadTimeout:       5 * time.Second,
@@ -99,6 +103,13 @@ func serve(args []string) error {
 	}
 	serving := make(chan error, 1)
 	go func() { serving <- server.Serve(listener) }()
+	var webServer *http.Server
+	if *webListen != "" {
+		webServer, err = startWeb(ctx, *webListen, *webAssets, *state, manager, gate)
+		if err != nil {
+			log.Printf("Web 管理端启动失败：%s", err)
+		}
+	}
 	log.Printf("SyncCat %s · Syncthing %s · TCP/UDP %d", appVersion, engineVersion, *port)
 
 	var result error
@@ -112,6 +123,11 @@ func serve(args []string) error {
 	cancel()
 	shutdown, finish := context.WithTimeout(context.Background(), 15*time.Second)
 	defer finish()
+	if webServer != nil {
+		if err := webServer.Shutdown(shutdown); err != nil {
+			_ = webServer.Close()
+		}
+	}
 	if err := server.Shutdown(shutdown); err != nil {
 		_ = server.Close()
 		return err

@@ -86,9 +86,7 @@ func control(args []string) error {
 	return err
 }
 
-func newControlHandler(manager *syncthing.Manager, spaces string, port uint16) http.Handler {
-	// The desktop invokes Manager serially. Apply the same rule to concurrent CLI requests.
-	gate := make(chan struct{}, 1)
+func newControlHandler(manager *syncthing.Manager, spaces string, port uint16, gate chan struct{}) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /control", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

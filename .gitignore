@@ -1,6 +1,7 @@
 # 构建产物与依赖
 node_modules/
 dist/
+dist-web/
 build/
 target/
 .cache/

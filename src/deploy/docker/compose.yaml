@@ -4,7 +4,9 @@ services:
     hostname: "${SYNCCAT_NODE_NAME:-synccat}"
     platform: linux/amd64
     pull_policy: never
-    command: ["serve", "--port", "${SYNCCAT_SYNC_PORT:-22001}"]
+    command: ["serve", "--port", "${SYNCCAT_SYNC_PORT:-22001}", "--web-listen", ":17680"]
+    environment:
+      SYNCCAT_WEB_ORIGIN: "${SYNCCAT_WEB_ORIGIN:-}"
     init: true
     restart: unless-stopped
     stop_grace_period: 25s
@@ -16,6 +18,7 @@ services:
     ports:
       - "${SYNCCAT_BIND_ADDRESS:-0.0.0.0}:${SYNCCAT_SYNC_PORT:-22001}:${SYNCCAT_SYNC_PORT:-22001}/tcp"
       - "${SYNCCAT_BIND_ADDRESS:-0.0.0.0}:${SYNCCAT_SYNC_PORT:-22001}:${SYNCCAT_SYNC_PORT:-22001}/udp"
+      - "127.0.0.1:${SYNCCAT_WEB_PORT:-17680}:17680/tcp"
     volumes:
       - node-state:/var/lib/synccat
       - space-data:/spaces

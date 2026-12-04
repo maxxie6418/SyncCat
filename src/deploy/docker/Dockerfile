@@ -1,3 +1,12 @@
+FROM node:26.13.0-bookworm-slim AS web
+
+WORKDIR /frontend
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY frontend/tsconfig.json frontend/vite.config.ts frontend/web.html ./
+COPY frontend/src/ ./src/
+RUN npm run build:web
+
 FROM golang:1.27.4-bookworm AS build
 
 ARG TARGETARCH
@@ -5,7 +14,6 @@ WORKDIR /src
 RUN apt-get update && apt-get install -y --no-install-recommends jq \
     && rm -rf /var/lib/apt/lists/*
 
-COPY VERSION ./VERSION
 COPY scripts/syncthing.lock.json ./syncthing.lock.json
 RUN set -eu; \
     test "$TARGETARCH" = amd64; \
@@ -24,10 +32,12 @@ RUN set -eu; \
     printf 'Official unmodified Syncthing %s (MPL-2.0)\nCorresponding source: https://github.com/syncthing/syncthing/tree/%s\nOfficial release: %s\nArchive SHA-256: %s\n' "$version" "$version" "$url" "$digest" > /out/notices/SOURCE.txt; \
     rm -rf /tmp/engine /tmp/engine.tar.gz
 
+COPY VERSION ./VERSION
 COPY agent/go.mod agent/go.sum ./agent/
 COPY agent/cmd/synccat-server ./agent/cmd/synccat-server
 COPY agent/internal/observe ./agent/internal/observe
 COPY agent/internal/syncthing ./agent/internal/syncthing
+COPY agent/internal/webadmin ./agent/internal/webadmin
 WORKDIR /src/agent
 RUN set -eu; \
     release="$(tr -d '\r\n' < ../VERSION)"; \
@@ -42,9 +52,10 @@ RUN install -d -m 0700 -o 10001 -g 10001 /var/lib/synccat /spaces
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=build /out/syncthing /out/synccat-server /usr/local/bin/
 COPY --from=build /out/notices/ /usr/share/licenses/syncthing/
+COPY --from=web /frontend/dist-web/ /usr/share/synccat/web/
 ENV HOME=/var/lib/synccat
 USER 10001:10001
 
-EXPOSE 22001/tcp 22001/udp
+EXPOSE 22001/tcp 22001/udp 17680/tcp
 ENTRYPOINT ["synccat-server"]
-CMD ["serve"]
+CMD ["serve", "--web-listen", ":17680"]

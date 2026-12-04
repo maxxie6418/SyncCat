@@ -32,4 +32,4 @@ Windows 下使用锁定版真实引擎的 `go test -count=1 ./...` 和 `go vet .
 - 镜像标签 `synccat:v0.5.0-alpha.5`，Linux x64。
 - 离线包 `SyncCat-v0.5.0-alpha.5-linux-amd64-docker.tar.gz`，SHA-256 `8fafa01dd60156c1d5e85598728a271d228a1692b2da853900f6559132437398`。
 - `alpha.6` 镜像标签 `synccat:v0.5.0-alpha.6`，Linux x64。离线包 `SyncCat-v0.5.0-alpha.6-linux-amd64-docker.tar.gz`，SHA-256 `7512c0ffb44a1a227647a058b2dfefbe4c08a09a3d3342c207b119557c667921`。
-- 源码、构建入口与升级操作见[部署说明](../../src/deploy/docker/README.md)。
+- 源码、构建入口与升级操作见[部署说明](../../../src/deploy/docker/README.md)。

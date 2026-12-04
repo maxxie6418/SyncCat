@@ -1,0 +1,47 @@
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  font: 14px/1.5 var(--font-sans);
+}
+
+main { width: min(100% - 32px, 416px); margin: clamp(28px, 14vh, 145px) auto 36px; }
+main.wide { width: min(100% - 32px, 680px); margin-top: clamp(28px, 9vh, 96px); }
+header, .overview-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+header { margin: 0 0 16px; }
+.brand { display: inline-flex; align-items: center; gap: 9px; font-size: 19px; font-weight: 650; }
+.brand img { width: 28px; height: 28px; }
+
+.card {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-card);
+  padding: clamp(18px, 5vw, 28px);
+}
+
+h1 { margin: 0; font-size: 22px; font-weight: 650; }
+p { margin: 12px 0; color: var(--text-secondary); }
+form { display: grid; gap: 6px; margin-top: 20px; }
+label { font-weight: 550; }
+input, button { font: inherit; border-radius: var(--radius-sm); }
+input { width: 100%; min-height: 42px; padding: 8px 10px; border: 1px solid var(--border-strong); background: var(--bg-shell); color: var(--text-primary); }
+input + label { margin-top: 8px; }
+button { padding: 8px 12px; border: 1px solid transparent; cursor: pointer; font-weight: 550; }
+button:disabled { cursor: default; opacity: .55; }
+.primary { background: var(--brand); color: #fff; min-height: 42px; }
+.secondary { background: var(--bg-card); color: var(--text-primary); border-color: var(--border-strong); }
+.secondary:hover { background: var(--bg-subtle); }
+input:focus-visible, button:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.feedback { color: var(--red); min-height: 21px; margin: 3px 0 5px; }
+.alert { color: var(--red); margin: 0 0 12px; }
+.engine { margin: 10px 0 20px; font-weight: 650; color: var(--amber); }
+.engine.ready { color: var(--green); }
+dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 22px; margin: 0; }
+dl div { border-top: 1px solid var(--border); padding: 11px 0; }
+dt { color: var(--text-secondary); }
+dd { margin: 3px 0 0; overflow-wrap: anywhere; }
+.device-id { grid-column: 1 / -1; }
+.device-id dd { font-family: var(--font-mono); }

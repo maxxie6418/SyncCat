@@ -7,7 +7,7 @@ SyncCat Docker 版可作为常驻服务节点部署到 Linux x86_64 服务器、
 将同一个版本的离线包上传到各台服务器，在各自的部署目录解包。首次部署会自动创建独立的状态卷和文件卷。
 
 ```bash
-tar -xzf SyncCat-v0.5.0-alpha.6-linux-amd64-docker.tar.gz
+tar -xzf SyncCat-v0.5.0-alpha.7-linux-amd64-docker.tar.gz
 sha256sum -c SHA256SUMS
 docker image load -i image.tar
 ```
@@ -22,6 +22,18 @@ docker compose -p synccat exec -T synccat synccat-server ctl status
 `status` 的 `engineState` 应为 `ready`，同时显示 SyncCat 版本、引擎版本、Device ID、设备、空间与待处理邀请。启动失败时执行 `docker compose -p synccat logs --tail=100 synccat`。离线包已附带镜像和所需的 `.env`。[Docker 镜像载入说明](https://docs.docker.com/reference/cli/docker/image/load/)
 
 默认发布 `22001/tcp` 和 `22001/udp`，对应原生 TCP 和 QUIC。按目标部署网络配置上游防火墙和 Docker 发布端口的访问范围；使用全局发现或公共中继时放行相关出站连接。可在 `.env` 设置 `SYNCCAT_SYNC_PORT` 和 `SYNCCAT_BIND_ADDRESS`。Syncthing 控制接口留在容器回环地址，SyncCat 管理命令使用 Unix socket。[Syncthing 防火墙说明](https://docs.syncthing.net/users/firewall.html) · [Docker 发布端口与防火墙](https://docs.docker.com/engine/network/packet-filtering-firewalls/)
+
+## Web 管理端首次登录
+
+Web 默认发布在宿主机 `127.0.0.1:17680`。远程部署时，在管理端电脑开 SSH 转发，再打开 `http://127.0.0.1:17680`。
+
+```bash
+ssh -N -L 17680:127.0.0.1:17680 USER@SERVER
+```
+
+首次使用账号 `admin`、密码 `admin321`，登录后按提示换成至少 8 位、同时包含英文字母和数字的新密码。改密完成后进入节点状态页。5 分钟内累计失败 3 次会锁定登录 10 分钟，重启容器不会清除已记录的失败和锁定。每台服务器单独完成初始化。需要修改宿主机 Web 端口时在 `.env` 设置 `SYNCCAT_WEB_PORT`。同一宿主机的多个节点各自使用独立 Web 端口。
+
+配置宿主机 HTTPS 反向代理时，将相应的 HTTPS 源地址填入 `SYNCCAT_WEB_ORIGIN`，例如 `https://sync.example.com`。代理指向本机 Web 端口，保留访问域名的 `Host`，并以实际协议覆盖 `X-Forwarded-Proto`。首次改密仍通过本地入口完成。按部署网络限制 Web 端口的外部访问，尤其在较旧的 Docker Engine 上。[Docker 端口发布](https://docs.docker.com/engine/network/port-publishing/)
 
 ## 与 Windows 配对和共享
 
@@ -82,12 +94,12 @@ docker compose -p synccat exec -T synccat sha256sum /spaces/shared/from-a.txt
 
 | 命名卷 | 内容 |
 | --- | --- |
-| `synccat_node-state` | 节点证书与身份、SyncCat 状态、引擎配置与索引。迁移服务器时随文件卷一起迁移。 |
+| `synccat_node-state` | 节点证书与身份、SyncCat 状态、引擎配置与索引、Web 密码哈希和锁定状态。迁移服务器时随文件卷一起迁移。 |
 | `synccat_space-data` | 真实同步文件。接受邀请时提供的目录名对应容器内 `/spaces` 下的目录。 |
 
 日常停机用 `docker compose -p synccat stop`。`down` 会移除容器和项目网络；加上 `-v` 会同时删除这两个卷。
 
-升级前记录 `status` 中的 Device ID、空间列表和一份既有文件的哈希，停机后保存两个卷的副本。把新包解到独立目录，校验并载入镜像，把旧部署的节点名、端口和绑定地址带入新 `.env`。用原 Compose 项目名运行 `docker compose -p synccat up -d --wait`，再核对 Device ID、空间和文件哈希。需要回滚时，停止已升级的项目，保留它的数据卷。用旧版本镜像和升级前的卷副本，按下一节操作恢复至新 Compose 项目的一对空卷。核对身份与文件后，由恢复出的节点继续服务。[Compose 重建说明](https://docs.docker.com/reference/cli/docker/compose/up/) · [Compose 命名卷](https://docs.docker.com/reference/compose-file/volumes/)
+升级前记录 `status` 中的 Device ID、空间列表和一份既有文件的哈希，停机后保存两个卷的副本。把新包解到独立目录，校验并载入镜像，把旧部署的节点名、端口、绑定地址和 Web 代理源带入新 `.env`。用原 Compose 项目名运行 `docker compose -p synccat up -d --wait`，再核对 Device ID、空间和文件哈希。需要回滚时，停止已升级的项目，保留它的数据卷。用旧版本镜像和升级前的卷副本，按下一节操作恢复至新 Compose 项目的一对空卷。核对身份与文件后，由恢复出的节点继续服务。[Compose 重建说明](https://docs.docker.com/reference/cli/docker/compose/up/) · [Compose 命名卷](https://docs.docker.com/reference/compose-file/volumes/)
 
 ## 将已有节点迁移到另一台服务器
 
