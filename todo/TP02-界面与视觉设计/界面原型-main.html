@@ -14,6 +14,8 @@
   <link rel="stylesheet" href="prototype/device-peers.css" />
   <link rel="stylesheet" href="prototype/tray-menu.css" />
   <link rel="stylesheet" href="prototype/view-settings.css" />
+  <link rel="stylesheet" href="prototype/view-activity-recovery.css" />
+  <link rel="stylesheet" href="prototype/view-archive-services.css" />
   <link rel="stylesheet" href="prototype/motion.css" />
 </head>
 <body data-theme="light">
@@ -40,6 +42,8 @@
         <button data-platform="web">HomeLab Web 端</button>
       </div>
       <button type="button" class="btn" id="btnTrayPreview" aria-haspopup="dialog" aria-expanded="false">托盘菜单</button>
+      <button type="button" class="btn" id="btnFirstRunGuide" aria-haspopup="dialog">首次使用</button>
+      <button type="button" class="btn btn-primary hidden" id="btnRestartAppPreview">重新打开 SyncCat</button>
       <button class="btn" id="btnVisualRules">视觉规则</button>
     </div>
   </div>
@@ -90,12 +94,17 @@
             <div class="nav-group-label">设备与排障</div>
             <div class="nav-list">
               <button type="button" class="nav-item" data-main-view="devices" onclick="switchMainView('devices')">设备管理</button>
+              <button type="button" class="nav-item" data-main-view="activity" onclick="switchMainView('activity')">活动日志</button>
+              <button type="button" class="nav-item" data-main-view="recovery" onclick="switchMainView('recovery')"><span>恢复管理</span><span class="badge badge-red mono" id="recoveryNavCount" hidden></span></button>
             </div>
           </div>
           <div class="nav-group">
             <div class="nav-group-label">服务与系统</div>
             <div class="nav-list">
+              <button type="button" class="nav-item" data-main-view="backup" onclick="switchMainView('backup')">备份管理</button>
+              <button type="button" class="nav-item" data-main-view="extensions" onclick="switchMainView('extensions')">功能拓展</button>
               <button type="button" class="nav-item" data-main-view="settings" onclick="switchMainView('settings')">系统设置</button>
+              <button type="button" class="nav-item" data-main-view="developer" onclick="switchMainView('developer')">开发者工具</button>
             </div>
           </div>
           <div class="nav-todo-hint">其余菜单随页面确认逐步加入</div>
@@ -141,7 +150,12 @@
         <div id="viewNetwork" class="view-page view-doc hidden"></div>
         <div id="viewBrowser" class="view-page view-fill hidden"></div>
         <div id="viewDevices" class="view-page view-doc hidden"></div>
+        <div id="viewActivity" class="view-page view-doc hidden"></div>
+        <div id="viewRecovery" class="view-page view-doc hidden"></div>
+        <div id="viewBackup" class="view-page view-doc hidden"></div>
+        <div id="viewExtensions" class="view-page view-doc hidden"></div>
         <div id="viewSettings" class="view-page view-doc hidden"></div>
+        <div id="viewDeveloper" class="view-page view-doc hidden"></div>
         <div id="viewRules" class="view-page view-doc hidden"></div>
       </main>
     </div>
@@ -151,8 +165,13 @@
   <!-- 可复用组件库与分页面脚本（兼容 file:// 直接打开） -->
   <script src="prototype/components.js"></script>
   <script src="prototype/service-preview.js"></script>
+  <script src="prototype/recovery-sample-images.js"></script>
+  <script src="prototype/recovery-sample-documents.js"></script>
+  <script src="prototype/activity-recovery-preview.js"></script>
   <script src="prototype/tray-menu.js"></script>
   <script src="prototype/view-overview.js"></script>
+  <script src="prototype/view-developer.js"></script>
+  <script src="prototype/workflow-preview.js"></script>
   <script src="prototype/network-preview.js"></script>
   <script src="prototype/network-topology.js"></script>
   <script src="prototype/network-metrics.js"></script>
@@ -163,6 +182,11 @@
   <script src="prototype/device-proxy.js"></script>
   <script src="prototype/view-devices.js"></script>
   <script src="prototype/view-settings.js"></script>
+  <script src="prototype/view-activity.js"></script>
+  <script src="prototype/view-recovery-archive.js"></script>
+  <script src="prototype/view-recovery.js"></script>
+  <script src="prototype/view-backup.js"></script>
+  <script src="prototype/view-extensions.js"></script>
   <script src="prototype/view-rules.js"></script>
   <script>
     // 1. 挂载初始视图
@@ -171,6 +195,10 @@
       pc: createServicePreview('3 天 14 小时', message => updateService('pc', message)),
       web: createServicePreview('28 天 6 小时', message => updateService('web', message))
     };
+    const recoveryPreviews = {
+      pc: createActivityRecoveryPreview('Office-PC-A', services.pc.getState().queue),
+      web: createActivityRecoveryPreview('HomeLab-Hub', services.web.getState().queue)
+    };
     const overviewPage = renderOverviewPage('viewOverview', services.pc.getState());
     const networkPage = createNetworkPage('viewNetwork',
       () => getNetworkSnapshot(activePlatform, services.pc.getState(), services.web.getState()),
@@ -178,12 +206,107 @@
         switchMainView('devices');
         devicesPage.openProxyConnection(key);
       });
-    const spacesPage = renderSpacesPage('viewSpaces');
-    const browserPage = renderBrowserPage('viewBrowser');
-    const devicesPage = renderDevicesPage('viewDevices');
-    const settingsPage = renderSettingsPage('viewSettings', {
-      onDefaultRouteChange: label => devicesPage.setDefaultRoute(label)
+    const spacesPage = renderSpacesPage('viewSpaces', {
+      openBrowser(space) {
+        switchMainView('browser');
+        if (!browserPage.openSpace(space)) SyncCatUI.pushToast('该空间尚无内容预览样例');
+      },
+      openActivity: openActivityForPath,
+      openConflict: openConflictForPath,
+      onInvitationChange: updateOverviewNotifications
     });
+    const browserPage = renderBrowserPage('viewBrowser', {
+      getRecoveryInfo(space, path) {
+        const preview = recoveryPreviews[activePlatform];
+        const file = preview.findFile(space, path);
+        if (!file) return null;
+        return { pending: preview.getPendingConflicts().some(item => item.id === file.id), versionId: preview.getVersions(file.id)[0]?.id };
+      },
+      openHistory(space, path) {
+        const preview = recoveryPreviews[activePlatform];
+        const file = preview.findFile(space, path);
+        if (!file) return;
+        switchMainView('recovery');
+        recoveryPage.openVersion(file.id, preview.getVersions(file.id)[0]?.id);
+      },
+      openConflict: openConflictForPath
+    });
+    const devicesPage = renderDevicesPage('viewDevices', {
+      onPairingChange: updateOverviewNotifications,
+      onPair: spacesPage.addPairedDevice
+    });
+    const activityPage = renderActivityPage('viewActivity', recoveryPreviews.pc, {
+      openConflict(id) {
+        switchMainView('recovery');
+        recoveryPage.openConflict(id);
+      },
+      openVersion(fileId, versionId) {
+        switchMainView('recovery');
+        recoveryPage.openVersion(fileId, versionId);
+      }
+    });
+    const recoveryPage = renderRecoveryPage('viewRecovery', recoveryPreviews.pc, {
+      getVersioning: spacesPage.getVersioning,
+      openVersioning(space) {
+        switchMainView('spaces');
+        spacesPage.openSpace(space, { focusVersioning: true });
+      },
+      readCurrent(file) {
+        const current = browserPage.getFile(file.space, file.path);
+        if (!current) return null;
+        return { content: current.content, image: current.image, modifiedAt: current.modifiedAt, size: current.size, device: recoveryPreviews[activePlatform].node };
+      },
+      canRestore: file => browserPage.canRestore(file.space, file.path),
+      writeCurrent: (file, version) => browserPage.applyVersion(file.space, file.path, version),
+      onRestored: () => activityPage.renderHistory(),
+      onResolved(result) {
+        browserPage.applyVersion(result.file.space, result.file.path, result.current);
+        spacesPage.markConflictResolved(result.file);
+        activityPage.renderHistory();
+        updateRecoveryCount();
+        updateOverviewNotifications();
+      }
+    });
+    const backupPage = renderBackupPage('viewBackup');
+    const extensionsPage = renderExtensionsPage('viewExtensions');
+    const workflows = createWorkflowPreview({
+      platform: () => activePlatform,
+      spaces: spacesPage.getNames,
+      peers: ['Office-PC-A', 'Office-PC-B', 'HomeLab-Hub', 'Mac-mini', 'Old-NAS', 'Studio-Laptop'],
+      events: () => recoveryPreviews[activePlatform].events,
+      openView: switchMainView,
+      openSpace(name) { switchMainView('spaces'); spacesPage.openSpace(name); },
+      openPeer(name) { switchMainView('devices'); devicesPage.openPeer(name); },
+      openActivity: openActivityForPath,
+      openCreate: openNewSpace,
+      openPairing() { switchMainView('devices'); devicesPage.openPeers(); },
+      openTailnet() { switchMainView('devices'); devicesPage.openTailnet(); }
+    });
+    document.getElementById('btnFirstRunGuide').addEventListener('click', workflows.openGuide);
+    document.getElementById('btnQuickSearch').addEventListener('click', workflows.openSearch);
+    document.getElementById('btnRecentActivity').addEventListener('click', () => openActivityForPath());
+    document.addEventListener('keydown', event => {
+      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'k' || event.repeat || backgroundStopped || document.querySelector('dialog[open]')) return;
+      event.preventDefault();
+      workflows.openSearch();
+    });
+    document.getElementById('btnShowQueue').addEventListener('click', () => {
+      switchMainView('activity');
+      activityPage.openQueue();
+    });
+    function updateRecoveryCount() {
+      const badge = document.getElementById('recoveryNavCount');
+      const count = recoveryPreviews[activePlatform].getPendingConflicts().length;
+      badge.hidden = !count;
+      badge.textContent = count;
+      badge.setAttribute('aria-label', count + ' 项待处理冲突');
+    }
+    updateRecoveryCount();
+    const settingsPage = renderSettingsPage('viewSettings', {
+      onDefaultRouteChange: label => devicesPage.setDefaultRoute(label),
+      openDeveloperTools: () => switchMainView('developer')
+    });
+    renderDeveloperPage('viewDeveloper');
     renderVisualRulesPage('viewRules');
     const desktopProfile = devicesPage.setPlatform('pc');
     settingsPage.setPlatform('pc', desktopProfile);
@@ -193,6 +316,7 @@
       getState: services.pc.getState,
       togglePause: services.pc.togglePause,
       restart: services.pc.restart,
+      quit: quitPreview,
       openView(view, spaceName) {
         switchMainView(view);
         if (view === 'spaces' && spaceName) spacesPage.openSpace(spaceName);
@@ -300,6 +424,18 @@
       spacesPage.openCreate();
     }
 
+    function openActivityForPath(space, path) {
+      switchMainView('activity');
+      activityPage.openHistory(space, path);
+    }
+
+    function openConflictForPath(space, path) {
+      const file = recoveryPreviews[activePlatform].findFile(space, path);
+      if (!file) { openActivityForPath(space, path); return; }
+      switchMainView('recovery');
+      recoveryPage.openConflict(file.id);
+    }
+
     function updateOverviewNotifications() {
       const invitation = spacesPage.getInvitationNotice();
       const pairing = devicesPage.getPairingNotice();
@@ -318,6 +454,12 @@
           devicesPage.focusPairingRequest();
         }
       });
+      const pendingConflict = recoveryPreviews[activePlatform].getPendingConflicts()[0];
+      if (pendingConflict) items.push({
+        icon: 'file', title: '发现文件冲突', description: pendingConflict.space + ' · ' + pendingConflict.path,
+        time: pendingConflict.detectedAt.slice(11, 16), actionLabel: '处理冲突',
+        open() { openConflictForPath(pendingConflict.space, pendingConflict.path); }
+      });
       overviewPage.setNotifications(items);
     }
 
@@ -325,11 +467,31 @@
     function togglePauseTransfer() {
       services[activePlatform].togglePause();
     }
+    let backgroundStopped = false;
+    let pausedBeforeExit = false;
+    function quitPreview() {
+      pausedBeforeExit = services.pc.getState().paused;
+      if (!pausedBeforeExit) services.pc.togglePause();
+      backgroundStopped = true;
+      appShell.classList.add('hidden');
+      trayButton.classList.add('hidden');
+      document.getElementById('btnRestartAppPreview').classList.remove('hidden');
+      updateViewSampling();
+    }
+    document.getElementById('btnRestartAppPreview').addEventListener('click', event => {
+      backgroundStopped = false;
+      appShell.classList.remove('hidden');
+      trayButton.classList.toggle('hidden', activePlatform === 'web');
+      event.currentTarget.classList.add('hidden');
+      if (!pausedBeforeExit) services.pc.togglePause();
+      switchMainView('overview');
+    });
     function updateService(platform, message) {
       if (currentView === 'network' && !document.hidden) networkPage.refresh();
       if (platform !== activePlatform) return;
       const state = services[platform].getState();
       overviewPage.setServiceState(state);
+      activityPage.refreshQueue(state);
       const syncLabel = state.restarting ? '服务重启中' : (state.paused ? '已暂停' : '同步中');
       document.getElementById('nodeSyncSub').textContent = syncLabel;
       if (platform === 'pc') tray.refresh();
@@ -363,12 +525,15 @@
         document.querySelectorAll('#platformSwitch button').forEach(b => b.classList.remove('active'));
         btn.classList.add('active');
         const isWeb = btn.dataset.platform === 'web';
-        if (activePlatform !== btn.dataset.platform) {
+        const platformChanged = activePlatform !== btn.dataset.platform;
+        if (platformChanged) {
           document.querySelector('#previewModalLayer dialog[open]:not(.overview-notice-dialog)')?.close();
         }
         activePlatform = btn.dataset.platform;
         tray.close();
-        trayButton.classList.toggle('hidden', isWeb);
+        trayButton.classList.toggle('hidden', isWeb || backgroundStopped);
+        document.querySelector('[data-main-view="developer"]').classList.toggle('hidden', isWeb);
+        if (isWeb && currentView === 'developer') switchMainView('overview');
         document.getElementById('modeLabel').hidden = !isWeb;
         document.getElementById('winControls').classList.toggle('hidden', isWeb);
         const profile = devicesPage.setPlatform(activePlatform);
@@ -376,6 +541,14 @@
         settingsPage.setPlatform(activePlatform, profile);
         spacesPage.setPlatform(btn.dataset.platform);
         browserPage.setPlatform(btn.dataset.platform);
+        if (platformChanged) {
+          const preview = recoveryPreviews[activePlatform];
+          activityPage.setPreview(preview);
+          recoveryPage.setPreview(preview);
+          backupPage.setPlatform(activePlatform);
+          extensionsPage.setPlatform(activePlatform);
+          updateRecoveryCount();
+        }
         updateOverviewNotifications();
         updateService(activePlatform);
       });
@@ -419,7 +592,12 @@
       network: document.getElementById('viewNetwork'),
       browser: document.getElementById('viewBrowser'),
       devices: document.getElementById('viewDevices'),
+      activity: document.getElementById('viewActivity'),
+      recovery: document.getElementById('viewRecovery'),
+      backup: document.getElementById('viewBackup'),
+      extensions: document.getElementById('viewExtensions'),
       settings: document.getElementById('viewSettings'),
+      developer: document.getElementById('viewDeveloper'),
       rules: document.getElementById('viewRules')
     };
     let currentView = 'overview';
@@ -433,7 +611,7 @@
     function updateViewSampling() {
       window.clearInterval(samplingTimer);
       const sample = samples[currentView];
-      if (!sample || document.hidden) return;
+      if (!sample || document.hidden || backgroundStopped) return;
       sample();
       samplingTimer = window.setInterval(sample, 5000);
     }
@@ -448,6 +626,7 @@
       const mc = document.getElementById('mainContent');
       mc.classList.toggle('is-flush', view === 'spaces' || view === 'browser');
       mc.scrollTop = 0;
+      if (view === 'recovery') recoveryPage.refreshVersions();
       document.getElementById('btnVisualRules').classList.toggle('active', view === 'rules');
       document.querySelectorAll('[data-main-view]').forEach(button => {
         const selected = button.dataset.mainView === view;

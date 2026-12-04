@@ -8,7 +8,8 @@
     { id: 'nas', name: 'Old-NAS', role: '原生 Syncthing', type: 'native', status: '待机' },
     { id: 'mac', name: 'Mac-mini', role: 'SyncCat 桌面端', type: 'desktop', status: '离线', paused: true }
   ];
-  const incoming = { name: 'Studio-Laptop', role: 'SyncCat 桌面端', type: 'desktop', time: '14:27' };
+  const incoming = { id: 'studio', name: 'Studio-Laptop', role: 'SyncCat 桌面端', type: 'desktop', time: '14:27',
+    deviceId: 'JYB2XEQ-S6BCFQR-4QXJ27G-N5P3LZ5-RFQK3D2-TQ22Y39-6GWVS3E-K7LJ44U' };
   const observations = {
     'office-a': {
       hub: { label: 'Tailscale Direct', detail: '18 ms', tone: 'blue', channel: 'tailnet' },
@@ -63,7 +64,7 @@
     return `
       <tr class="dpeer-row" data-peer-id="${peer.id}">
         <td>${peerIdentity(peer, `<button type="button" class="dpeer-name" ${open}>${peer.name}</button>`)}</td>
-        <td>${ui.statusBadge(peer.status, badge)}${peer.paused ? '<span class="dpeer-sub">同步已暂停</span>' : ''}</td>
+        <td>${ui.statusBadge(peer.status, badge)}${peer.frozen ? '<span class="dpeer-sub">同步已冻结</span>' : peer.paused ? '<span class="dpeer-sub">同步已暂停</span>' : ''}</td>
         <td><span class="dpeer-path dpeer-path-${path.tone}">${path.label}</span><span class="dpeer-sub">${path.detail}</span></td>
         <td class="dpeer-action-cell"><button type="button" class="btn btn-sm dpeer-manage" ${open} aria-label="管理 ${peer.name} 的策略">管理策略<span class="dpeer-chevron" aria-hidden="true"></span></button></td>
       </tr>`;
@@ -81,17 +82,25 @@
     </tr>`;
   }
 
-  function renderDevicePeers(host, initialLocalId, initialDefaultRoute, initialDeviceId) {
+  function renderDevicePeers(host, initialLocalId, initialDefaultRoute, initialDeviceId, { onPairingChange, onPair, tailnetAvailable } = {}) {
     let localId = initialLocalId;
     let defaultRoute = initialDefaultRoute;
     let deviceId = initialDeviceId;
     let openPeer = null;
     let trigger = null;
+    const devices = peers.map(peer => ({ ...peer }));
+    const bindings = new Map([['hub', 'HomeLab-Hub'], ['nas', 'Old-NAS'], ['mac', 'Mac-mini（已失效）']]);
+    const chosenRoutes = new Map();
+    let pairingUntil = 0;
+    let pairingTimer;
+    let incomingHandled = false;
     host.innerHTML = ui.panelCard({
       title: '对端设备',
       tip: '按设备查看实际路径、选择连接通道和设置限速。',
       cls: 'dpeer-card',
-      rightHtml: '<span class="kpi-sub" data-peer-count></span>',
+      rightHtml: `<div class="header-actions"><span class="kpi-sub" data-peer-count></span>
+        <span class="mono kpi-sub" data-pairing-status role="status"></span>
+        <button type="button" class="btn btn-sm" data-peer-action="pair-window">允许配对 10 分钟</button></div>`,
       bodyHtml: `<div class="dpeer-workspace"><div class="dpeer-scroll"><table class="dpeer-table" aria-label="对端设备">
         <thead><tr><th scope="col">设备</th><th scope="col">状态</th><th scope="col">实际路径</th><th scope="col" class="dpeer-action-cell">操作</th></tr></thead>
         <tbody></tbody></table></div>
@@ -118,10 +127,33 @@
     }
 
     function renderList() {
-      const items = peers.filter(peer => peer.id !== localId);
-      table.innerHTML = (localId === 'office-a' ? pendingRow() : '') + items.map(peer => peerRow(localId, peer)).join('');
+      const items = devices.filter(peer => peer.id !== localId);
+      table.innerHTML = (localId === 'office-a' && pairingUntil && !incomingHandled ? pendingRow() : '') + items.map(peer => peerRow(localId, peer)).join('');
       const online = items.filter(peer => peer.status === '在线').length;
       card.querySelector('[data-peer-count]').textContent = `${online} / ${items.length} 在线`;
+      card.querySelector('[data-peer-action="pair-window"]').hidden = localId !== 'office-a';
+      if (localId !== 'office-a') card.querySelector('[data-pairing-status]').textContent = '';
+    }
+
+    function changePairingWindow(open, message = '配对已关闭') {
+      clearInterval(pairingTimer);
+      pairingUntil = open ? Date.now() + 600000 : 0;
+      if (open) incomingHandled = devices.some(peer => peer.id === incoming.id);
+      closeEditor(false);
+      renderList();
+      const button = card.querySelector('[data-peer-action="pair-window"]');
+      button.textContent = open ? '关闭配对' : '允许配对 10 分钟';
+      const status = card.querySelector('[data-pairing-status]');
+      if (open) {
+        const update = () => {
+          const seconds = Math.max(0, Math.ceil((pairingUntil - Date.now()) / 1000));
+          if (!seconds) { changePairingWindow(false, '配对窗口已到期'); return; }
+          if (localId === 'office-a') status.textContent = `配对剩余 ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+        };
+        update();
+        pairingTimer = setInterval(update, 1000);
+      } else status.textContent = message;
+      onPairingChange?.();
     }
 
     function markRow(expanded) {
@@ -158,6 +190,7 @@
       trigger = button;
       const path = connection(localId, peer);
       const desktop = localId === 'office-a';
+      const binding = bindings.get(peer.id);
       editor.querySelector('h3').textContent = peer.name;
       editor.querySelector('.dpeer-editor-body').innerHTML = `
         <dl class="dpeer-path-facts"><div><dt>实际路径</dt><dd><span class="dpeer-path dpeer-path-${path.tone}">${path.label}</span> <span class="dpeer-sub">${path.detail}</span></dd></div>
@@ -168,13 +201,15 @@
           ${selectField('上传上限', 'upload', limits)}
           ${selectField('下载上限', 'download', limits)}
         </div>
+        ${desktop ? `<div class="records-filter-row"><span class="kpi-sub" data-tailnet-binding>${binding ? '绑定节点 · ' + ui.esc(binding) : '尚未绑定 Tailnet 节点'}</span>
+          <button type="button" class="btn btn-sm" data-peer-action="bind">${binding ? '更换绑定' : '绑定 Tailnet 节点'}</button></div>` : ''}
         ${desktop ? '<span class="dpeer-sub dpeer-default-route" data-peer-default></span>' : ''}`;
       editor.querySelector('.dpeer-tools').innerHTML = `
         ${desktop ? `<button type="button" class="btn btn-sm" data-peer-action="pause">${peer.paused ? '恢复同步' : '暂停同步'}</button>
         <button type="button" class="btn btn-sm dpeer-freeze" data-peer-action="remove">移除设备</button>` : ''}
-        <button type="button" class="btn btn-sm dpeer-freeze" data-peer-action="freeze">冻结同步</button>`;
+        <button type="button" class="btn btn-sm dpeer-freeze" data-peer-action="freeze">${peer.frozen ? '解冻同步' : '冻结同步'}</button>`;
       const route = editor.querySelector('[data-peer-field="route"]');
-      if (route) route.value = path.channel;
+      if (route) route.value = chosenRoutes.get(peer.id) ?? path.channel;
       setDefaultRoute(defaultRoute);
       markRow(true);
       editor.hidden = false;
@@ -199,23 +234,71 @@
       });
     }
 
+    function openBinding(peer) {
+      const binding = bindings.get(peer.id);
+      const proposed = [peer.name, 'Office-PC-B', 'HomeLab-Hub', 'Mac-mini'].filter((name, i, list) => list.indexOf(name) === i);
+      const dialog = ui.previewAction({
+        title: '绑定 Tailnet 节点', size: 'm', actionLabel: '确认绑定',
+        bodyHtml: `<p class="preview-note">核对 ${ui.esc(peer.name)} 与其 Tailnet 节点身份后确认。</p>
+          <label><input type="checkbox" data-show-all-tailnet> 显示全部可见节点</label>
+          <label class="preview-field"><span>对应节点</span><select required name="node"></select></label>
+          <p class="kpi-sub" data-binding-feedback role="status"></p>`
+      }, form => {
+        if (tailnetAvailable && !tailnetAvailable()) {
+          form.querySelector('[data-binding-feedback]').textContent = '本机 Tailnet 接入未启用，请先完成授权。';
+          return false;
+        }
+        bindings.set(peer.id, form.elements.node.value);
+        editor.querySelector('[data-tailnet-binding]').textContent = '绑定节点 · ' + form.elements.node.value;
+        ui.pushToast('已更新节点绑定样例');
+      });
+      const checkbox = dialog.querySelector('[data-show-all-tailnet]');
+      const select = dialog.querySelector('select');
+      function updateNodes() {
+        select.replaceChildren(new Option('选择对应节点', ''), ...(checkbox.checked ? proposed : binding && !binding.includes('失效') ? [binding] : []).map(name => new Option(name)));
+        if (!checkbox.checked && binding && !binding.includes('失效')) select.value = binding;
+      }
+      checkbox.addEventListener('change', updateNodes);
+      updateNodes();
+    }
+
     function openAction(action) {
       const peer = openPeer?.name;
       const pause = openPeer?.paused ? '恢复同步' : '暂停同步';
       const previews = {
-        accept: ['接受配对', `接受 ${incoming.name} 的配对请求。配对后，可以从同步空间选择该设备进行共享。`],
+        accept: ['接受配对', `核对 ${incoming.name} 的完整 Device ID。配对后可从同步空间邀请该设备。`],
         reject: ['拒绝配对', `拒绝 ${incoming.name} 的配对请求。`],
         pause: [pause, `${pause}会作用于本机与 ${peer} 之间共享的空间。`],
         remove: ['移除设备', `移除 ${peer} 后将停止与其共享。两台设备已有的文件都会保留。`],
         retry: ['重试连接', `核对 ${peer} 是否在线，并通过所选通道重新连接。`],
-        freeze: ['冻结同步', `为本机与 ${peer} 之间的同步执行冻结验证。`]
+        freeze: [openPeer?.frozen ? '解冻同步' : '冻结同步', `对本机与 ${peer} 之间的同步执行安全口令验证。`]
       };
       const [title, text] = previews[action];
-      ui.previewDialog({
+      const selected = openPeer;
+      ui.previewAction({
         title,
         size: 's',
         actionLabel: title,
-        bodyHtml: `<p class="preview-note">${text}</p>${action === 'freeze' ? '<label class="preview-field"><span>安全口令</span><input type="password" inputmode="numeric" autocomplete="off"></label>' : ''}`
+        bodyHtml: `<p class="preview-note">${ui.esc(text)}</p>${action === 'accept' ? `<code class="mono">${incoming.deviceId}</code>` : ''}
+          ${action === 'freeze' ? '<label class="preview-field"><span>安全口令（样例任意四位）</span><input type="password" required pattern="[0-9]{4}" inputmode="numeric" autocomplete="off"></label>' : ''}`
+      }, () => {
+        if (action === 'accept' || action === 'reject') {
+          if (pairingUntil <= Date.now() || incomingHandled) return false;
+          incomingHandled = true;
+          if (action === 'accept') {
+            devices.push({ ...incoming, status: '待机' });
+            onPair?.(incoming.name);
+          }
+          renderList();
+          onPairingChange?.();
+        } else if (action === 'pause' || action === 'freeze' || action === 'remove') {
+          if (action === 'pause') selected.paused = !selected.paused;
+          if (action === 'freeze') selected.frozen = !selected.frozen;
+          if (action === 'remove') devices.splice(devices.indexOf(selected), 1);
+          closeEditor(false);
+          renderList();
+        }
+        ui.pushToast(`${title} · 样例`);
       });
     }
 
@@ -223,9 +306,23 @@
       const button = event.target.closest('[data-peer-action]');
       if (!button) return;
       const action = button.dataset.peerAction;
-      if (action === 'expand') toggleEditor(peers.find(peer => peer.id === button.closest('tr').dataset.peerId), button);
+      if (action === 'expand') toggleEditor(devices.find(peer => peer.id === button.closest('tr').dataset.peerId), button);
       else if (action === 'close-editor') closeEditor();
+      else if (action === 'pair-window') changePairingWindow(!pairingUntil);
+      else if (action === 'bind') openBinding(openPeer);
       else openAction(action);
+    });
+    editor.addEventListener('change', event => {
+      if (event.target.dataset.peerField !== 'route' || !openPeer) return;
+      const value = event.target.value;
+      const binding = bindings.get(openPeer.id);
+      if (value === 'tailnet' && (!binding || binding.includes('失效') || (tailnetAvailable && !tailnetAvailable()))) {
+        event.target.value = chosenRoutes.get(openPeer.id) ?? 'native';
+        ui.pushToast('请先核对 Tailnet 授权并确认节点绑定');
+        return;
+      }
+      chosenRoutes.set(openPeer.id, value);
+      ui.pushToast('已更新所选通道 · 实际路径按观测显示');
     });
     document.addEventListener('click', event => {
       if (deviceId && event.target.closest('[data-peer-copy-local]')) ui.copyRawText(deviceId, '已复制本机 Device ID');
@@ -244,8 +341,12 @@
     renderList();
     return {
       setDefaultRoute, closeEditor, addDevice,
+      openPeer(name) {
+        const device = devices.find(peer => peer.name === name);
+        if (device?.id !== localId) table.querySelector(`[data-peer-id="${device?.id}"] .dpeer-manage`)?.click();
+      },
       getPairingNotice() {
-        return localId === 'office-a' ? { name: incoming.name, time: incoming.time } : null;
+        return localId === 'office-a' && pairingUntil && !incomingHandled ? { name: incoming.name, time: incoming.time } : null;
       },
       focusPairingRequest() {
         const accept = table.querySelector('[data-peer-action="accept"]');
@@ -264,6 +365,7 @@
         localId = id;
         defaultRoute = label;
         renderList();
+        if (localId === 'office-a' && !pairingUntil) card.querySelector('[data-peer-action="pair-window"]').textContent = '允许配对 10 分钟';
       }
     };
   }

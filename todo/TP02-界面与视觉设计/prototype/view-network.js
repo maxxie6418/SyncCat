@@ -125,7 +125,9 @@
           <select class="select-sm" aria-label="传输状态筛选" data-net-status><option value="all">全部状态</option><option value="unfinished">未完成</option><option value="done">已完成</option></select>
         </div></div>
         <div id="net-record-table" class="tbl-scroll net-table-scroll" role="tabpanel" aria-labelledby="net-tab-events" tabindex="0"></div>
-      </section></div>`;
+      </section>
+      <section class="card"><div class="card-header"><h2 class="card-title">常规观测历史</h2><span class="kpi-sub mono">7 天 / 32 MiB</span></div><div data-network-history></div></section>
+      </div>`;
     const map = host.querySelector('.net-map');
     const metrics = host.querySelector('.net-metrics');
     const scopes = host.querySelector('.net-scopes');
@@ -134,12 +136,14 @@
     const table = host.querySelector('.net-table-scroll');
     const tabButtons = Array.from(host.querySelectorAll('[data-net-tab]'));
     const topology = global.createNetworkTopology(map, selectNode);
+    const history = global.createObservationHistory(host.querySelector('[data-network-history]'));
     const facts = document.createElement('div');
     facts.className = 'net-node-facts';
     map.querySelector('.card').append(facts);
 
     function selectNode(id) {
       selectedId = id || null;
+      history.setPeer(snapshot.nodes.find(node => node.id === selectedId)?.name);
       for (const tab of scopes.children) {
         const selected = tab.dataset.netScope === (selectedId || '');
         tab.classList.toggle('active', selected);

@@ -79,7 +79,7 @@
       (desktop ? '' : `<div class="setting-row">${settingInfo('Web 访问', '独立登录，按空间授权内容访问。')}</div>`));
     return security + factCard('日志保留上限', [
       ['文件活动记录', '30 天 · 50 MB'],
-      ['诊断日志（JSONL）', '14 天 · 单文件 20 MB · 最多 5 个文件']
+      ...(desktop ? [['常规网络观测', '7 天 · 32 MiB'], ['深度诊断（JSONL）', '14 天 · 64 MiB']] : [])
     ]);
   }
 
@@ -94,7 +94,7 @@
     ]);
     const maintenance = settingsCard('引擎维护', actionRow('重启同步引擎', '同步会在重启期间短暂停止。', 'restart', '重启引擎'));
     if (!desktop) return components + maintenance;
-    return components + `<div class="settings-card-stack">${maintenance}${settingsCard('卸载',
+    return components + `<div class="settings-card-stack">${settingsCard('桌面更新', '<div data-update-preview></div>')}${maintenance}${settingsCard('卸载',
       actionRow('卸载 SyncCat', '保留同步空间中的原文件，可选择是否保留应用和引擎配置。', 'uninstall', '卸载选项'))}</div>`;
   }
 
@@ -122,11 +122,13 @@
     }
   };
 
-  function renderSettingsPage(containerId, { onDefaultRouteChange } = {}) {
+  function renderSettingsPage(containerId, { onDefaultRouteChange, openDeveloperTools } = {}) {
     const host = document.getElementById(containerId);
     if (!host) return { setPlatform() {} };
 
     let platform = 'pc';
+    let updateState = 'idle';
+    let updateSample = 'normal';
     const preferences = {
       pc: { route: 'tailscale', upload: '0', download: '0', autostart: true, metered: true, battery: true },
       web: { route: 'tailscale', upload: '0', download: '0' }
@@ -160,6 +162,40 @@
       panes.sync.innerHTML = syncCards(desktop, values);
       panes.security.innerHTML = securityCards(desktop);
       panes.engine.innerHTML = engineCards(desktop, profile);
+      if (desktop) renderUpdate();
+    }
+
+    function renderUpdate(focusKey) {
+      const update = host.querySelector('[data-update-preview]');
+      if (!update) return;
+      const messages = {
+        idle: '尚未检查更新', checking: '正在检查更新', available: '可用版本 v0.2.3',
+        downloading: '正在下载并校验更新包', failed: '更新包签名或哈希校验失败，保留当前版本',
+        ready: '已下载并通过校验', waiting: '等待同步完成', installing: '正在安装并重启',
+        current: '已更新至 v0.2.3'
+      };
+      const nextActions = { idle: '检查更新', available: '下载更新', failed: '重新下载', ready: '安装重启', waiting: '模拟同步完成' };
+      update.innerHTML = `<div class="records-filter-row">
+        ${nextActions[updateState] ? `<button type="button" class="btn btn-primary" data-update-action>${nextActions[updateState]}</button>` : ''}
+        <span class="kpi-sub" data-update-status role="status">${messages[updateState]}</span>
+        <select class="select-sm" aria-label="更新校验样例" data-update-sample>
+          <option value="normal"${updateSample === 'normal' ? ' selected' : ''}>校验通过样例</option>
+          <option value="failure"${updateSample === 'failure' ? ' selected' : ''}>校验失败样例</option>
+        </select>
+      </div><button type="button" class="btn btn-sm" data-settings-developer>打开开发者工具</button>`;
+      if (focusKey) update.querySelector(focusKey)?.focus({ preventScroll: true });
+    }
+
+    function advanceUpdate() {
+      const next = {
+        idle: ['checking', 'available'], available: ['downloading', updateSample === 'normal' ? 'ready' : 'failed'],
+        failed: ['downloading', updateSample === 'normal' ? 'ready' : 'failed'],
+        ready: ['waiting'], waiting: ['installing', 'current']
+      }[updateState];
+      if (!next) return;
+      updateState = next[0];
+      renderUpdate('[data-update-action]');
+      if (next[1]) setTimeout(() => { updateState = next[1]; renderUpdate('[data-update-action]'); }, 650);
     }
 
     tabList.addEventListener('keydown', event => {
@@ -182,12 +218,15 @@
       if (tab) selectTab(tab);
       const action = event.target.closest('[data-settings-action]');
       if (action) ui.previewDialog(actionDialogs[action.dataset.settingsAction]);
+      if (event.target.closest('[data-update-action]')) advanceUpdate();
+      if (event.target.closest('[data-settings-developer]')) openDeveloperTools?.();
       const copy = event.target.closest('[data-settings-copy]');
       if (copy) ui.copyRawText(copy.dataset.settingsCopy, `已复制${copy.dataset.copyLabel}`);
     });
 
     host.addEventListener('change', event => {
       const field = event.target;
+      if (field.matches('[data-update-sample]')) { updateSample = field.value; return; }
       const key = field.dataset.settingsField;
       if (!key) return;
       if (key === 'theme') {

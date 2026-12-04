@@ -11,6 +11,8 @@
       tip: '汇总服务运行状态与在线时长、同步空间、在线设备、实时网络拓扑、任务队列与当前设备应用状态。',
       rightHtml: `
         <div class="header-actions">
+          <button type="button" class="btn btn-sm" id="btnRecentActivity">最近变动</button>
+          <button type="button" class="btn btn-sm" id="btnQuickSearch" title="Ctrl+K">快速检索</button>
           ${ui.iconBtn({ icon: 'sync', id: 'btnOverviewScan', label: '扫描全部', tip: '扫描全部：扫描所有同步目录，检测差异后自动触发更新队列', onClick: "SyncCatUI.pushToast('已扫描全部空间，差异已加入更新队列')" })}
           ${ui.iconBtn({ icon: 'pause', id: 'btnPauseTransfer', label: '暂停传输', tip: '暂停传输：暂时中止所有网络传输（点击可恢复）', onClick: 'togglePauseTransfer()' })}
           ${ui.iconBtn({ icon: 'plus', label: '新建空间', tip: '添加一个新的本地同步空间', primary: true, onClick: 'openNewSpace()' })}
@@ -96,7 +98,7 @@
         ${ui.panelCard({
           title: '任务队列',
           tip: '扫描发现的差异会自动进入任务队列，窗口拉高时可展示更多队列条目。',
-          rightHtml: '<span class="kpi-sub mono" data-overview-queue-count></span>',
+          rightHtml: '<div class="overview-queue-actions"><span class="kpi-sub mono" data-overview-queue-count></span><button type="button" class="btn btn-sm" id="btnShowQueue">查看全部</button></div>',
           bodyHtml: '<div class="queue-scroll"></div>'
         })}
       </div>`;

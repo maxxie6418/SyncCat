@@ -11,7 +11,8 @@
       webRoot: '/data/synccat/syncCat',
       folders: [
         { id: 'root', name: 'syncCat (根目录)', path: '/', depth: 0, count: 3 },
-        { id: 'ob', name: 'ob/', path: '/ob', depth: 1, count: 4 },
+        { id: 'ob', name: 'ob/', path: '/ob', depth: 1, count: 5 },
+        { id: 'ob-project', name: '项目/', path: '/ob/项目', depth: 2, count: 1 },
         { id: 'ob-daily', name: '每日复盘/', path: '/ob/每日复盘', depth: 2, count: 2 },
         { id: 'ob-att', name: 'attachments/', path: '/ob/attachments', depth: 2, count: 2 }
       ],
@@ -29,8 +30,12 @@
           { kind: 'file', id: 'ob-arch', name: '2026-12-02-架构日志.md', ext: 'md', size: '42 KB', createdAt: '2026-12-02 09:02:10', modifiedAt: '2026-12-02 14:28:03', lastSyncedAt: '2026-12-02 14:28:12', synced: '已同步',
             content: '# 2026-12-02 架构日志\n\n- 确定总概览三排布局，第二排拓扑与任务队列随窗口高度延伸。\n- 同步空间采用贴边贯通式左列表 + 右详情/同步历史/基础设置。\n- 内容浏览支持常规格式预览与文本轻量编辑（md / txt / json）。' },
           { kind: 'file', id: 'ob-todo', name: '工作流清单.txt', ext: 'txt', size: '6.2 KB', createdAt: '2026-11-26 10:05:14', modifiedAt: '2026-12-02 14:22:01', lastSyncedAt: '2026-12-02 14:22:05', synced: '已同步',
-            content: '1. 检查 HomeLab-Hub 节点心跳状态\n2. 核验 syncCat/ob 目录同步完成度\n3. 归档本周 UI 原子规范\n4. 准备网络状态观测页原型' }
+            content: '1. 检查 HomeLab-Hub 节点心跳状态\n2. 核验 syncCat/ob 目录同步完成度\n3. 归档本周 UI 原子规范\n4. 准备网络状态观测页原型' },
+          { kind: 'dir', target: 'ob-project', name: '项目/', meta: '1 项' }
         ],
+        'ob-project': [{ kind: 'file', id: 'ob-handoff', name: '交付清单.md', ext: 'md', size: '93 B',
+          createdAt: '2026-12-02 14:13:40', modifiedAt: '2026-12-04 15:20:09', lastSyncedAt: '2026-12-04 15:20:42',
+          synced: '1 冲突', content: '# 交付清单\n\n- 交付时间：周五 17:00\n- 导出格式：PNG\n- 核对文件名与目录\n' }],
         'ob-daily': [
           { kind: 'file', id: 'daily-1', name: '2026-12-01.md', ext: 'md', size: '9.1 KB', createdAt: '2026-12-01 17:30:00', modifiedAt: '2026-12-01 21:40:02', lastSyncedAt: '2026-12-01 21:40:11', synced: '已同步',
             content: '# 2026-12-01 复盘\n\n完成双端端口隔离设计，明确先完成独立模式再评估兼容模式。' },
@@ -108,17 +113,22 @@
       pcRoot: 'E:\\SyncCat\\设计',
       webRoot: '/data/synccat/design',
       folders: [
-        { id: 'root', name: '设计 (根目录)', path: '/', depth: 0, count: 2 },
+        { id: 'root', name: '设计 (根目录)', path: '/', depth: 0, count: 3 },
+        { id: 'logo', name: '标志/', path: '/标志', depth: 1, count: 1 },
         { id: 'final', name: '终稿输出/', path: '/终稿输出', depth: 1, count: 2 }
       ],
       entries: {
         root: [
           { kind: 'dir', target: 'final', name: '终稿输出/', meta: '2 项' },
+          { kind: 'dir', target: 'logo', name: '标志/', meta: '1 项' },
           { kind: 'file', id: 'ds-spec', name: '配色参数.json', ext: 'json', size: '2.1 KB', createdAt: '2026-11-25 16:21:03', modifiedAt: '2026-12-02 09:42:05', lastSyncedAt: '2026-12-02 09:42:11', synced: '已同步',
             content: '{\n  "brand": "#2563eb",\n  "green": "#059669",\n  "amber": "#d97706",\n  "purple": "#7c3aed"\n}' }
         ],
+        logo: [{ kind: 'file', id: 'ds-logo', name: '猫头线条对照.png', ext: 'png', size: '29.3 KB',
+          createdAt: '2026-12-02 10:21:12', modifiedAt: '2026-12-04 10:18:07', lastSyncedAt: '2026-12-03 18:17:40',
+          synced: '1 冲突', image: global.SyncCatRecoveryImages.current }],
         final: [
-          { kind: 'file', id: 'ds-psd', name: '海报-终稿.psd', ext: 'other', size: '184 MB', createdAt: '2026-11-26 10:21:12', modifiedAt: '2026-12-02 10:21:08', lastSyncedAt: '2026-12-01 18:17:40', synced: '1 冲突' },
+          { kind: 'file', id: 'ds-psd', name: '海报-终稿.psd', ext: 'other', size: '184 MB', createdAt: '2026-11-26 10:21:12', modifiedAt: '2026-12-02 10:21:08', lastSyncedAt: '2026-12-01 18:17:40', synced: '已同步' },
           { kind: 'file', id: 'ds-jpg', name: '海报预览.jpg', ext: 'jpg', size: '3.4 MB', createdAt: '2026-11-28 14:56:03', modifiedAt: '2026-12-02 10:18:35', lastSyncedAt: '2026-12-02 10:18:42', synced: '已同步', dims: '2400 × 1350 · JPEG' }
         ]
       }
@@ -214,7 +224,7 @@
       </svg>`;
   }
 
-  function renderBrowserPage(containerId) {
+  function renderBrowserPage(containerId, { getRecoveryInfo, openHistory, openConflict, onFileChange } = {}) {
     const host = document.getElementById(containerId);
     if (!host) return { setPlatform() {} };
 
@@ -224,9 +234,25 @@
     let searchQuery = '';
     let viewMode = 'preview'; // 'preview' | 'edit'
     let platform = 'pc';
+    let webRole = '';
+    let uploadId = 0;
     // 两端保留各自的本地文件与草稿，尚未同步的保存只改变当前节点。
     const library = { pc: structuredClone(BROWSER_SPACES), web: structuredClone(BROWSER_SPACES) };
     const drafts = { pc: new Map(), web: new Map() };
+    const canRead = space => platform === 'pc' || Boolean(webRole && space.id !== 'design');
+    const canWrite = () => platform === 'pc' || webRole === 'editor';
+    const currentPath = (folder, file) => [...folder.path.split('/').filter(Boolean), file.name].join('/');
+
+    function locate(name, path) {
+      const space = library[platform].find(item => item.name === name);
+      if (!space) return null;
+      if (!path) return { space };
+      for (const folder of space.folders) {
+        const file = (space.entries[folder.id] || []).find(item => item.kind === 'file' && currentPath(folder, item) === path);
+        if (file) return { space, folder, file };
+      }
+      return null;
+    }
 
     function getSpace() {
       return library[platform].find(s => s.id === activeSpaceId) || library[platform][0];
@@ -277,7 +303,9 @@
         </button>`).join('');
 
       const rightControls = platform === 'web'
-        ? `${ui.statusBadge('空间路径隔离', 'green')}
+        ? `${ui.statusBadge(webRole === 'read' ? '只读权限' : '可上传', 'green')}
+           ${webRole !== 'read' && canRead(sp) ? '<button type="button" class="btn btn-sm" data-web-upload>上传文件</button>' : ''}
+           <button type="button" class="btn btn-sm" data-web-signout>退出 Web 会话</button>
            ${ui.iconBtn({ icon: 'sync', label: '刷新目录', tip: '刷新当前空间目录索引', onClick: "SyncCatUI.pushToast('已刷新当前目录内容')" })}`
         : `${ui.iconBtn({ icon: 'folderOpen', label: '系统打开目录', tip: '在系统文件管理器中打开当前目录', onClick: `SyncCatUI.pushToast('已定位本机目录：${sp.pcRoot.replace(/\\/g, '\\\\')}')` })}
            ${ui.iconBtn({ icon: 'sync', label: '刷新目录', tip: '刷新当前空间目录索引', onClick: "SyncCatUI.pushToast('已刷新当前目录内容')" })}`;
@@ -355,7 +383,7 @@
             <div style="display:flex;align-items:center;gap:8px;">
               <div class="segmented segmented-xs" id="browserModeSwitch">
                 <button type="button" class="${viewMode === 'preview' ? 'active' : ''}" data-br-mode="preview">预览</button>
-                <button type="button" class="${viewMode === 'edit' ? 'active' : ''}" data-br-mode="edit">编辑</button>
+                ${canWrite() ? `<button type="button" class="${viewMode === 'edit' ? 'active' : ''}" data-br-mode="edit">编辑</button>` : ''}
               </div>
               <span class="kpi-sub mono" id="browserEditStatus">UTF-8${isDirty ? ' · 未保存' : ''}</span>
             </div>
@@ -378,7 +406,7 @@
       } else if (isImg) {
         bodySection = `
           <div class="browser-preview-box">
-            <div class="browser-img-stage">${renderSampleImageSvg(file)}</div>
+            <div class="browser-img-stage">${file.image ? `<img src="${ui.esc(file.image)}" alt="${ui.esc(file.name)}" style="max-width:100%;max-height:260px;object-fit:contain;">` : renderSampleImageSvg(file)}</div>
             <div class="browser-foot-bar">
               <span class="kpi-sub mono">${ui.esc(file.dims || '只读图片预览')} · 保护原图哈希</span>
               <div style="display:flex;gap:6px;">
@@ -405,12 +433,15 @@
       const root = platform === 'web' ? sp.webRoot : sp.pcRoot;
       const separator = platform === 'web' ? '/' : '\\';
       const fullPath = [root, ...folder.path.split('/').filter(Boolean), file.name].join(separator);
+      const recovery = getRecoveryInfo?.(sp.name, currentPath(folder, file));
 
       return `
         <div class="browser-pane-head">
           <span class="card-title mono" style="font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${ui.esc(file.name)}</span>
-          <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
-            ${ui.iconBtn({ icon: 'download', label: '下载文件', tip: '下载当前文件', onClick: `SyncCatUI.pushToast('已导出下载：${ui.esc(file.name)}')` })}
+          <div class="header-actions">
+            ${recovery?.pending ? '<button type="button" class="btn btn-sm" data-br-conflict>处理冲突</button>' : ''}
+            ${recovery?.versionId ? '<button type="button" class="btn btn-sm" data-br-history>历史版本</button>' : ''}
+            ${ui.iconBtn({ icon: 'download', label: '下载文件', tip: '下载当前文件', id: 'btnBrowserDownload' })}
           </div>
         </div>
         <div class="browser-detail-body">
@@ -474,6 +505,21 @@
     }
 
     function bindDetailEvents() {
+      host.querySelector('#btnBrowserDownload')?.addEventListener('click', () => {
+        const file = getActiveFile();
+        if (file.payload || file.content) ui.downloadPreview(file.name, file.payload || file.content);
+        else if (file.image) {
+          const link = Object.assign(document.createElement('a'), { href: file.image, download: file.name });
+          link.click();
+        } else ui.pushToast('已发起下载样例');
+      });
+      const openRecovery = (callback) => {
+        const space = getSpace();
+        const folder = space.folders.find(item => item.id === activeFolderId);
+        callback?.(space.name, currentPath(folder, getActiveFile()));
+      };
+      host.querySelector('[data-br-history]')?.addEventListener('click', () => openRecovery(openHistory));
+      host.querySelector('[data-br-conflict]')?.addEventListener('click', () => openRecovery(openConflict));
       const pathEl = host.querySelector('#browserCopyPath');
       if (pathEl) {
         pathEl.addEventListener('click', () => {
@@ -523,6 +569,7 @@
           file.size = fileSize(file.content);
           file.modifiedAt = timestamp.format(new Date());
           file.synced = '待同步';
+          onFileChange?.(getSpace().name, currentPath(getSpace().folders.find(folder => folder.id === activeFolderId), file), file);
           drafts[platform].delete(file.id);
           viewMode = 'preview';
           renderListAndDetail();
@@ -566,6 +613,16 @@
     function renderAll() {
       const sp = getSpace();
       const folder = sp.folders.find(f => f.id === activeFolderId) || sp.folders[0];
+      if (platform === 'web' && !webRole) {
+        host.innerHTML = '<div class="browser-shell"><div class="browser-topbar"><h1 class="page-title">内容浏览</h1></div><div class="card records-empty"><p>登录 HomeLab Web 后可按空间授权查阅文件。</p><button type="button" class="btn btn-primary" data-web-login>登录样例</button></div></div>';
+        host.querySelector('[data-web-login]').addEventListener('click', openWebLogin);
+        return;
+      }
+      if (!canRead(sp)) {
+        host.innerHTML = `<div class="browser-shell">${buildTopbarHtml()}<div class="card records-empty" role="status">当前账号没有「${ui.esc(sp.name)}」的查阅权限</div></div>`;
+        bindAllEvents();
+        return;
+      }
       host.innerHTML = `
         <div class="browser-shell">
           ${buildTopbarHtml()}
@@ -598,18 +655,89 @@
       bindAllEvents();
     }
 
+    function openWebLogin() {
+      ui.previewAction({
+        title: 'HomeLab Web 登录样例', size: 's', actionLabel: '进入内容浏览',
+        bodyHtml: '<label class="preview-field"><span>选择样例身份</span><select name="role"><option value="read">只读访问者</option><option value="upload">有权上传</option><option value="editor">有权上传及编辑</option></select></label>'
+      }, (form, dialog) => {
+        webRole = form.elements.role.value;
+        dialog.addEventListener('close', renderAll, { once: true });
+      });
+    }
+
+    function upload() {
+      const space = getSpace();
+      if (platform !== 'web' || !webRole || webRole === 'read' || !canRead(space)) return;
+      const folder = space.folders.find(item => item.id === activeFolderId);
+      ui.previewAction({ title: '上传单个文件', size: 'm', actionLabel: '保存到此目录',
+        bodyHtml: `<p>${ui.esc(space.name + folder.path)}</p><label class="preview-field"><span>选择文件</span><input type="file" name="file"></label>
+          <p class="kpi-sub">留空可试用「外出交接.txt」样例。</p><p data-upload-warning class="backup-warning" role="status"></p>`
+      }, (form, dialog) => {
+        const source = form.elements.file.files[0];
+        const name = source?.name ?? '外出交接.txt';
+        const entries = space.entries[folder.id];
+        if (entries.some(entry => entry.name === name)) {
+          dialog.querySelector('[data-upload-warning]').textContent = '目录中已有同名文件，请先核对已有内容。';
+          return false;
+        }
+        const text = 'HomeLab 已保存这份单文件上传样例。';
+        const now = timestamp.format(new Date());
+        const file = { kind: 'file', id: 'uploaded-' + ++uploadId, name, ext: source ? 'other' : 'txt',
+          size: source ? source.size + ' B' : fileSize(text), payload: source, content: source ? undefined : text,
+          createdAt: now, modifiedAt: now, synced: '待同步' };
+        entries.push(file);
+        folder.count++;
+        searchQuery = '';
+        activeFileId = file.id;
+        viewMode = 'preview';
+        dialog.addEventListener('close', () => { renderAll(); ui.pushToast('文件已保存到当前节点 · 模拟上传'); }, { once: true });
+      });
+    }
+
+    host.addEventListener('click', event => {
+      if (event.target.closest('[data-web-upload]')) upload();
+      if (event.target.closest('[data-web-signout]')) { webRole = ''; viewMode = 'preview'; renderAll(); }
+    });
+
     renderAll();
 
     return {
+      openSpace(name, path) {
+        const target = locate(name, path) ?? locate(name);
+        if (!target) return false;
+        if (!target.file) { selectSpace(target.space.id); return true; }
+        activeSpaceId = target.space.id;
+        activeFolderId = target.folder.id;
+        activeFileId = target.file.id;
+        searchQuery = '';
+        viewMode = 'preview';
+        renderAll();
+        return true;
+      },
+      getFile(name, path) { return locate(name, path)?.file; },
+      canRestore(name, path) {
+        const target = locate(name, path);
+        return Boolean(target && canRead(target.space) && canWrite());
+      },
+      applyVersion(name, path, version) {
+        const found = locate(name, path);
+        if (!found?.file) return false;
+        const file = found.file;
+        Object.assign(file, { content: version.content, image: version.image, size: version.size, modifiedAt: timestamp.format(new Date()), synced: '待同步' });
+        drafts[platform].delete(file.id);
+        renderAll();
+        return true;
+      },
       setPlatform(nextPlatform) {
         const next = nextPlatform === 'web' ? 'web' : 'pc';
         if (next === platform) return;
         platform = next;
-        viewMode = drafts[platform].has(activeFileId) ? 'edit' : 'preview';
+        viewMode = canWrite() && drafts[platform].has(activeFileId) ? 'edit' : 'preview';
         renderAll();
       }
     };
   }
 
   global.renderBrowserPage = renderBrowserPage;
+  ui.renderSimpleMarkdown = renderSimpleMarkdown;
 })(window);

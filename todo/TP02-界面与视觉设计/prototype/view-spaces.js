@@ -125,7 +125,7 @@
         { name: 'Mac-mini', tag: '', link: '未连接', linkColor: 'var(--text-muted)', pct: 0, share: '已接受', rate: '等待连接', last: '—' }
       ],
       history: [
-        { time: '10:21:08', type: 'conflict', label: '冲突', badge: 'red', path: '终稿输出/海报-终稿.psd', peer: 'Office-PC-B', size: '184 MB · 待处理' },
+        { time: '10:21:08', type: 'conflict', label: '冲突', badge: 'red', path: '标志/猫头线条对照.png', peer: 'Office-PC-B', size: '29.3 KB · 待处理' },
         { time: '10:18:40', type: 'pull', label: '接收', badge: 'green', path: '渲染缓存/预览帧_012.png', peer: 'Office-PC-B', size: '12.4 MB · 成功' },
         { time: '09:42:11', type: 'push', label: '推送', badge: 'blue', path: '组件库/Icons-v2.fig', peer: 'HomeLab-Hub', size: '28.0 MB · 成功' },
         { time: '昨天 17:30', type: 'batch', label: '批量折叠', badge: 'amber', path: '字体包/ (更新 14 项)', peer: 'HomeLab-Hub', size: '96.2 MB · 成功' }
@@ -145,16 +145,15 @@
 
   function localDirectoryField(path) {
     return `<div class="preview-field-row">
-      <label class="preview-field"><span>本机目录</span><input type="text" class="mono" value="${ui.esc(path)}"></label>
-      <button type="button" class="btn" disabled>选择目录</button>
+      <label class="preview-field"><span>本机目录</span><input name="directory" type="text" required class="mono" value="${ui.esc(path)}"></label>
     </div>`;
   }
 
-  function syncModeField() {
-    return '<label class="preview-field"><span>同步模式</span><select><option>双向同步</option></select></label>';
+  function syncModeField(joining = false) {
+    return `<label class="preview-field"><span>同步模式</span><select name="mode"><option value="sendreceive">双向同步</option>${joining ? '<option value="receiveonly">固定只读接收</option>' : ''}</select></label>`;
   }
 
-  function renderSpacesPage(containerId) {
+  function renderSpacesPage(containerId, { openBrowser, openActivity, openConflict, onInvitationChange } = {}) {
     const host = document.getElementById(containerId);
     if (!host) return { setPlatform() {}, openCreate() {}, getInvitationNotice: () => null, focusIncomingInvitation() {} };
 
@@ -162,37 +161,58 @@
     let platform = 'pc';
     let historyFilter = 'all';
     let searchQuery = '';
+    let invitationPending = true;
+    const pairedDevices = [...PAIRED_DEVICES];
+    const stoppedShares = new Map();
 
     function getActiveSpace() {
       return SPACES_DATA.find(s => s.id === activeId) || SPACES_DATA[0];
     }
 
     function openCreate() {
-      if (platform === 'web') {
-        ui.pushToast('准备选择本地目录新建同步空间');
-        return;
-      }
-      ui.previewDialog({
+      ui.previewAction({
         title: '新建同步空间',
         actionLabel: '创建空间',
-        bodyHtml: '<label class="preview-field"><span>空间名称</span><input type="text" value="项目资料"></label>' +
-          localDirectoryField('D:\\SyncCat\\项目资料') + syncModeField() +
+        bodyHtml: '<label class="preview-field"><span>空间名称</span><input name="name" required type="text" value="项目资料"></label>' +
+          localDirectoryField(platform === 'web' ? '/data/synccat/project' : 'D:\\SyncCat\\项目资料') + syncModeField() +
           '<p class="preview-note">创建后可将空间分享给已配对设备。</p>'
+      }, form => {
+        const alphabet = 'abcdefghijklmnopqrstuvwxyz234567';
+        const id = 'sp-' + [...crypto.getRandomValues(new Uint8Array(12))].map(value => alphabet[value & 31]).join('');
+        addSpace(id, form.elements.name.value.trim(), form.elements.directory.value.trim());
       });
+    }
+
+    function addSpace(id, name, path, joined = false, mode = 'sendreceive') {
+      const pathKey = platform === 'web' ? 'webPath' : 'pcPath';
+      const existing = SPACES_DATA.find(space => space[pathKey]?.toLowerCase() === path.toLowerCase());
+      if (existing) { selectSpace(existing.id); ui.pushToast('已打开当前目录对应的已有空间'); return; }
+      SPACES_DATA.push({
+        id, name, joined, color: 'blue', pcPath: path, webPath: path,
+        status: '等待同步', statusType: 'gray', progress: 0, files: '0 项', size: '0 B', lastSync: '—',
+        mode, versioning: 'staggered30', scanMode: 'watch60', ignores: 0, subfolders: [], history: [],
+        peers: joined ? [{ name: SPACE_INVITATION.from, share: '已接受 · 等待连接', link: '等待连接', rate: '未知', last: '—' }] : []
+      });
+      selectSpace(id);
     }
 
     function openInvite() {
       const space = getActiveSpace();
-      const available = PAIRED_DEVICES.filter(name => !space.peers.some(peer => peer.name === name));
-      ui.previewDialog({
+      const available = pairedDevices.filter(name => !space.peers.some(peer => peer.name === name));
+      const options = {
         title: '邀请设备加入空间',
         actionLabel: available.length ? '发出邀请' : undefined,
         size: 's',
         bodyHtml: `<p class="preview-note">同步空间 · ${ui.esc(space.name)}</p>` + (available.length
-          ? `<label class="preview-field"><span>已配对设备</span><select>
+          ? `<label class="preview-field"><span>已配对设备</span><select name="peer">
               ${available.map(name => `<option>${ui.esc(name)}</option>`).join('')}
             </select></label>`
           : '<p class="preview-note">已配对设备都已加入该空间或已收到邀请。</p>')
+      };
+      if (!available.length) { ui.previewDialog(options); return; }
+      ui.previewAction(options, form => {
+        space.peers.push({ name: form.elements.peer.value, share: '邀请已发出', link: '—', rate: '等待对端接受', last: '—' });
+        refreshDetailOnly();
       });
     }
 
@@ -200,17 +220,60 @@
       const invitation = SPACE_INVITATION;
       const description = `<p class="preview-note">${ui.esc(invitation.from)} · ${ui.esc(invitation.name)}<br>
         Folder ID <span class="mono">${ui.esc(invitation.id)}</span></p>`;
-      ui.previewDialog(accept ? {
+      ui.previewAction(accept ? {
         title: '接受空间分享',
         actionLabel: '接受并加入',
-        bodyHtml: description + localDirectoryField('D:\\SyncCat\\交接清单') + syncModeField() +
-          '<p class="preview-note">选择新建或空目录。</p>'
+        bodyHtml: description + localDirectoryField('D:\\SyncCat\\交接清单') + syncModeField(true) +
+          '<label class="preview-field"><span>目录状态样例</span><select name="directoryState"><option value="empty">新建或空目录</option><option value="nonempty">已有文件</option></select></label><p class="kpi-sub" data-directory-error role="status"></p>'
       } : {
         title: '拒绝空间分享',
         actionLabel: '确认拒绝',
         size: 's',
         bodyHtml: description + '<p class="preview-note">拒绝后，此空间不会加入本机。</p>'
+      }, form => {
+        if (accept && form.elements.directoryState.value !== 'empty') {
+          form.querySelector('[data-directory-error]').textContent = '此目录已有文件，请改选新建或空目录。';
+          return false;
+        }
+        if (accept) addSpace(invitation.id, invitation.name, form.elements.directory.value.trim(), true, form.elements.mode.value);
+        invitationPending = false;
+        host.querySelector('#spaceIncoming').classList.add('hidden');
+        onInvitationChange?.();
       });
+    }
+
+    function stopSharing(space, name) {
+      const peer = space.peers.find(item => item.name === name);
+      const title = peer.share === '邀请已发出' ? '撤回邀请' : '停止分享';
+      ui.previewAction({
+        title, size: 's', actionLabel: title,
+        bodyHtml: `<p>${ui.esc(space.name)} · ${ui.esc(name)}</p><p>双方已有的文件及其他设备的共享关系继续保留。</p>`
+      }, () => {
+        space.peers.splice(space.peers.indexOf(peer), 1);
+        stoppedShares.set(space.id, `${title}完成 · ${name}`);
+        refreshDetailOnly();
+      });
+    }
+
+    function openVerification() {
+      const space = getActiveSpace();
+      const dialog = ui.previewDialog({ title: '切换设备前核验', size: 'm',
+        bodyHtml: `<p><strong>${ui.esc(space.name)}</strong> · 核验整个空间</p>
+          <label class="preview-field"><span>目标设备</span><select data-verify-target>${pairedDevices.map(name => `<option>${ui.esc(name)}</option>`).join('')}</select></label>
+          <div data-verify-result role="status"></div>` });
+      const target = dialog.querySelector('[data-verify-target]');
+      const update = () => {
+        const peer = space.peers.find(item => item.name === target.value);
+        const stale = !peer || peer.link === '离线' || peer.pct == null;
+        const conflicts = space.history.some(item => item.type === 'conflict' && !item.resolved);
+        const state = stale ? ['证据不足', 'gray', '目标离线或缺少可确认的观测，连通后可重试。']
+          : conflicts || spPending(peer) ? ['仍在等待', 'amber', '当前仍有同步项或冲突需要处理。']
+            : ['可接续', 'green', '该目标的空间进度已完成，当前没有待处理冲突。'];
+        dialog.querySelector('[data-verify-result]').innerHTML = `<div class="card">${ui.statusBadge(state[0], state[1])}<span>${state[2]}</span>${peer?.last ? `<span class="kpi-sub">最近观测 · ${ui.esc(peer.last)}</span>` : ''}</div>`;
+      };
+      const spPending = peer => peer.pct < 100 || space.paused;
+      target.addEventListener('change', update);
+      update();
     }
 
     function buildMasterListRowsHtml() {
@@ -287,7 +350,7 @@
           </div>
           <div class="header-actions">
             ${ui.iconBtn({ icon: 'sync', label: '扫描此空间', tip: '立即扫描当前空间本地变更', onClick: `SyncCatUI.pushToast('已触发「${sp.name}」增量扫描')` })}
-            ${ui.iconBtn({ icon: 'folderOpen', label: platform === 'web' ? '浏览空间' : '打开目录', tip: openBtnTip, onClick: `SyncCatUI.pushToast('${platform === 'web' ? '进入受限浏览：' : '打开本地目录：'}${localPath.replace(/\\/g, '\\\\')}')` })}
+            ${ui.iconBtn({ icon: 'folderOpen', label: '浏览空间', tip: openBtnTip, id: 'btnSpaceBrowse' })}
             ${ui.iconBtn({ icon: sp.paused ? 'play' : 'pause', id: 'btnSpacePause', label: sp.paused ? '恢复同步' : '暂停同步', tip: sp.paused ? '恢复此空间同步' : '暂停此空间同步' })}
           </div>
         </div>`;
@@ -325,7 +388,8 @@
             <strong>${ui.esc(p.name)}</strong>
             ${p.tag ? ` <span class="badge badge-gray" style="font-size:10px;padding:1px 6px;">${ui.esc(p.tag)}</span>` : ''}
           </td>
-          ${platform === 'pc' ? `<td>${ui.statusBadge(p.share || '已接受', p.share === '邀请已发出' ? 'amber' : 'green')}</td>` : ''}
+          ${platform === 'pc' ? `<td>${ui.statusBadge(p.share || '已接受', p.share === '邀请已发出' ? 'amber' : 'green')}
+            <button type="button" class="btn btn-sm" data-stop-share="${ui.esc(p.name)}">${p.share === '邀请已发出' ? '撤回邀请' : '停止分享'}</button></td>` : ''}
           <td>
             <span style="display:inline-flex;align-items:center;gap:6px;">
               <span class="legend-dot" style="background:${p.linkColor};margin:0;"></span>
@@ -339,7 +403,7 @@
               <span class="kpi-sub mono" style="${platform === 'web' ? 'width:68px;' : ''}text-align:right;">${ui.esc(p.rate)}</span>
             </div>
           </td>
-          <td class="kpi-sub mono">${ui.esc(p.last)}</td>
+          <td class="kpi-sub mono">${p.link === '离线' || p.link === '未连接' ? '最近观测 · ' : ''}${ui.esc(p.last)}</td>
         </tr>`).join('');
 
       const filteredHistory = sp.history.filter(h => {
@@ -353,7 +417,8 @@
             <tr>
               <td class="kpi-sub mono" style="white-space:nowrap;">${ui.esc(h.time)}</td>
               <td>${ui.statusBadge(h.label, h.badge)}</td>
-              <td class="mono" style="max-width:240px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="${ui.esc(h.path)}">${ui.esc(h.path)}</td>
+              <td class="mono" style="max-width:240px;overflow-wrap:anywhere;" title="${ui.esc(h.path)}">
+                ${h.type === 'conflict' && !h.resolved ? `<button type="button" class="btn btn-sm" data-space-conflict="${ui.esc(h.path)}">${ui.esc(h.path)}</button>` : ui.esc(h.path)}</td>
               <td class="kpi-sub">${ui.esc(h.peer)}</td>
               <td class="kpi-sub mono">${ui.esc(h.size)}</td>
             </tr>`).join('')
@@ -363,7 +428,7 @@
         title: '同步信息',
         tip: '查看共享此空间的设备连接状态与已观测的文件活动记录。同目录的短时批量变动会合并显示。',
         rightHtml: platform === 'pc'
-          ? '<button type="button" class="btn btn-sm" id="btnSpaceInvite">邀请设备</button>'
+          ? '<div class="header-actions"><button type="button" class="btn btn-sm" id="btnSpaceVerify">切换前核验</button><button type="button" class="btn btn-sm" id="btnSpaceInvite">邀请设备</button></div>'
           : `<span class="kpi-sub mono">${visiblePeers.length} 台关联设备</span>`,
         bodyHtml: `
           <div class="tbl-scroll">
@@ -372,10 +437,12 @@
               <tbody>${peersRowsHtml}</tbody>
             </table>
           </div>
+          ${stoppedShares.has(sp.id) ? `<p class="kpi-sub" role="status">${ui.esc(stoppedShares.get(sp.id))}</p>` : ''}
           <div class="state-divider"></div>
           <div class="subsec-head">
             <span class="subsec-title">文件活动记录 <span class="kpi-sub mono">(${filteredHistory.length} 条)</span></span>
             <div class="segmented segmented-xs" data-history-filter>
+              <button type="button" data-space-activity>查看活动日志</button>
               <button type="button" class="${historyFilter === 'all' ? 'active' : ''}" data-filter="all">全部</button>
               <button type="button" class="${historyFilter === 'push' ? 'active' : ''}" data-filter="push">推送/批量</button>
               <button type="button" class="${historyFilter === 'pull' ? 'active' : ''}" data-filter="pull">接收</button>
@@ -403,7 +470,7 @@
               <select class="select-sm" data-setting="mode">
                 <option value="sendreceive" ${sp.mode === 'sendreceive' ? 'selected' : ''}>双向同步 (发送与接收)</option>
                 <option value="sendonly" ${sp.mode === 'sendonly' ? 'selected' : ''}>仅发送 (本地作为主副本)</option>
-                <option value="receiveonly" ${sp.mode === 'receiveonly' ? 'selected' : ''}>仅接收 (只读同步副本)</option>
+                ${sp.joined ? `<option value="receiveonly" ${sp.mode === 'receiveonly' ? 'selected' : ''}>固定只读接收</option>` : ''}
               </select>
             </div>
             <div class="setting-row">
@@ -501,10 +568,40 @@
       }
 
       detailEl.querySelector('#btnSpaceInvite')?.addEventListener('click', openInvite);
+      detailEl.querySelector('#btnSpaceBrowse')?.addEventListener('click', () => openBrowser?.(getActiveSpace().name));
+      detailEl.querySelector('#btnSpaceVerify')?.addEventListener('click', openVerification);
+      detailEl.querySelector('[data-space-activity]')?.addEventListener('click', () => openActivity?.(getActiveSpace().name));
+      detailEl.querySelectorAll('[data-stop-share]').forEach(button => {
+        button.addEventListener('click', () => stopSharing(getActiveSpace(), button.dataset.stopShare));
+      });
+      detailEl.querySelectorAll('[data-space-conflict]').forEach(button => {
+        button.addEventListener('click', () => openConflict?.(getActiveSpace().name, button.dataset.spaceConflict));
+      });
       detailEl.querySelectorAll('[data-setting]').forEach(sel => {
         sel.addEventListener('change', () => {
-          if (platform === 'pc') return;
           const sp = getActiveSpace();
+          if (sel.dataset.setting === 'mode' && (sp.mode === 'receiveonly' || sel.value === 'receiveonly')) {
+            const mode = sel.value;
+            sel.value = sp.mode;
+            if (mode === sp.mode) return;
+            ui.previewAction({
+              title: '解除后重新加入', actionLabel: '确认重新加入',
+              bodyHtml: `<p>保留当前原文件，以相同共享关系选择一个空目录重新加入。</p>
+                ${localDirectoryField((platform === 'web' ? sp.webPath : sp.pcPath) + '-重新加入')}
+                <p>新模式 · ${mode === 'receiveonly' ? '固定只读接收' : '双向同步或仅发送'}</p>`
+            }, form => {
+              const next = form.elements.directory.value.trim();
+              const key = platform === 'web' ? 'webPath' : 'pcPath';
+              if (!next || SPACES_DATA.some(space => space[key] === next)) {
+                ui.pushToast('请选择另一个空目录');
+                return false;
+              }
+              sp[key] = next;
+              sp.mode = mode;
+              refreshDetailOnly();
+            });
+            return;
+          }
           sp[sel.dataset.setting] = sel.value;
           const label = sel.options[sel.selectedIndex].textContent;
           ui.pushToast(`「${sp.name}」已更新设置：${label}`);
@@ -601,27 +698,48 @@
     renderShell();
 
     return {
-      openCreate,
+      openCreate, openVerify: openVerification,
+      addPairedDevice(name) { if (!pairedDevices.includes(name)) pairedDevices.push(name); },
+      getNames: () => SPACES_DATA.map(space => space.name),
+      markConflictResolved(file) {
+        if (!file) return;
+        const space = SPACES_DATA.find(item => item.name === file.space);
+        const record = space?.history.find(item => item.path === file.path && item.type === 'conflict');
+        if (!record) return;
+        record.resolved = true;
+        record.size = '已处理';
+        if (space.statusType === 'red' && !space.history.some(item => item.type === 'conflict' && !item.resolved)) {
+          space.status = '已同步';
+          space.statusType = 'green';
+        }
+        refreshListAndDetail();
+      },
       getInvitationNotice() {
-        if (platform === 'web') return null;
+        if (platform === 'web' || !invitationPending) return null;
         const { name, from, time } = SPACE_INVITATION;
         return { name, from, time };
       },
       focusIncomingInvitation() {
-        if (platform === 'web') return;
+        if (platform === 'web' || !invitationPending) return;
         host.querySelector('#spaceIncoming').scrollIntoView({ block: 'nearest', inline: 'nearest' });
         host.querySelector('#btnSpaceAccept').focus({ preventScroll: true });
       },
-      openSpace(name) {
+      openSpace(name, { focusVersioning = false } = {}) {
         const space = SPACES_DATA.find(item => item.name === name);
         if (!space) return;
         searchQuery = '';
         host.querySelector('#spaceSearchInput').value = '';
         selectSpace(space.id);
+        if (focusVersioning) {
+          const field = host.querySelector('[data-setting="versioning"]');
+          field.scrollIntoView({ block: 'nearest' });
+          field.focus({ preventScroll: true });
+        }
       },
+      getVersioning: name => SPACES_DATA.find(item => item.name === name)?.versioning,
       setPlatform(nextPlatform) {
         platform = nextPlatform === 'web' ? 'web' : 'pc';
-        host.querySelector('#spaceIncoming').classList.toggle('hidden', platform === 'web');
+        host.querySelector('#spaceIncoming').classList.toggle('hidden', platform === 'web' || !invitationPending);
         refreshListAndDetail();
       }
     };

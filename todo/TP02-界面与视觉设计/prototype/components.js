@@ -91,6 +91,68 @@
       </div>`;
   }
 
+  function previewChoices(label, options, selected) {
+    return `<div class="preview-choices" role="group" aria-label="${esc(label)}">
+      ${Object.entries(options).map(([value, title]) => `<button type="button" data-choice="${esc(value)}" aria-pressed="${value === selected}">${esc(title)}</button>`).join('')}
+    </div>`;
+  }
+
+  function bindPreviewChoices(group, onChange) {
+    function select(value) {
+      for (const button of group.querySelectorAll('[data-choice]')) {
+        button.setAttribute('aria-pressed', button.dataset.choice === value);
+      }
+    }
+    group.addEventListener('click', event => {
+      const button = event.target.closest('[data-choice]');
+      if (!button || button.getAttribute('aria-pressed') === 'true') return;
+      select(button.dataset.choice);
+      onChange(button.dataset.choice);
+    });
+    return select;
+  }
+
+  function previewTabs(prefix, label, tabs) {
+    return `<div class="settings-tabs" role="tablist" aria-label="${esc(label)}">
+      ${Object.entries(tabs).map(([key, title], index) => `
+        <button type="button" role="tab" id="${prefix}-tab-${key}" data-preview-tab="${key}"
+          aria-controls="${prefix}-pane-${key}" aria-selected="${index === 0}" tabindex="${index ? -1 : 0}">${esc(title)}</button>`).join('')}
+    </div>`;
+  }
+
+  function bindPreviewTabs(list, onChange) {
+    const buttons = [...list.querySelectorAll('[data-preview-tab]')];
+    function show(key, focus = false) {
+      for (const button of buttons) {
+        const selected = button.dataset.previewTab === key;
+        button.setAttribute('aria-selected', selected);
+        button.tabIndex = selected ? 0 : -1;
+        document.getElementById(button.getAttribute('aria-controls')).hidden = !selected;
+        if (selected && focus) button.focus();
+      }
+      onChange?.(key);
+    }
+    list.addEventListener('click', event => {
+      const button = event.target.closest('[data-preview-tab]');
+      if (button) show(button.dataset.previewTab);
+    });
+    list.addEventListener('keydown', event => {
+      const current = buttons.indexOf(event.target);
+      if (current === -1) return;
+      const indexes = {
+        ArrowLeft: (current + buttons.length - 1) % buttons.length,
+        ArrowRight: (current + 1) % buttons.length,
+        Home: 0,
+        End: buttons.length - 1
+      };
+      const next = indexes[event.key];
+      if (next === undefined) return;
+      event.preventDefault();
+      show(buttons[next].dataset.previewTab, true);
+    });
+    return show;
+  }
+
   function previewDialog({ title, bodyHtml, actionLabel, size = 'm' }) {
     const trigger = document.activeElement;
     const layer = document.getElementById('previewModalLayer');
@@ -124,6 +186,27 @@
     layer.hidden = false;
     dialog.show();
     return dialog;
+  }
+
+  function previewAction(options, onConfirm) {
+    const dialog = previewDialog(options);
+    const form = dialog.querySelector('form');
+    const button = dialog.querySelector('.btn-primary');
+    button.disabled = false;
+    button.addEventListener('click', () => {
+      if (!form.reportValidity() || onConfirm(form, dialog) === false) return;
+      dialog.close();
+    });
+    return dialog;
+  }
+
+  function downloadPreview(name, contents, type = 'text/plain;charset=utf-8') {
+    const url = URL.createObjectURL(new Blob([contents], { type }));
+    const link = Object.assign(document.createElement('a'), { href: url, download: name });
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
   // 全局浮动 Toast
@@ -177,7 +260,13 @@
     kpiCard,
     panelCard,
     taskRow,
+    previewChoices,
+    bindPreviewChoices,
+    previewTabs,
+    bindPreviewTabs,
     previewDialog,
+    previewAction,
+    downloadPreview,
     pushToast,
     copyRawText
   };

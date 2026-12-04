@@ -39,32 +39,32 @@
       }
     }
   };
-  function tailnetCard(profile) {
+  function tailnetCard(profile, enabled, retains) {
     return ui.panelCard({
       title: 'Tailnet 授权', cls: 'device-tailnet-card',
-      rightHtml: ui.statusBadge('已授权', 'green'),
+      rightHtml: ui.statusBadge(enabled ? '已授权' : retains ? '已停用 · 保留授权' : '待授权', enabled ? 'green' : 'gray'),
       bodyHtml: `<div class="device-tailnet-content">
         <dl class="device-tailnet-facts">
           <div><dt>Tailnet 地址</dt><dd class="mono">${ui.esc(profile.ip)}</dd></div>
           <div><dt>接入方式</dt><dd>SyncCat 内嵌 tsnet</dd></div>
         </dl>
-        <button type="button" class="btn" data-tailnet-auth-preview>查看浏览器授权</button>
+        <div class="header-actions"><button type="button" class="btn" data-tailnet-auth-preview>${enabled ? '查看浏览器授权' : '启用 Tailnet'}</button>
+          ${enabled ? '<button type="button" class="btn btn-sm" data-tailnet-stop>停用接入</button>' : ''}</div>
       </div>`
     });
   }
 
-  function openTailnetAuthPreview() {
-    ui.previewDialog({
+  function openTailnetAuthPreview(onAuthorize) {
+    ui.previewAction({
       title: 'Tailnet 浏览器授权',
+      actionLabel: '模拟授权成功',
       bodyHtml: `<div class="device-auth-preview">
         <section><div class="device-auth-heading"><h3>浏览器授权</h3>${ui.statusBadge('等待授权', 'amber')}</div>
-          <div class="device-auth-action"><p>在 Tailscale 官方浏览器页登录后，回到 SyncCat 查看节点地址。</p>
-            <button type="button" class="btn btn-sm" disabled>打开授权页面</button></div></section>
+          <div class="device-auth-action"><p>在 Tailscale 官方浏览器页登录后，回到 SyncCat 查看节点地址。</p></div></section>
         <section><div class="device-auth-heading"><h3>重新授权</h3>${ui.statusBadge('授权链接已过期', 'red')}</div>
-          <div class="device-auth-action"><p>重新获取浏览器授权链接。</p>
-            <button type="button" class="btn btn-sm" disabled>重试授权</button></div></section>
+          <div class="device-auth-action"><p>重新授权后，检查原有的节点绑定是否仍然有效。</p></div></section>
       </div>`
-    });
+    }, onAuthorize);
   }
 
   function deviceIcon(isDesktop) {
@@ -159,10 +159,12 @@
     });
   }
 
-  function renderDevicesPage(containerId) {
+  function renderDevicesPage(containerId, { onPairingChange, onPair } = {}) {
     const host = document.getElementById(containerId);
     let platform = 'pc';
     let selectedCategory = 'profile';
+    let tailnetEnabled = true;
+    let retainsAuthorization = true;
     const defaultRoutes = { pc: 'Tailscale 优先', web: 'Tailscale 优先' };
     host.innerHTML = ui.pageHeader({
       title: '设备管理',
@@ -185,7 +187,7 @@
     const cloudTab = host.querySelector('#tabCloudDevices');
     let selectProxyConnection;
     const peers = global.renderDevicePeers(host.querySelector('.device-peers-host'), profiles.pc.id,
-      defaultRoutes.pc, profiles.pc.deviceId);
+      defaultRoutes.pc, profiles.pc.deviceId, { onPairingChange, onPair, tailnetAvailable: () => tailnetEnabled });
     bindDeviceTabs(host.querySelector('.device-scope-switch'), selected => {
       functions.hidden = platform !== 'pc' || selected !== localTab;
       if (selected === localTab) peers.closeEditor(false);
@@ -205,7 +207,7 @@
       }
 
       const categories = [
-        { id: 'profile', label: '本机资料', content: details + tailnetCard(profile) },
+        { id: 'profile', label: '本机资料', content: details + tailnetCard(profile, tailnetEnabled, retainsAuthorization) },
         { id: 'proxy', label: '代理与 TUN', content: '' }
       ];
       const menu = categories.map(({ id, label }) =>
@@ -230,12 +232,28 @@
     local.addEventListener('click', event => {
       const field = event.target.closest('[data-device-copy]');
       if (field) ui.copyRawText(field.dataset.deviceCopy, `已复制${field.dataset.copyLabel}`);
-      if (event.target.closest('[data-tailnet-auth-preview]')) openTailnetAuthPreview();
+      if (event.target.closest('[data-tailnet-auth-preview]')) openTailnetAuthPreview((_form, dialog) => {
+        tailnetEnabled = true;
+        retainsAuthorization = true;
+        dialog.addEventListener('close', renderLocal, { once: true });
+      });
+      if (event.target.closest('[data-tailnet-stop]')) ui.previewAction({
+        title: '停用 Tailnet 接入', size: 's', actionLabel: '确认停用',
+        bodyHtml: '<label><input type="checkbox" name="retain" checked> 保留本机授权</label><p>仍可从设备策略中选择原生通道。</p>'
+      }, (form, dialog) => {
+        tailnetEnabled = false;
+        retainsAuthorization = form.elements.retain.checked;
+        dialog.addEventListener('close', renderLocal, { once: true });
+      });
     });
 
     renderLocal();
     return {
       closePeerPolicy: () => peers.closeEditor(false),
+      openAdd: () => { cloudTab.click(); peers.addDevice(); },
+      openPeers: () => cloudTab.click(),
+      openPeer(name) { cloudTab.click(); peers.openPeer(name); },
+      openTailnet: () => { localTab.click(); host.querySelector('#local-tab-profile')?.click(); local.querySelector('[data-tailnet-auth-preview]')?.click(); },
       getPairingNotice: () => peers.getPairingNotice(),
       focusPairingRequest() {
         if (platform !== 'pc') return;

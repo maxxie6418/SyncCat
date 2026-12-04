@@ -111,6 +111,7 @@
               <button type="button" class="btn btn-sm" data-action="pause"></button>
               <button type="button" class="btn btn-sm" data-action="restart">${icon('sync')}重启服务</button>
             </div>
+            <button type="button" class="btn btn-sm tray-quit" data-action="quit">退出 SyncCat</button>
           </div>
           <div class="tray-confirm" role="group" aria-label="重启服务确认" hidden>
             <strong>重启同步服务？</strong><span>传输会短暂停止，服务启动后重新连接设备。</span>
@@ -310,6 +311,13 @@
         case 'close': close(); break;
         case 'main': close(); options.openView('overview'); break;
         case 'pause': options.togglePause(); refresh(); break;
+        case 'quit':
+          close();
+          ui.previewAction({
+            title: '退出 SyncCat', size: 's', actionLabel: '退出应用',
+            bodyHtml: '<p>退出后，本机后台同步会停止。重新打开 SyncCat 后继续同步。</p>'
+          }, () => options.quit?.());
+          break;
         case 'restart': setConfirm(true); action('cancel').focus(); break;
         case 'cancel': setConfirm(false); action('restart').focus(); break;
         case 'confirm': setConfirm(false); options.restart(); refresh(); panel.focus(); break;
