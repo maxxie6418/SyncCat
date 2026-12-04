@@ -1,8 +1,8 @@
-name: Windows desktop updates
+name: SyncCat Windows and Docker releases
 
 on:
   push:
-    branches: [main]
+    branches: [dev, main]
 
 permissions:
   contents: read
@@ -23,7 +23,7 @@ jobs:
           cache-dependency-path: src/agent/go.sum
       - name: Test the update and sync gate
         working-directory: src/agent
-        run: go test ./cmd/synccat-updater ./internal/syncthing
+        run: go test ./...
       - name: Build installer and portable ZIP
         run: ./src/scripts/build-desktop.ps1 -WindowsBundles
       - uses: actions/upload-artifact@v4
@@ -34,13 +34,53 @@ jobs:
             releases/v*/SyncCat-*-windows-x64-setup.exe
             releases/v*/SyncCat-*-windows-x64-portable.zip
 
+  docker-amd64:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: src/agent/go.mod
+          cache-dependency-path: src/agent/go.sum
+      - name: Test the server and Web backend
+        working-directory: src/agent
+        run: go test ./...
+      - name: Build the offline Docker package
+        shell: pwsh
+        run: ./src/scripts/build-docker.ps1
+      - name: Verify the Docker package and start the Web console
+        shell: bash
+        run: |
+          version="$(tr -d '\r\n' < src/VERSION)"
+          engine="$(jq -er '.version' src/scripts/syncthing.lock.json)"
+          archive="$PWD/releases/v$version/linux-amd64/docker/SyncCat-v$version-linux-amd64-docker.tar.gz"
+          stage="$(mktemp -d)"
+          compose=(docker compose --project-name synccat-release-smoke)
+          tar -xzf "$archive" -C "$stage"
+          cd "$stage"
+          sha256sum -c SHA256SUMS
+          docker image load -i image.tar
+          trap '"${compose[@]}" logs --no-color; "${compose[@]}" down --volumes' EXIT
+          SYNCCAT_ACTIVATION_CODE=123456 "${compose[@]}" up --detach --wait --wait-timeout 90
+          "${compose[@]}" exec -T synccat synccat-server ctl status |
+            jq -e --arg version "$version" --arg engine "$engine" \
+              '.appVersion == $version and .engineVersion == $engine and (.deviceId | length > 0)'
+          curl --fail --silent --show-error http://127.0.0.1:17680/api/auth/session |
+            jq -e '.needsActivation == true and .signedIn == false'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: docker-amd64
+          if-no-files-found: error
+          path: releases/v*/linux-amd64/docker/SyncCat-*-linux-amd64-docker.tar.gz
+
   publish:
-    needs: windows-x64
+    if: github.ref == 'refs/heads/main'
+    needs: [windows-x64, docker-amd64]
     runs-on: windows-2025
     permissions:
       contents: write
     concurrency:
-      group: desktop-update-release
+      group: synccat-version-release
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
@@ -52,8 +92,12 @@ jobs:
         with:
           name: windows-x64
           path: .desktop-release
-      - name: Sign and publish a newer version
+      - uses: actions/download-artifact@v4
+        with:
+          name: docker-amd64
+          path: .docker-release
+      - name: Sign the desktop manifest and publish both packages
         env:
           GH_TOKEN: ${{ github.token }}
           SYNCCAT_UPDATE_SIGNING_KEY: ${{ secrets.SYNCCAT_UPDATE_SIGNING_KEY }}
-        run: ./src/scripts/publish-desktop.ps1 -Artifacts .desktop-release
+        run: ./src/scripts/publish-desktop.ps1 -Artifacts .desktop-release -DockerArtifacts .docker-release
