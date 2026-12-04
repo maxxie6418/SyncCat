@@ -2,6 +2,20 @@
 
 SyncCat Docker 版可作为常驻服务节点部署到 Linux x86_64 服务器、HomeLab 或支持 Docker 的 NAS。每个节点可独立与桌面端或其他 Docker 节点配对，保存共享空间的完整文件。使用 Docker Engine 与 Compose v2，通过宿主机 SSH 管理。
 
+## 从 GitHub 仓库部署
+
+Docker 源码部署使用 GitHub 的 `codex/docker-service-node` 分支和 `src/deploy/docker/compose.source.yaml`。SyncCat 仓库为私有，先为服务器或部署平台配置仓库读取权限。服务器需要 Linux x86_64、Docker Engine、Compose v2，并能访问镜像和构建依赖的下载服务。[Docker 源码分支](https://github.com/maxxie6418/SyncCat/tree/codex/docker-service-node)
+
+```bash
+git clone --branch codex/docker-service-node --single-branch https://github.com/maxxie6418/SyncCat.git
+cd SyncCat
+export SYNCCAT_VERSION="$(tr -d '\r\n' < src/VERSION)"
+docker compose -p synccat -f src/deploy/docker/compose.source.yaml up -d --build --wait
+docker compose -p synccat -f src/deploy/docker/compose.source.yaml ps
+```
+
+若部署平台从仓库启动 Compose，为它设置相同的分支和 Compose 文件路径，并将 `SYNCCAT_VERSION` 设置为该分支 `src/VERSION` 的值。这个入口用仓库中的 Dockerfile 构建镜像，并复用同项目的状态卷和文件卷。后续使用本文命令时，在 `docker compose -p synccat` 后加 `-f src/deploy/docker/compose.source.yaml`，并保持 `SYNCCAT_VERSION` 已设置。使用预构建镜像时，按下节部署离线包。[Compose 构建规范](https://docs.docker.com/reference/compose-file/build/)
+
 ## 部署离线包
 
 将同一个版本的离线包上传到各台服务器，在各自的部署目录解包。首次部署会自动创建独立的状态卷和文件卷。
