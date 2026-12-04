@@ -22,7 +22,11 @@ func TestAllowedDirectory(t *testing.T) {
 	if err := os.Mkdir(files, 0700); err != nil {
 		t.Fatal(err)
 	}
-	m := Manager{root: data}
+	m, err := New(filepath.Join(base, "unused-engine"), data, "test", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(m.Close)
 	for _, bad := range []string{"relative", base, data, filepath.Join(base, "missing")} {
 		if _, err := m.allowedDir(bad); err == nil {
 			t.Fatalf("unexpectedly accepted %s", bad)
