@@ -5,6 +5,28 @@
 - **桌面端（Windows / macOS / Linux）**：单应用一体化登录与使用，彻底隐藏 Syncthing 终端黑框，并与系统已有官方 Syncthing / Tailscale 零冲突共存；提供类似微力同步的独立窗口（概览、同步空间文件、状态查阅、配置）。
 - **服务节点（HomeLab / NAS）**：提供 Docker 化无头部署与同套前端驱动的 Web 管理端，支持常驻数据枢纽、安全远程文件查阅与独立冷备；对无 Docker 的受限 NAS 保留原生 ST + TS 兼容备选路径。
 
+## 让 AI 部署或更新服务节点
+
+把 [SyncCat 项目链接](https://github.com/maxxie6418/SyncCat) 发给已获准操作目标服务器的 AI 即可。AI 应先读本节和 [Docker 部署说明](src/deploy/docker/README.md)，检查目标服务器是否已有 SyncCat，再选择首次部署或原地更新。仓库为私有，AI 需要仓库读取权限。缺少目标主机、访问权限或首次部署所需的激活码时，先向用户询问缺项。
+
+**首次部署**
+
+```text
+请在当前已授权的服务器部署 SyncCat Docker 服务节点。
+项目链接 https://github.com/maxxie6418/SyncCat
+按仓库 README 和 Docker 部署说明使用最新正式版。先检查服务器上是否已有 SyncCat，已有实例就原地更新。首次部署缺少六位激活码时先问我，并通过部署端的私有配置提供。管理员账号和密码由我在网页设置。
+完成后发给我 Web 管理地址、运行版本和容器健康状态。
+```
+
+**更新或重新部署**
+
+```text
+请按新规则原地更新服务器上的 SyncCat Docker 服务节点。
+项目链接 https://github.com/maxxie6418/SyncCat
+先核对当前版本、Compose 项目和部署来源，再使用最新正式版。仍引用旧 Docker 分支时，切到对应的发布标签，平台只支持分支时切到 main。即使版本相同，也按新来源重建一次。
+沿用原 Compose 项目名、数据卷、挂载、私有配置和反向代理设置。完成后核对运行版本、容器健康状态和原节点 ID，并发给我 Web 管理地址。
+```
+
 ---
 
 ## 项目目录骨架

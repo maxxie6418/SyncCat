@@ -14,9 +14,9 @@ bash src/deploy/docker/deploy.sh --source
 docker compose -p synccat -f src/deploy/docker/compose.source.yaml ps
 ```
 
-若部署平台从仓库启动 Compose，为它设置相同的分支和 Compose 文件路径，将 `SYNCCAT_VERSION` 设置为该分支 `src/VERSION` 的值。未配置管理员的节点还需在平台私有部署配置中设置 `SYNCCAT_ACTIVATION_CODE`，值为自己选定的六位数字，保留前导零。这个入口用仓库中的 Dockerfile 构建镜像，并复用同项目的状态卷和文件卷。后续使用本文命令时，在 `docker compose -p synccat` 后加 `-f src/deploy/docker/compose.source.yaml`，并保持 `SYNCCAT_VERSION` 已设置。使用预构建镜像时，按下节部署离线包。[Compose 构建规范](https://docs.docker.com/reference/compose-file/build/)
+生产环境可将上面命令里的 `main` 替换为 [GitHub 已发布的正式版本标签](https://github.com/maxxie6418/SyncCat/releases)，例如 `v0.6.0`。部署平台只支持分支时选择 `main`，并核对该分支的 `src/VERSION` 已有对应正式 Release。配置 Compose 文件路径 `src/deploy/docker/compose.source.yaml`，将 `SYNCCAT_VERSION` 设置为所选 Git 引用中 `src/VERSION` 的值。未配置管理员的节点还需在平台私有部署配置中设置 `SYNCCAT_ACTIVATION_CODE`，值为自己选定的六位数字，保留前导零。这个入口用仓库中的 Dockerfile 构建镜像，并复用同项目的状态卷和文件卷。后续使用本文命令时，在 `docker compose -p synccat` 后加 `-f src/deploy/docker/compose.source.yaml`，并保持 `SYNCCAT_VERSION` 已设置。使用预构建镜像时，按下节部署离线包。[Compose 构建规范](https://docs.docker.com/reference/compose-file/build/)
 
-已有源码部署从 `codex/docker-service-node` 切换到 `main` 时，保留 Compose 项目名、原有卷、端口和私有配置。读取新版的 `src/VERSION` 后再构建并启动，已有管理员登录方式和同步数据继续沿用。
+旧部署若仍引用 `codex/docker-service-node`，在部署平台把 Git 来源改为正式发布标签或 `main`，然后复用原 Compose 项目名、数据卷、挂载、端口、私有配置和反向代理。即使版本相同，也用新来源重新构建并启动。核对容器健康、运行版本和节点 ID，已有管理员继续用原账号登录。代部署 AI 可直接使用仓库首页的[部署和更新提示词](../../../README.md#让-ai-部署或更新服务节点)。
 
 ## 部署离线包
 
