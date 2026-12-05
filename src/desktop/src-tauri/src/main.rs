@@ -3,6 +3,7 @@
 mod observation;
 mod sidecar;
 mod update;
+mod update_credentials;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -345,7 +346,10 @@ fn main() {
             autostart_status,
             set_autostart,
             update::update_status,
-            update::update_start
+            update::update_start,
+            update::update_credential_status,
+            update::update_credential_save,
+            update::update_credential_clear
         ])
         .setup(|app| {
             let exe = std::env::current_exe()?;

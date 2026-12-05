@@ -146,6 +146,19 @@ func run(updates *json.Encoder) error {
 		}
 		return updates.Encode(output{Version: found})
 	}
+	if action == "check-credential" {
+		if os.Getenv("SYNCCAT_UPDATE_GITHUB_TOKEN") == "" {
+			return errors.New("请先提供 GitHub 更新令牌")
+		}
+		found, err := latestRelease(ctx, *kind, "")
+		if err != nil {
+			return err
+		}
+		if found == "" {
+			return errors.New("没有找到可验证的正式更新包")
+		}
+		return updates.Encode(output{Version: found})
+	}
 	if !validVersion(*version) || semver.Compare(*version, "v"+appVersion) <= 0 || !filepath.IsAbs(*folder) {
 		return errors.New("更新版本或暂存位置无效")
 	}

@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::{
+    ffi::OsStr,
     fs,
     path::{Path, PathBuf},
     process::Stdio,
@@ -14,7 +15,7 @@ use tokio::{
     time::{sleep, timeout},
 };
 
-use crate::sidecar::Backend;
+use crate::{sidecar::Backend, update_credentials as credentials};
 
 #[derive(Clone, Copy, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -58,6 +59,7 @@ pub struct Updater {
     root: PathBuf,
     kind: &'static str,
     state: Mutex<UpdateState>,
+    credential_edit: tokio::sync::Mutex<()>,
 }
 
 impl Updater {
@@ -91,6 +93,7 @@ impl Updater {
                 stage: None,
             }),
             helper,
+            credential_edit: tokio::sync::Mutex::new(()),
         }
     }
 
@@ -119,10 +122,18 @@ impl Updater {
         command
     }
 
-    async fn check(&self) -> Result<Reply, String> {
+    fn release_command(&self, action: &str, token: Option<&OsStr>) -> Command {
+        let mut command = self.command(&self.helper, action);
+        if let Some(token) = token {
+            command.env(credentials::UPDATE_TOKEN, token);
+        }
+        command
+    }
+
+    async fn check(&self, action: &str, token: Option<&OsStr>) -> Result<Reply, String> {
         let result = timeout(
             Duration::from_secs(35),
-            self.command(&self.helper, "check").output(),
+            self.release_command(action, token).output(),
         )
         .await
         .map_err(|_| "检查更新超时".to_owned())?
@@ -138,14 +149,14 @@ impl Updater {
         }
     }
 
-    async fn download(&self, version: &str) -> Result<TempDir, String> {
+    async fn download(&self, version: &str, token: Option<&OsStr>) -> Result<TempDir, String> {
         fs::create_dir_all(&self.root).map_err(|e| e.to_string())?;
         let stage = tempfile::Builder::new()
             .prefix("download-")
             .tempdir_in(&self.root)
             .map_err(|e| e.to_string())?;
         let mut child = self
-            .command(&self.helper, "download")
+            .release_command("download", token)
             .arg("--version")
             .arg(version)
             .arg("--stage")
@@ -261,6 +272,39 @@ pub fn update_status(updater: State<'_, Updater>) -> UpdateStatus {
 }
 
 #[tauri::command]
+pub fn update_credential_status() -> Result<credentials::Source, String> {
+    credentials::source()
+}
+
+#[tauri::command]
+pub async fn update_credential_save(
+    updater: State<'_, Updater>,
+    token: String,
+) -> Result<credentials::Source, String> {
+    if !updater.state().status.supported {
+        return Err("当前环境未接入桌面更新".into());
+    }
+    let token = credentials::validate(&token)?;
+    let _edit = updater.credential_edit.lock().await;
+    updater
+        .check("check-credential", Some(OsStr::new(token)))
+        .await?;
+    credentials::persist(token)?;
+    updater.state().status.error.clear();
+    Ok(credentials::Source::Saved)
+}
+
+#[tauri::command]
+pub async fn update_credential_clear(
+    updater: State<'_, Updater>,
+) -> Result<credentials::Source, String> {
+    let _edit = updater.credential_edit.lock().await;
+    credentials::clear()?;
+    updater.state().status.error.clear();
+    credentials::source()
+}
+
+#[tauri::command]
 pub fn update_start(app: AppHandle) -> UpdateStatus {
     let updater = app.state::<Updater>();
     let status = {
@@ -277,7 +321,14 @@ pub fn update_start(app: AppHandle) -> UpdateStatus {
     };
     tauri::async_runtime::spawn(async move {
         let updater = app.state::<Updater>();
-        let version = match updater.check().await {
+        let token = match credentials::token() {
+            Ok(token) => token,
+            Err(error) => {
+                updater.fail(Phase::Idle, error);
+                return;
+            }
+        };
+        let version = match updater.check("check", token.as_deref()).await {
             Ok(reply) if reply.version.is_empty() => {
                 updater.state().status.phase = Phase::Current;
                 return;
@@ -293,7 +344,7 @@ pub fn update_start(app: AppHandle) -> UpdateStatus {
             state.status.version.clone_from(&version);
             state.status.phase = Phase::Downloading;
         }
-        match updater.download(&version).await {
+        match updater.download(&version, token.as_deref()).await {
             Ok(stage) => {
                 {
                     let mut state = updater.state();

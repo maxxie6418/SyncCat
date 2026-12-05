@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Modal } from './Modal';
+import { UpdateCredentialDialog } from './UpdateCredentialDialog';
 import { api } from './web/requests';
 
 type Phase = 'idle' | 'checking' | 'current' | 'downloading' | 'waiting' | 'installing' | 'complete';
@@ -24,6 +25,8 @@ export function UpdateControls({ web = false }: { web?: boolean }) {
   const [problem, setProblem] = useState('');
   const [confirming, setConfirming] = useState(false);
   const [starting, setStarting] = useState(false);
+  const [editingCredential, setEditingCredential] = useState(false);
+  const [credentialNotice, setCredentialNotice] = useState('');
   const revision = useRef(0);
   const phase = status?.phase;
   const active = phase === 'checking' || phase === 'downloading' || phase === 'waiting' || phase === 'installing';
@@ -57,6 +60,7 @@ export function UpdateControls({ web = false }: { web?: boolean }) {
     const request = ++revision.current;
     setStarting(true);
     setProblem('');
+    setCredentialNotice('');
     try {
       const result = web ? await api<UpdateStatus>('/api/console/update', { password })
         : await invoke<UpdateStatus>('update_start');
@@ -78,6 +82,14 @@ export function UpdateControls({ web = false }: { web?: boolean }) {
     if (!starting) void start(new FormData(event.currentTarget).get('password'));
   }
 
+  function credentialChanged(message: string) {
+    ++revision.current;
+    setProblem('');
+    setStatus(current => current && { ...current, error: '' });
+    setCredentialNotice(message);
+    setEditingCredential(false);
+  }
+
   if (status && !status.supported) return web
     ? <small className="muted">未接入宿主机更新器</small>
     : null;
@@ -93,18 +105,25 @@ export function UpdateControls({ web = false }: { web?: boolean }) {
   const result = phase === 'current' ? '已是最新版本'
     : phase === 'complete' && status ? '已更新至 ' + status.version
     : active ? status?.version : '';
-  const message = (!confirming && problem) || status?.error || result;
+  const message = (!confirming && problem) || status?.error || credentialNotice || result;
   return <div className="about-update">
-    <button type="button" className="btn primary" disabled={starting || active || (!status && !problem)}
-      onClick={() => {
-        if (web) {
-          setProblem('');
-          setConfirming(true);
-        } else {
-          void start();
-        }
-      }}>{button}</button>
+    <div className="about-update-actions">
+      {!web && status?.supported && <button type="button" className="btn" disabled={active || starting}
+        onClick={() => setEditingCredential(true)}>更新凭据</button>}
+      <button type="button" className="btn primary about-update-start" disabled={starting || active || (!status && !problem)}
+        onClick={() => {
+          if (web) {
+            setProblem('');
+            setConfirming(true);
+          } else {
+            void start();
+          }
+        }}>{button}</button>
+    </div>
     <small className="about-update-message" role="status" title={message || undefined}>{message}</small>
+    {!web && editingCredential && <UpdateCredentialDialog close={() => setEditingCredential(false)}
+      onSaved={() => credentialChanged('更新凭据已验证并保存')}
+      onCleared={() => credentialChanged('已清除应用内更新凭据')} />}
     {web && confirming && <Modal title="检查并更新服务节点" busy={starting} onSubmit={submit}
       onCancel={() => { setProblem(''); setConfirming(false); }} actions={<>
         <button type="button" className="btn" disabled={starting} onClick={() => { setProblem(''); setConfirming(false); }}>取消</button>
