@@ -74,7 +74,7 @@ func (c *Console) limits(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	c.withManager(w, r, func(ctx context.Context) {
-		result, err := c.Manager.ServiceLimits(ctx, update)
+		result, err := c.Manager.TransferLimits(ctx, "", update)
 		if err != nil {
 			consoleError(w, http.StatusBadRequest, err)
 			return
@@ -253,7 +253,7 @@ func (c *Console) workspaceAction(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusOK, c.snapshot(ctx))
 			return
 		case "open_pairing", "close_pairing", "add_device", "confirm_device", "remove_device", "set_device_paused",
-			"share_space", "stop_sharing", "reject_space", "set_space_mode", "set_paused", "rename_space", "scan", "remove_space", "restart_engine":
+			"share_space", "stop_sharing", "reject_space", "set_space_mode", "set_paused", "set_transfer_paused", "rename_space", "scan", "remove_space", "restart_engine":
 		default:
 			consoleError(w, http.StatusBadRequest, errors.New("该操作在 Web 管理端不可用。"))
 			return

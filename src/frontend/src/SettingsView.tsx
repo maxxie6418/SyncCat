@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useState } from 'react';
 import { Modal } from './Modal';
 import { UpdateControls } from './UpdateControls';
+import { DesktopRateLimits } from './RateLimits';
 import { Card, DisabledAction, Tabs, Tip } from './ui';
 import type { Workspace } from './useWorkspace';
 import { AdministratorSettings, TransferSettings } from './web/ServerSettings';
@@ -13,10 +14,6 @@ function Setting({ name, description, children }: { name: string; description?: 
   return <div className="setting-row">
     <div><strong>{name}</strong>{description ? <small>{description}</small> : null}</div>{children}
   </div>;
-}
-
-function PendingSelect({ name }: { name: string }) {
-  return <select className="setting-select" aria-label={name} disabled><option>暂未接入</option></select>;
 }
 
 function PendingSwitch({ name }: { name: string }) {
@@ -58,8 +55,8 @@ function AutostartSetting() {
   </Setting>;
 }
 
-export function SettingsView({ ws, theme, setTheme, openDeveloperTools }: {
-  ws: Workspace; theme: Theme; setTheme: (theme: Theme) => void; openDeveloperTools: () => void;
+export function SettingsView({ ws, theme, setTheme, openDiagnostics }: {
+  ws: Workspace; theme: Theme; setTheme: (theme: Theme) => void; openDiagnostics: () => void;
 }) {
   const [restarting, setRestarting] = useState(false);
   const desktop = ws.desktopConnected;
@@ -89,8 +86,9 @@ export function SettingsView({ ws, theme, setTheme, openDeveloperTools }: {
         </Card>}
       </> },
       { id: 'sync', label: '同步与体验', content: <>
-        {ws.web ? <TransferSettings /> : <Card title="传输策略">{['本机默认路线', '全局上传上限', '全局下载上限'].map(name =>
-          <Setting key={name} name={name}><PendingSelect name={name} /></Setting>)}</Card>}
+        {ws.web ? <TransferSettings /> : <Card title="全局传输限速" tip="输入 0 表示不限速。">
+          <DesktopRateLimits enabled={desktop && snapshot?.engineState === 'ready'} disabled={busy} />
+        </Card>}
         {desktop && <Card title="自动暂停">
           <Setting name="计费网络暂停" description="暂未接入"><PendingSwitch name="计费网络暂停" /></Setting>
           <Setting name="低电量暂停" description="暂未接入"><PendingSwitch name="低电量暂停" /></Setting>
@@ -101,15 +99,16 @@ export function SettingsView({ ws, theme, setTheme, openDeveloperTools }: {
         <Card title="日志保留上限">
           <Setting name="文件活动记录"><span className="muted">{ws.web ? '30 天 · SQLite 有界存储' : '暂未接入'}</span></Setting>
           {ws.connected ? <Setting name="网络诊断（JSONL）">
-            <button className="text-btn" type="button" onClick={openDeveloperTools}>{ws.web ? '打开 AI 诊断中心' : '打开开发者工具'}</button>
+            <button className="text-btn" type="button" onClick={openDiagnostics}>打开网络诊断</button>
           </Setting> : null}
         </Card>
       </> },
-      { id: 'engine', label: desktop ? '引擎与卸载' : '引擎与运行', content: <>
-        <Card title={desktop ? '关于' : '运行信息'} action={desktop || ws.web ? <UpdateControls web={ws.web} /> : undefined}><dl className="settings-facts">{engineFacts.map(({ label, value }) => <div className="setting-row" key={label}>
+      { id: 'engine', label: '引擎与运行', content: <>
+        <Card title="运行信息"><dl className="settings-facts">{engineFacts.map(({ label, value }) => <div className="setting-row" key={label}>
           <dt>{label}</dt><dd className="mono">{value ? <button className="setting-copy" type="button" onClick={() => void ws.copyValue(value, label)} title={`复制${label}`}>{value}</button> : '—'}</dd>
         </div>)}</dl></Card>
         <div className="settings-stack">
+          {(desktop || ws.web) && <Card title="应用更新"><UpdateControls web={ws.web} /></Card>}
           <Card title="引擎维护">
             <Setting name="重启同步引擎" description="同步会在重启期间短暂停止。">
               <button type="button" className="btn" disabled={!ws.connected || busy} onClick={() => setRestarting(true)}>重启引擎</button>

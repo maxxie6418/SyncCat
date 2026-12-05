@@ -16,7 +16,6 @@ import type { Theme } from './SettingsView';
 import { useWorkspace } from './useWorkspace';
 import { desktop } from './runtime';
 import { JoinLinkInvite } from './LinkInvites';
-import { FilesPage } from './web/FilesPage';
 import { ActivityPage } from './web/ActivityPage';
 import { RecoveryPage } from './web/RecoveryPage';
 import { BackupPage, ExtensionsPage } from './web/BackupPage';
@@ -112,27 +111,26 @@ export function App({ web = false, toolbar, initialInvite }: { web?: boolean; to
   const views = {
     overview: <Overview ws={data} open={showSpaces} createSpace={() => { setDestination({ create: true }); setPage('spaces'); }}
       showPairing={() => showDevices({ pairing: true })} samples={samples}
-      showQueue={web ? () => { setDestination({ queue: true }); setPage('activity'); } : undefined} />,
+      showQueue={() => { setDestination({ queue: true }); setPage('activity'); }} />,
     spaces: <SpacesView key={trayNavigation} ws={data} selectedId={selected} onSelect={setSelected} focusInvitations={destination.invites} startCreating={destination.create}
       onJoinLink={() => { setInvite(''); setInviteRevision(current => current + 1); }}
       openBrowser={id => { setSelected(id); navigate('browser'); }} />,
     network: <NetworkView ws={data} samples={samples} openExit={id => showDevices({ exitDevice: id })} />,
-    browser: web ? <FilesPage ws={data} selectedId={selected} /> : <BrowserView ws={data} selectedId={selected} />,
+    browser: <BrowserView ws={data} selectedId={selected} />,
     devices: <DevicesView ws={data} showPairing={destination.pairing} exitDevice={destination.exitDevice} />,
-    developer: <DeveloperTools ws={data} />,
     diagnostics: <DeveloperTools ws={data} />,
-    activity: <ActivityPage ws={data} queue={destination.queue} recover={id => { setSelected(id); navigate('recovery'); }} />,
+    activity: <ActivityPage ws={data} queue={destination.queue} openSpace={showSpaces} recover={id => { setSelected(id); navigate('recovery'); }} />,
     recovery: <RecoveryPage ws={data} target={selected} />,
     backup: <BackupPage ws={data} />,
     extensions: <ExtensionsPage ws={data} navigate={navigate} />,
-    settings: <SettingsView ws={data} theme={theme} setTheme={setTheme} openDeveloperTools={() => navigate(web ? 'diagnostics' : 'developer')} />,
+    settings: <SettingsView ws={data} theme={theme} setTheme={setTheme} openDiagnostics={() => navigate('diagnostics')} />,
   };
 
   return <div className={web ? 'app-shell home-lab' : 'app-shell'}>
     <WindowChrome desktop={desktopConnected} web={web} appVersion={snapshot?.appVersion} engineVersion={snapshot?.expectedEngineVersion} reportError={data.reportError} toolbar={toolbar} />
     <div className="app-body">
       <Sidebar ws={data} page={page} navigate={navigate} />
-      <main key={page} className={page === 'spaces' || page === 'browser' && !web ? 'main-content is-flush' : 'main-content'}>
+      <main key={page} className={page === 'spaces' ? 'main-content is-flush' : 'main-content'}>
         {views[page]}
       </main>
     </div>

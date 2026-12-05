@@ -63,6 +63,7 @@ type Snapshot struct {
 	ObservedAt        string          `json:"observedAt"`
 	Error             string          `json:"error"`
 	Spaces            []Space         `json:"spaces"`
+	TransferPaused    bool            `json:"transferPaused,omitempty"`
 	Devices           []Device        `json:"devices"`
 	PendingDevices    []pendingDevice `json:"pendingDevices"`
 	PairingClosesAt   int64           `json:"pairingClosesAt,omitempty"`
@@ -311,6 +312,7 @@ func (m *Manager) Snapshot(ctx context.Context) Snapshot {
 			result.Error = err.Error()
 		} else {
 			result.Spaces = spaces
+			result.TransferPaused = m.transferPaused(spaces)
 			result.EngineMemoryBytes = m.engineMemoryBytes
 			m.observePeers(ctx, m.engineAPI, &result)
 		}

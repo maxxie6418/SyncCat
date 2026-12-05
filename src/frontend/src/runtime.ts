@@ -1,6 +1,7 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import type { AddSpaceResult, DeviceNetwork, ExitObservation, ObservationPage, ObservationQuery, ObservationStatus, Snapshot, SyncMode, TailnetStatus } from './model';
 import type { LinkInviteRequest } from './linkInvite';
+import type { RateLimits } from './model';
 
 export const desktopConnected = isTauri();
 
@@ -19,6 +20,8 @@ export type DeviceNetworkRequest =
 // This boundary owns the desktop transport. Shared views only consume product data.
 export const desktop = {
   snapshot: () => invoke<Snapshot>('snapshot'),
+  pauseSpaces: (paused: boolean) => invoke<Snapshot>('set_transfer_paused', { paused }),
+  transferLimits: (deviceId?: string, limits?: RateLimits) => invoke<RateLimits>('transfer_limits', { deviceId, limits }),
   tailnetStatus: () => invoke<TailnetStatus>('tailnet_status'),
   setTailnetEnabled: (enabled: boolean) => invoke<TailnetStatus>('tailnet_change', { enabled }),
   logoutTailnet: () => invoke<TailnetStatus>('tailnet_logout'),

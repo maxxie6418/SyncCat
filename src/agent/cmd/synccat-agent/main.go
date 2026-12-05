@@ -32,22 +32,22 @@ type response struct {
 
 type request struct {
 	syncthing.Request
-	Invite  *shareinvite.Request `json:"invite"`
-	Enabled *bool                `json:"enabled"`
-	Node    string               `json:"node"`
-	Route   string               `json:"route"`
-	Query   observe.Query        `json:"query"`
+	Limits  *syncthing.RateLimits `json:"limits"`
+	Invite  *shareinvite.Request  `json:"invite"`
+	Enabled *bool                 `json:"enabled"`
+	Node    string                `json:"node"`
+	Route   string                `json:"route"`
+	Query   observe.Query         `json:"query"`
 }
 
 func execute(ctx context.Context, manager *syncthing.Manager, network *tailnet.Manager, observation *observe.Service, req request) (any, error) {
 	switch req.Action {
 	case "tray_state":
 		return manager.TrayState(ctx)
-	case "tray_pause":
-		if req.Paused == nil {
-			return nil, errors.New("缺少暂停状态。")
-		}
-		return nil, manager.SetTrayPaused(ctx, *req.Paused)
+	case "transfer_limits":
+		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		return manager.TransferLimits(ctx, req.DeviceID, req.Limits)
 	case "observation_status":
 		return observation.Status(time.Now()), nil
 	case "observation_versions":

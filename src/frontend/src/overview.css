@@ -85,6 +85,12 @@ button.topo-node:hover { background: var(--brand-soft); }
 .overview-notice-list small { display: block; margin-top: 3px; }
 .overview-notice-list .btn { flex: none; }
 .overview-notice-empty { color: var(--text-secondary); text-align: center; padding-block: 22px; }
+.activity-view { display: grid; gap: var(--gutter); min-width: 0; }
+.transfer-queue { margin: 0; padding: 0; list-style: none; }
+.transfer-queue li { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 0; }
+.transfer-queue li + li { border-top: 1px solid var(--border); }
+.transfer-queue .table-link { flex: 1; text-align: start; }
+.transfer-queue .badge { margin-inline-start: auto; }
 @media (min-width: 1520px) {
   .overview .metric { min-height: 109px; }
   .kpi-label h2, .kpi-sub { font-size: 12px; }

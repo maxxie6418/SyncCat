@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Badge, Blank, Card, Icon } from '../ui';
 import { displayTime, formatBytes } from '../model';
-import type { Workspace } from '../useWorkspace';
 import { request, RequestError } from './requests';
 import { consoleURL, errorMessage, ResultNotice, useConsoleQuery, VerifyDialog } from './consoleState';
 
@@ -117,28 +116,23 @@ function Directory({ space, writable }: { space: string; writable: boolean }) {
   </div>;
 }
 
-export function FilesPage({ ws, selectedId }: { ws: Workspace; selectedId: string | null }) {
-  const spaces = ws.snapshot?.spaces ?? [];
-  const [picked, setPicked] = useState(selectedId);
+export function ServerFiles({ spaceId }: { spaceId: string }) {
   const [permission, setPermission] = useState<string>();
-  const selected = spaces.find(space => space.id === picked) ?? spaces[0];
-  const accessURL = selected ? consoleURL('files/access', { space: selected.id }) : null;
+  const accessURL = consoleURL('files/access', { space: spaceId });
   const access = useConsoleQuery<{ mode: 'read' | 'write' | 'hidden' }>(accessURL);
-  return <section className="console-page">
-    <header className="page-header"><div className="page-title-wrap"><h1>内容浏览</h1>{access.value && <Badge status={{ tone: 'neutral', label: { read: '只读', write: '允许写入', hidden: '网页访问关闭' }[access.value.mode] }} />}</div>
-      {selected && <div className="console-actions"><select className="setting-select" aria-label="同步空间" value={selected.id} onChange={event => setPicked(event.target.value)}>
-        {spaces.map(space => <option key={space.id} value={space.id}>{space.label || space.id}</option>)}
-      </select><button className="btn" disabled={!access.value} onClick={() => setPermission(access.value?.mode)}>网页访问权限</button></div>}
-    </header>
-    <ResultNotice error={access.error} pending={!!selected && !access.value} />
-    {selected && access.value && access.value.mode !== 'hidden' && <Directory key={selected.id} space={selected.id} writable={access.value.mode === 'write'} />}
+  return <>
+    <div className="console-row">
+      {access.value && <Badge status={{ tone: 'neutral', label: { read: '只读', write: '允许写入', hidden: '网页访问关闭' }[access.value.mode] }} />}
+      <button className="btn" type="button" disabled={!access.value} onClick={() => setPermission(access.value?.mode)}>网页访问权限</button>
+    </div>
+    <ResultNotice error={access.error} pending={!access.value} />
+    {access.value && access.value.mode !== 'hidden' && <Directory space={spaceId} writable={access.value.mode === 'write'} />}
     {access.value?.mode === 'hidden' && <Card title="同步空间"><Blank title="此空间已关闭网页文件访问" /></Card>}
-    {!selected && <Card title="同步空间"><Blank title="暂无可浏览空间" detail="添加同步空间后，服务器端文件会在此显示。" /></Card>}
-    {accessURL && permission && <VerifyDialog title="设置网页访问权限" close={() => setPermission(undefined)} run={async () => {
+    {permission && <VerifyDialog title="设置网页访问权限" close={() => setPermission(undefined)} run={async () => {
       await request(accessURL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode: permission }) });
       access.refresh();
     }}><label className="app-modal-field">空间访问方式<select value={permission} onChange={event => setPermission(event.target.value)}>
       <option value="hidden">关闭文件访问</option><option value="read">浏览与下载</option><option value="write">允许编辑、上传与恢复</option>
     </select></label></VerifyDialog>}
-  </section>;
+  </>;
 }

@@ -36,7 +36,7 @@ docker compose -p synccat -f src/deploy/docker/compose.source.yaml ps
   --socket-dir /var/lib/synccat-updater/synccat
 ```
 
-接入后在「系统设置 → 引擎与运行 → 运行信息」点击「检查并更新」，输入管理员密码。有新版时会验证对应 Docker 发布包的签名和 SHA-256，等待同步空闲，使用原 Compose 项目和数据卷重建，核对新版健康状态和原设备 ID。健康检查失败时会尝试使用原镜像和配置回退。后续在宿主机手动管理此项目时，Compose 命令同时指定原主文件和 `compose.update.yaml`。
+接入后在「系统设置 → 引擎与运行 → 应用更新」点击「检查并更新」，输入管理员密码。有新版时会验证对应 Docker 发布包的签名和 SHA-256，等待同步空闲，使用原 Compose 项目和数据卷重建，核对新版健康状态和原设备 ID。健康检查失败时会尝试使用原镜像和配置回退。卡片中的接入状态区分套接字尚未配置与更新器暂不可用。「宿主机与凭据」说明接入方式和凭据归属。更换凭据时更新宿主机更新器的环境变量并重启更新器。后续在宿主机手动管理此项目时，Compose 命令同时指定原主文件和 `compose.update.yaml`。
 
 ```bash
 tar -xzf SyncCat-v0.6.0-linux-amd64-docker.tar.gz

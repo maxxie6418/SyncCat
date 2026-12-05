@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import type { Device, DeviceNetwork } from './model';
 import { formatBytes, nativePathLabel } from './model';
 import { DisabledAction } from './ui';
+import { DesktopRateLimits } from './RateLimits';
 import { desktop } from './runtime';
 import type { DeviceNetworkRequest } from './runtime';
 
@@ -117,7 +118,10 @@ export function DeviceNetworkDialog({ device, dismiss, refresh, busy, setBusy }:
           onClick={() => void apply({ action: 'tailnet_unbind', deviceId: id })}>解除绑定</button>}
       </div>}
     </>}
-    <div className="device-policy-option"><span>收发限速</span><DisabledAction>设置限速</DisabledAction></div>
+    <details className="device-rate-limits">
+      <summary>收发限速</summary>
+      <DesktopRateLimits deviceId={id} enabled disabled={busy} />
+    </details>
     <div className="device-policy-option"><span>设备冻结</span><DisabledAction>冻结设备</DisabledAction></div>
     {error && <p className="app-modal-problem" role="alert">{error}</p>}
     </div>

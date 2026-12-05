@@ -1,5 +1,5 @@
 import { Fragment, useDeferredValue, useState } from 'react';
-import { displayTime, spaceStatus } from '../model';
+import { displayTime, isQueuedSpace, spaceStatus } from '../model';
 import { Badge, Blank, Card, Tabs } from '../ui';
 import type { Workspace } from '../useWorkspace';
 import { consoleURL, ResultNotice, useConsoleQuery } from './consoleState';
@@ -64,12 +64,15 @@ function History({ ws, recover }: { ws: Workspace; recover: (id: string) => void
   </Card>;
 }
 
-function Queue({ ws }: { ws: Workspace }) {
-  const spaces = (ws.snapshot?.spaces ?? []).filter(space => space.state === 'syncing' || space.state === 'scanning' || space.paused || spaceStatus(space).tone === 'error');
+function Queue({ ws, openSpace }: { ws: Workspace; openSpace: (id: string) => void }) {
+  const { snapshot } = ws;
+  const ready = snapshot?.engineState === 'ready';
+  const spaces = ready ? snapshot.spaces.filter(isQueuedSpace) : [];
   return <Card title="当前队列">
-    {!spaces.length && <Blank title="暂无进行中或暂停的同步任务" />}
-    <ul className="console-list">{spaces.map(space => <li key={space.id} className="console-row">
-      <strong>{space.label || space.id}</strong><Badge status={spaceStatus(space)} />
+    {!spaces.length && <Blank title={ready ? '暂无同步任务' : '等待读取任务状态'} />}
+    <ul className="transfer-queue">{spaces.map(space => <li key={space.id}>
+      <button className="table-link" type="button" onClick={() => openSpace(space.id)}>{space.label || space.id}</button>
+      <Badge status={spaceStatus(space)} />
       <button className="btn" onClick={() => void ws.togglePause(space)} disabled={!!ws.pending}>{space.paused ? '继续' : '暂停'}</button>
     </li>)}</ul>
   </Card>;
@@ -112,13 +115,15 @@ function SigninHistory() {
   </Card>;
 }
 
-export function ActivityPage({ ws, queue, recover }: { ws: Workspace; queue?: boolean; recover: (id: string) => void }) {
-  return <section className="console-page">
+export function ActivityPage({ ws, queue, openSpace, recover }: { ws: Workspace; queue?: boolean; openSpace: (id: string) => void; recover: (id: string) => void }) {
+  const currentQueue = { id: 'queue', label: '当前队列', content: <Queue ws={ws} openSpace={openSpace} /> };
+  const items = ws.web ? [
+    { id: 'history', label: '历史活动', content: <History ws={ws} recover={recover} /> },
+    currentQueue,
+    { id: 'signins', label: '登录记录', content: <SigninHistory /> },
+  ] : [currentQueue];
+  return <section className="activity-view">
     <header className="page-header"><h1>活动日志</h1></header>
-    <Tabs label="活动记录分类" initial={queue ? 'queue' : 'history'} items={[
-      { id: 'history', label: '历史活动', content: <History ws={ws} recover={recover} /> },
-      { id: 'queue', label: '当前队列', content: <Queue ws={ws} /> },
-      { id: 'signins', label: '登录记录', content: <SigninHistory /> },
-    ]} />
+    <Tabs label="活动记录分类" initial={queue || !ws.web ? 'queue' : 'history'} items={items} />
   </section>;
 }

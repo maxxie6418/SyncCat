@@ -6,7 +6,7 @@ import { deviceStatus, displayTime, engineStatus, formatBytes, nativePathLabel }
 import type { ObservationRecord } from './model';
 import { ObservationHistory, observedPathLabel } from './ObservationHistory';
 import { peerName, Topology } from './Topology';
-import { Badge, Card, DisabledAction, Tabs, Tip } from './ui';
+import { Badge, Card, Tabs, Tip } from './ui';
 import type { Workspace } from './useWorkspace';
 import './network.css';
 
@@ -54,7 +54,7 @@ function ReadingsComparison({ ws, deviceId }: { ws: Workspace; deviceId?: string
   });
   return <>
     <div className="network-compare"><span className="muted">最近 24 小时内最近一页留存的分钟样本</span>
-      <button className="btn" type="button" disabled={busy} onClick={() => void query()}>{busy ? '读取中…' : '读取通道样本'}</button></div>
+      <button className="btn" type="button" disabled={!ws.connected || busy} onClick={() => void query()}>{busy ? '读取中…' : '读取通道样本'}</button></div>
     <NetworkTable columns={['通道', '平均速率', '分钟峰值', '直连样本占比', '样本数']}
       empty={error ? '无法读取通道观测' : records ? '当前范围暂无传输样本' : '读取当前范围的实际观测'} rows={groups} />
   </>;
@@ -135,10 +135,7 @@ export function NetworkView({ ws, samples, openExit }: {
               [...new Set(labels)].join(' / '), ws.web ? '出口未知' : <button className="text-btn" type="button" onClick={() => openExit(item.id)}>核对本机出口</button>,
               <time className="mono" dateTime={at}>{displayTime(at) || '—'}</time>] };
           })} /> },
-        { id: 'compare', label: '通道对比', content: ws.web ? <ReadingsComparison key={peer?.id} ws={ws} deviceId={peer?.id} /> : <>
-          <div className="network-compare"><span className="muted">需要同一对设备的两条通道样本</span><DisabledAction>内存测速</DisabledAction></div>
-          <NetworkTable columns={['通道', '平均速率', '峰值速率', '直连占比', '样本数']} empty="通道对比暂未接入" />
-        </> },
+        { id: 'compare', label: '通道对比', content: <ReadingsComparison key={peer?.id} ws={ws} deviceId={peer?.id} /> },
       ]} />
     </section>
   </div>;

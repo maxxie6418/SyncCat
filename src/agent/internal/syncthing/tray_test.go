@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-func TestTrayPauseOnlyResumesOwnedSpaces(t *testing.T) {
+func TestTransferPauseOnlyResumesOwnedSpaces(t *testing.T) {
 	binary := os.Getenv("SYNCCAT_TEST_ENGINE")
 	if binary == "" {
 		t.Skip("set SYNCCAT_TEST_ENGINE and SYNCCAT_TEST_ENGINE_VERSION to run the official engine integration")
@@ -44,10 +44,18 @@ func TestTrayPauseOnlyResumesOwnedSpaces(t *testing.T) {
 		}
 	}
 	set(manual, true)
-	for range 2 {
-		if err := manager.SetTrayPaused(ctx, true); err != nil {
+	bulk := func(paused bool) {
+		t.Helper()
+		result, err := manager.Action(ctx, Request{Action: "set_transfer_paused", Paused: &paused})
+		if err != nil {
 			t.Fatal(err)
 		}
+		if result.(Snapshot).TransferPaused != paused {
+			t.Fatalf("snapshot did not reflect transfer pause %t", paused)
+		}
+	}
+	for range 2 {
+		bulk(true)
 	}
 	set(override, false)
 	set(override, true)
@@ -56,7 +64,7 @@ func TestTrayPauseOnlyResumesOwnedSpaces(t *testing.T) {
 	}
 	waitReady(t, manager)
 	tray, err := manager.TrayState(ctx)
-	if err != nil || !tray.PausedByTray || len(tray.Spaces) != 3 {
+	if err != nil || !tray.TransferPaused || len(tray.Spaces) != 3 {
 		t.Fatalf("tray state after restart: %+v, error: %v", tray, err)
 	}
 	for _, space := range tray.Spaces {
@@ -65,12 +73,10 @@ func TestTrayPauseOnlyResumesOwnedSpaces(t *testing.T) {
 		}
 	}
 	for range 2 {
-		if err := manager.SetTrayPaused(ctx, false); err != nil {
-			t.Fatal(err)
-		}
+		bulk(false)
 	}
 	tray, err = manager.TrayState(ctx)
-	if err != nil || tray.PausedByTray || len(tray.Spaces) != 3 {
+	if err != nil || tray.TransferPaused || len(tray.Spaces) != 3 {
 		t.Fatalf("tray state after resume: %+v, error: %v", tray, err)
 	}
 	for _, space := range tray.Spaces {

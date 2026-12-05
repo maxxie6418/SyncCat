@@ -16,8 +16,13 @@
 .settings-facts dd { min-width: 0; text-align: end; overflow-wrap: anywhere; }
 .setting-copy { padding: 0; border: 0; background: transparent; text-align: end; overflow-wrap: anywhere; }
 .setting-copy:hover { color: var(--brand); }
-.about-update { display: grid; min-width: 0; gap: 2px; }
-.about-update-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.about-update { display: grid; min-width: 0; gap: 8px; }
+.about-update-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .about-update-actions > .btn { white-space: nowrap; }
 .about-update-start { min-width: 100px; }
-.about-update-message { display: block; min-height: 15px; text-align: end; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.about-update-message { overflow-wrap: anywhere; }
+.rate-limit-form fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
+.rate-limit-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(118px, 100%), 1fr)); gap: 8px; }
+.rate-limit-fields input { min-width: 0; }
+.rate-limit-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.device-rate-limits summary { cursor: pointer; margin-bottom: 8px; }

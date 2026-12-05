@@ -58,6 +58,31 @@ async fn snapshot(backend: State<'_, Backend>) -> CommandResult {
 }
 
 #[tauri::command]
+async fn set_transfer_paused(paused: bool, backend: State<'_, Backend>) -> CommandResult {
+    backend
+        .request(json!({"action":"set_transfer_paused","paused":paused}))
+        .await
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RateLimits {
+    max_send_kbps: u32,
+    max_recv_kbps: u32,
+}
+
+#[tauri::command]
+async fn transfer_limits(
+    device_id: Option<String>,
+    limits: Option<RateLimits>,
+    backend: State<'_, Backend>,
+) -> CommandResult {
+    backend
+        .request(json!({"action":"transfer_limits","deviceId":device_id,"limits":limits}))
+        .await
+}
+
+#[tauri::command]
 async fn tailnet_status(backend: State<'_, Backend>) -> CommandResult {
     backend.request(json!({"action":"tailnet_status"})).await
 }
@@ -324,6 +349,8 @@ fn main() {
         .manage(tray::Tray::default())
         .invoke_handler(tauri::generate_handler![
             snapshot,
+            set_transfer_paused,
+            transfer_limits,
             tailnet_status,
             tailnet_change,
             tailnet_logout,

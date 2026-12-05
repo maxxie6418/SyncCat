@@ -1,24 +1,13 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
-import type { Device } from '../model';
+import type { Device, RateLimits } from '../model';
 import { nativePathLabel } from '../model';
 import { Card } from '../ui';
+import { LimitsFields, readRates } from '../RateLimits';
 import { api } from './requests';
 import { consoleURL, errorMessage, ResultNotice, useConsoleQuery, verifyAdministrator } from './consoleState';
 
-type Limits = { maxSendKbps: number; maxRecvKbps: number };
-type Policy = Limits & { address: string };
-
-function LimitsFields({ current }: { current: Limits }) {
-  return <>
-    <label className="app-modal-field">上传上限（KiB/s）<input name="maxSendKbps" type="number" min="0" max="100000000" defaultValue={current.maxSendKbps} required /></label>
-    <label className="app-modal-field">下载上限（KiB/s）<input name="maxRecvKbps" type="number" min="0" max="100000000" defaultValue={current.maxRecvKbps} required /></label>
-  </>;
-}
-
-function rates(data: FormData) {
-  return { maxSendKbps: Number(data.get('maxSendKbps')), maxRecvKbps: Number(data.get('maxRecvKbps')) };
-}
+type Policy = RateLimits & { address: string };
 
 function CredentialForm({ action, children, label }: { action: (data: FormData) => Promise<void>; children: React.ReactNode; label: string }) {
   const [busy, setBusy] = useState(false);
@@ -51,11 +40,11 @@ function CredentialForm({ action, children, label }: { action: (data: FormData) 
 
 export function TransferSettings() {
   const url = consoleURL('settings/limits');
-  const limits = useConsoleQuery<Limits>(url);
+  const limits = useConsoleQuery<RateLimits>(url);
   return <Card title="全局传输限速" tip="输入 0 表示不限速。">
     <ResultNotice error={limits.error} pending={!limits.value} />
-    {limits.value && <CredentialForm label="保存限速" action={async data => { await api(url, rates(data)); limits.refresh(); }}>
-      <div className="console-form-grid"><LimitsFields current={limits.value} /></div>
+    {limits.value && <CredentialForm label="保存限速" action={async data => { await api(url, readRates(data)); limits.refresh(); }}>
+      <LimitsFields current={limits.value} />
     </CredentialForm>}
   </Card>;
 }
@@ -82,12 +71,12 @@ export function ServerPeerPolicy({ device, dismiss, refresh }: { device: Device;
       <p className="muted">实际路径 {observed || (device.connected ? '未知' : '未连接')}</p>
       <ResultNotice error={policy.error} pending={!policy.value} />
       {policy.value && <CredentialForm label="保存策略" action={async data => {
-      await api(url, { ...rates(data), address: String(data.get('address')).trim() });
+      await api(url, { ...readRates(data), address: String(data.get('address')).trim() });
       policy.refresh();
       await refresh();
       }}>
         <label className="app-modal-field">固定同步地址<input name="address" placeholder="留空使用自动发现" defaultValue={policy.value.address} /></label>
-        <div className="console-form-grid"><LimitsFields current={policy.value} /></div>
+        <LimitsFields current={policy.value} />
       </CredentialForm>}
     </div>
   </section>;

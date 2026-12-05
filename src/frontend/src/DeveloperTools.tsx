@@ -35,7 +35,7 @@ export function DeveloperTools({ ws }: { ws: Workspace }) {
 
   return <div className="developer-tools-view">
     <header className="page-header">
-      <div className="page-title-wrap"><h1>{ws.web ? 'AI 诊断中心' : '开发者工具'}</h1></div>
+      <div className="page-title-wrap"><h1>网络诊断</h1></div>
     </header>
     <Card title="深度网络诊断" action={session ? <RemainingTime key={session.expiresAt} expiresAt={session.expiresAt} /> : null}>
       <p className="muted">选择一台对端，采集连接、切换及本机进程资源数据。诊断最多运行 15 分钟，采样期间会增加后台开销。</p>

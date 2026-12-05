@@ -169,7 +169,7 @@ export function useWorkspace(web = false) {
       () => web ? webCommands.accept(id, deviceId, mode, directory) : desktop.accept(id, deviceId, mode), '已接受空间分享。', true),
     setSpaceMode: (id: string, mode: SyncMode) => run('正在更新同步模式', () => commands.setSpaceMode(id, mode), '同步模式已更新。', true),
     restart: () => run('正在启动引擎', commands.restart, '已重新读取引擎状态。'),
-    pauseSpaces: (paused: boolean) => run('正在更新空间状态', () => webCommands.pauseSpaces(paused), paused ? '已暂停所有空间。' : '已恢复所有空间。'),
+    pauseSpaces: (paused: boolean) => run('正在更新空间状态', () => commands.pauseSpaces(paused), paused ? '已暂停传输。' : '已恢复本次统一暂停的空间。'),
     open: (id: string) => run('正在打开目录', () => desktop.open(id), '已打开本地目录。'),
     scan: (id: string) => run('正在请求扫描', () => commands.scan(id), '已提交扫描请求。'),
     rename: (id: string, label: string) => run('正在修改空间名称', () => commands.rename(id, label), '空间名称已更新。', true),

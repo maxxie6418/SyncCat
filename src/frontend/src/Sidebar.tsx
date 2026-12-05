@@ -7,7 +7,7 @@ import type { Workspace } from './useWorkspace';
 
 export function Sidebar({ ws, page, navigate }: { ws: Workspace, page: Page, navigate: (page: Page) => void }) {
   const { snapshot } = ws;
-  const items = navigation.filter(item => ws.web ? item.id !== 'developer' : !('webOnly' in item) && (ws.connected || item.id !== 'developer'));
+  const items = navigation.filter(item => ws.web || !('webOnly' in item));
   const status = engineStatus(snapshot, ws.readError, ws.connected);
   const ready = snapshot?.engineState === 'ready';
   const problems = ready ? snapshot.spaces.filter(space => spaceStatus(space).tone === 'error').length : 0;

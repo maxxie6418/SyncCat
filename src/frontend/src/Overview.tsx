@@ -3,9 +3,9 @@ import type { ReactNode } from 'react';
 import { EngineActivity } from './EngineActivity';
 import type { useTrafficHistory } from './EngineActivity';
 import { overviewLayout } from './layout';
-import { engineStatus, engineUptime, formatBytes, spaceStatus } from './model';
+import { engineStatus, engineUptime, formatBytes, isQueuedSpace, spaceStatus } from './model';
 import type { Snapshot, Space } from './model';
-import { Badge, Card, DisabledAction, Icon, Tip } from './ui';
+import { Badge, Card, Icon, Tip } from './ui';
 import { Topology } from './Topology';
 import { Modal } from './Modal';
 import { usePairing } from './usePairing';
@@ -35,13 +35,9 @@ function IssueLink({ issues, open }: { issues: Space[], open: GoToSpace }) {
   </details>;
 }
 
-function Tasks({ spaces, open, title, showQueue }: { spaces: Space[] | null, open: GoToSpace, title: string, showQueue?: () => void }) {
-  const tasks = spaces?.filter(space => {
-    const status = spaceStatus(space);
-    return status.tone === 'error' || (!space.paused && ['active', 'warning'].includes(status.tone));
-  }) ?? [];
-  return <Card title={title} action={showQueue ? <button className="text-btn" onClick={showQueue}>查看全部<Icon name="next" /></button>
-    : <small className="mono">{spaces ? `${tasks.length} 项任务` : '待读取'}</small>}>
+function Tasks({ spaces, open, title, showQueue }: { spaces: Space[] | null, open: GoToSpace, title: string, showQueue: () => void }) {
+  const tasks = spaces?.filter(isQueuedSpace) ?? [];
+  return <Card title={title} action={<button className="text-btn" onClick={showQueue}>查看全部<Icon name="next" /></button>}>
     {tasks.length ? <div className="overview-tasks">{tasks.map(space => <button className="task-row" key={space.id} onClick={() => open(space.id)}>
       <span className={`indicator tone-${spaceStatus(space).tone}`} /><strong>{space.label || space.id}</strong><Badge status={spaceStatus(space)} />
     </button>)}</div> : <div className="activity-empty"><span>{spaces ? '暂无活动任务' : '等待读取任务状态'}</span></div>}
@@ -97,12 +93,13 @@ function PendingNotices({ snapshot, open, showPairing }: { snapshot: Snapshot | 
 }
 
 export function Overview({ ws, open, samples, createSpace, showPairing, showQueue }: {
-  ws: Workspace; open: GoToSpace; samples: ReturnType<typeof useTrafficHistory>; createSpace: () => void; showPairing: () => void; showQueue?: () => void;
+  ws: Workspace; open: GoToSpace; samples: ReturnType<typeof useTrafficHistory>; createSpace: () => void; showPairing: () => void; showQueue: () => void;
 }) {
   const { snapshot, pending } = ws;
   const ready = snapshot?.engineState === 'ready';
   const spaces = ready ? snapshot.spaces : null;
-  const allPaused = !!spaces?.length && spaces.every(space => space.paused);
+  const paused = Boolean(snapshot?.transferPaused);
+  const pauseLabel = paused ? '恢复传输' : '暂停传输';
   const status = engineStatus(snapshot, ws.readError, ws.connected);
   const issues = spaces?.filter(space => spaceStatus(space).tone === 'error') ?? [];
   const emptyText = spaces ? (ws.web ? '尚无同步空间 · 点击「新建空间」' : '尚无同步空间 · 点击「新建空间」选择本地目录') : !ws.connected
@@ -135,9 +132,10 @@ export function Overview({ ws, open, samples, createSpace, showPairing, showQueu
     <header className="page-header"><div className="page-title-wrap"><h1>总概览</h1><Tip text="查看本机引擎、空间任务和最近一次读取的状态。" /></div>
       <div className="page-actions">
         <button className="icon-btn" aria-label="刷新" title="刷新节点状态" disabled={!ws.connected || Boolean(pending)} onClick={() => void ws.refresh()}><Icon name="refresh" /></button>
-        {ws.web ? <button className="icon-btn" type="button" title={allPaused ? '恢复所有空间' : '暂停所有空间'}
-          aria-label={allPaused ? '恢复所有空间' : '暂停所有空间'} disabled={!spaces?.length || Boolean(pending)} onClick={() => void ws.pauseSpaces(!allPaused)}>
-          <Icon name={allPaused ? 'play' : 'pause'} /></button> : <DisabledAction label="暂停传输"><Icon name="pause" /></DisabledAction>}
+        <button className="icon-btn" type="button" title={pauseLabel} aria-label={pauseLabel}
+          disabled={!ready || Boolean(pending) || (!paused && !spaces?.some(space => !space.paused))} onClick={() => void ws.pauseSpaces(!paused)}>
+          <Icon name={paused ? 'play' : 'pause'} />
+        </button>
         <button className="icon-btn primary" aria-label="新建空间" title="新建空间" disabled={!ready || Boolean(pending)} onClick={createSpace}><Icon name="plus" /></button>
         <PendingNotices snapshot={snapshot} open={open} showPairing={showPairing} />
       </div>

@@ -184,7 +184,7 @@ pub async fn tray_action(
         TrayAction::Pause { paused } => {
             return app
                 .state::<Backend>()
-                .request(json!({"action":"tray_pause","paused":paused}))
+                .request(json!({"action":"set_transfer_paused","paused":paused}))
                 .await;
         }
         TrayAction::Quit => app.exit(0),

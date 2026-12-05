@@ -21,20 +21,28 @@ type PeerPolicy struct {
 	RateLimits
 }
 
-func (m *Manager) ServiceLimits(ctx context.Context, update *RateLimits) (RateLimits, error) {
+func (m *Manager) TransferLimits(ctx context.Context, device string, update *RateLimits) (RateLimits, error) {
 	var rates RateLimits
 	if state, _ := m.status(ctx); state != "ready" {
 		return rates, errUnavailable
+	}
+	endpoint := "config/options"
+	if device != "" {
+		id, err := m.DeviceID(device)
+		if err != nil {
+			return rates, err
+		}
+		endpoint = "config/devices/" + url.PathEscape(id)
 	}
 	if update != nil {
 		if !update.valid() {
 			return rates, errors.New("请输入有效的收发限速。")
 		}
-		if err := m.rest(ctx, "PATCH", "config/options", update, nil); err != nil {
+		if err := m.rest(ctx, "PATCH", endpoint, update, nil); err != nil {
 			return rates, err
 		}
 	}
-	err := m.rest(ctx, "GET", "config/options", nil, &rates)
+	err := m.rest(ctx, "GET", endpoint, nil, &rates)
 	return rates, err
 }
 

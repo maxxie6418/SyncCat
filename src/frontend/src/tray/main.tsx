@@ -11,7 +11,7 @@ import '../tokens.css';
 import './tray.css';
 
 interface Transfer { space: string; path: string; at: string }
-interface TrayState extends Snapshot { pausedByTray: boolean; residentMemoryBytes?: number; recent: Transfer[] }
+interface TrayState extends Snapshot { residentMemoryBytes?: number; recent: Transfer[] }
 type Action = { action: 'dismiss' | 'quit' } | { action: 'open'; space?: string } | { action: 'pause'; paused: boolean };
 type Confirmation = 'restart' | 'quit';
 
@@ -84,7 +84,7 @@ function TrayMenu() {
   const rates = trafficRates(snapshot, samples, undefined, range);
   const latest = rates.at(-1);
   const ready = snapshot?.engineState === 'ready' && !readError;
-  const paused = Boolean(snapshot?.pausedByTray);
+  const paused = Boolean(snapshot?.transferPaused);
   const spaces = snapshot?.spaces ?? [];
   const canPause = spaces.some(space => !space.paused);
   const status = operation === '重启中' ? { label: operation, tone: 'active' as const }

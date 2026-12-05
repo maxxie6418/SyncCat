@@ -13,6 +13,7 @@ import (
 
 type nodeUpdateStatus struct {
 	Supported  bool   `json:"supported"`
+	Available  bool   `json:"available"`
 	Phase      string `json:"phase"`
 	Version    string `json:"version"`
 	Downloaded int64  `json:"downloaded"`
@@ -47,6 +48,7 @@ func (a *webAdmin) registerNodeUpdate(mux *http.ServeMux, socket string) {
 			return nodeUpdateStatus{}, errors.New("无法读取宿主机更新状态")
 		}
 		result.Supported = true
+		result.Available = true
 		return result, nil
 	}
 	mux.HandleFunc("GET /api/console/update", func(w http.ResponseWriter, r *http.Request) {

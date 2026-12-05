@@ -85,6 +85,7 @@ export interface Snapshot {
   observedAt: string;
   error: string;
   spaces: Space[];
+  transferPaused?: boolean;
   devices?: Device[] | null;
   pendingDevices?: PendingDevice[] | null;
   pairingClosesAt?: number;
@@ -167,6 +168,11 @@ export interface DeviceNetwork {
   peers: { id: string; name: string; address: string; online: boolean }[];
 }
 
+export interface RateLimits {
+  maxSendKbps: number;
+  maxRecvKbps: number;
+}
+
 export type Tone = 'neutral' | 'good' | 'active' | 'warning' | 'error';
 export interface Status {
   label: string;
@@ -229,6 +235,11 @@ export function spaceStatus(space: Space): Status {
   if (space.issue) return { label: '空间异常', tone: 'error' };
   if (space.paused) return { label: '已暂停', tone: 'warning' };
   return folderStates[space.state] ?? { label: space.state || '状态未知', tone: 'neutral' };
+}
+
+export function isQueuedSpace(space: Space) {
+  const { tone } = spaceStatus(space);
+  return tone === 'active' || tone === 'warning' || tone === 'error';
 }
 
 const sizeNumber = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 1 });

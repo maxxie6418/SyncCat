@@ -350,6 +350,14 @@ func (m *Manager) Action(ctx context.Context, req Request) (any, error) {
 		return m.observeExit(ctx, req.DeviceID)
 	}
 	switch action {
+	case "set_transfer_paused":
+		if req.Paused == nil {
+			return nil, errors.New("缺少暂停状态。")
+		}
+		if err := m.setTransferPaused(ctx, *req.Paused); err != nil {
+			return nil, err
+		}
+		return m.Snapshot(ctx), nil
 	case "open_pairing":
 		if !m.pairingOpen() {
 			m.pairingUntil = time.Now().Add(pairingDuration)
@@ -393,8 +401,8 @@ func (m *Manager) Action(ctx context.Context, req Request) (any, error) {
 			return nil, errMarkerPending
 		}
 		err = m.rest(ctx, "PATCH", "config/folders/"+url.PathEscape(id), map[string]bool{"paused": *req.Paused}, nil)
-		if err == nil && m.spaceRoot == "" {
-			err = m.forgetTrayPause(id)
+		if err == nil {
+			err = m.forgetTransferPause(id)
 		}
 	case "set_space_mode":
 		err = m.setSpaceMode(ctx, space, req.Mode)
@@ -412,9 +420,7 @@ func (m *Manager) Action(ctx context.Context, req Request) (any, error) {
 		if err == nil {
 			delete(m.scans, id)
 			delete(m.markerReviews, id)
-			if m.spaceRoot == "" {
-				err = m.forgetTrayPause(id)
-			}
+			err = m.forgetTransferPause(id)
 		}
 	case "scan":
 		if space.Paused {
