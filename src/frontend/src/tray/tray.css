@@ -1,0 +1,77 @@
+:root { background: var(--bg-card); color: var(--text-primary); font: 12px var(--font-sans); }
+*, *::before, *::after { box-sizing: border-box; }
+body, p, dl, dd { margin: 0; }
+button { font: inherit; color: inherit; cursor: pointer; }
+button:disabled { opacity: .55; cursor: default; }
+button:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
+.icon { width: 13px; height: 13px; flex: none; }
+.tray-panel { display: flex; flex-direction: column; height: 100dvh; border: 1px solid var(--border-strong); overflow: hidden; }
+.tray-panel:focus { outline: none; }
+.tray-header { display: flex; gap: 8px; align-items: center; padding: 10px; min-height: 54px; border-bottom: 1px solid var(--border); }
+.tray-brand, .tray-dismiss, .tray-directory { display: grid; place-items: center; padding: 0; border: 0; border-radius: var(--radius-sm); background: transparent; }
+.tray-brand:hover, .tray-dismiss:hover, .tray-directory:hover { background: var(--bg-hover); }
+.tray-brand { width: 32px; height: 32px; flex: none; }
+.tray-brand img { width: 28px; height: 28px; }
+:root[data-theme='dark'] .tray-brand img { filter: brightness(0) invert(.92); }
+.tray-dismiss { width: 22px; height: 22px; color: var(--text-secondary); font-size: 19px; }
+.tray-heading { flex: 1; min-width: 0; }
+.tray-heading strong { display: block; font-size: 14px; }
+.tray-heading small { font: 10px var(--font-mono); color: var(--text-muted); }
+.tray-heading > span { display: block; margin-top: 2px; color: var(--text-muted); font-size: 10px; }
+.badge { display: inline-flex; align-items: center; gap: 4px; padding: 2px 5px; border-radius: 10px; background: var(--bg-subtle); color: var(--text-secondary); font-size: 10px; white-space: nowrap; }
+.badge i { width: 5px; height: 5px; background: currentColor; border-radius: 100%; }
+.badge.tone-good { background: var(--green-soft); color: var(--green); }
+.badge.tone-active { background: var(--brand-soft); color: var(--brand); }
+.badge.tone-warning { background: var(--amber-soft); color: var(--amber); }
+.badge.tone-error { background: var(--red-soft); color: var(--red); }
+.tray-queue-title { display: flex; justify-content: space-between; align-items: center; gap: 6px; padding: 10px 11px 5px; }
+.tray-queue-title small { color: var(--text-muted); }
+.tray-queue-stage { position: relative; flex: 1; min-height: 0; }
+.tray-queue { position: absolute; inset: 0 4px; margin: 0; padding: 0; list-style: none; overflow-y: auto; }
+.tray-queue::-webkit-scrollbar { width: 8px; }
+.tray-queue::-webkit-scrollbar-thumb { background: var(--border-strong); background-clip: padding-box; border: 3px solid transparent; border-radius: 8px; }
+.tray-queue::-webkit-scrollbar-thumb:hover { border-width: 2px; }
+.tray-queue-stage.has-trend .tray-queue { padding-bottom: 104px; scroll-padding-bottom: 104px; }
+.tray-row { display: flex; align-items: center; gap: 3px; padding: 1px 4px; }
+.tray-row + .tray-row { border-top: 1px solid var(--border); }
+.tray-task { display: flex; flex: 1; gap: 6px; align-items: center; min-width: 0; padding: 6px 4px; border: none; border-radius: var(--radius-sm); background: transparent; text-align: left; }
+.tray-task:hover { background: var(--bg-hover); }
+.tray-task > span:first-of-type { flex: 1; min-width: 0; }
+.tray-task strong, .tray-task small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tray-task small { color: var(--text-muted); margin-top: 2px; }
+.tray-task .icon { color: var(--text-muted); }
+.tray-task-status { text-align: right; }
+.tray-directory { width: 26px; height: 26px; color: var(--text-secondary); flex: none; }
+.tray-empty { text-align: center; padding: 16px 8px; color: var(--text-muted); }
+.tray-trend { position: absolute; inset: auto 0 0; padding: 6px 10px 4px; border-top: 1px solid var(--border-strong); background: var(--bg-sidebar); }
+.tray-trend header { display: flex; justify-content: space-between; align-items: center; }
+.tray-trend small { color: var(--text-muted); }
+.tray-trend svg { display: block; width: 100%; height: 75px; overflow: visible; }
+.tray-trend polyline, .tray-trend path { fill: none; stroke-width: 1.5; }
+.tray-trend text { font-size: 9px; fill: var(--text-muted); }
+.trend-grid { stroke: var(--border-strong); stroke-dasharray: 3 3; }
+.metric-incoming { --series: var(--green); }
+.metric-outgoing { --series: var(--brand); }
+.metric-memory { --series: var(--purple); }
+.tray-trend polyline { stroke: var(--series); stroke-linecap: round; stroke-linejoin: round; }
+.tray-footer { padding: 8px 10px; border-top: 1px solid var(--border); background: var(--bg-sidebar); }
+.tray-metrics, .tray-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; margin-bottom: 7px; }
+.tray-metrics button { display: grid; justify-items: start; min-width: 0; gap: 3px; padding: 3px 4px; border: 1px solid transparent; border-radius: var(--radius-sm); background: transparent; }
+.tray-metrics button:hover { background: var(--bg-hover); border-color: var(--border-strong); }
+.tray-metrics small { font-size: 10px; color: var(--text-muted); }
+.tray-metrics small::after { display: inline-block; width: 4px; height: 4px; margin: 0 0 1px 5px; border: solid currentColor; border-width: 1px 1px 0 0; transform: rotate(-45deg); content: ''; }
+.tray-metrics button[aria-expanded='true'] small::after { transform: rotate(135deg); }
+.tray-metrics b { color: var(--series); font: 600 10px var(--font-mono); white-space: nowrap; }
+.tray-actions button, .tray-quit, .tray-confirm button { display: inline-flex; align-items: center; justify-content: center; gap: 3px; min-height: 26px; padding: 3px 5px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--bg-card); font-size: 11px; white-space: nowrap; }
+.tray-actions button:hover:enabled, .tray-quit:hover:enabled, .tray-confirm button:hover { background: var(--bg-hover); }
+.tray-actions .primary, .tray-confirm .primary { background: var(--brand); border-color: var(--brand); color: white; }
+.tray-actions .primary:hover:enabled, .tray-confirm .primary:hover { background: color-mix(in srgb, var(--brand), black 12%); }
+.tray-confirm { min-height: 91px; display: grid; align-content: center; gap: 5px; }
+.tray-confirm p { font-size: 11px; color: var(--text-secondary); }
+.tray-confirm div { display: flex; justify-content: end; gap: 5px; }
+.tray-error { color: var(--red); font-size: 11px; padding-bottom: 6px; overflow-wrap: anywhere; max-height: 60px; overflow-y: auto; }
+.tray-about { padding: 16px; overflow: auto; }
+.tray-about p { margin-bottom: 14px; color: var(--text-secondary); }
+.tray-about dl > div { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; padding: 9px 0; border-top: 1px solid var(--border); }
+.tray-about dt { color: var(--text-muted); flex: none; }
+.tray-about dd { overflow-wrap: anywhere; text-align: right; }

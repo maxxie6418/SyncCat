@@ -27,6 +27,7 @@ export const desktop = {
   peer: (request: PeerRequest) => invoke<Snapshot>('peer_action', { request }),
   linkInvite: <T>(request: LinkInviteRequest) => invoke<T>('link_invite', { request }),
   takeInviteLink: () => invoke<string | null>('take_invite_link'),
+  takeTrayDestination: () => invoke<string | null>('take_tray_destination'),
   deviceNetwork: (request: DeviceNetworkRequest) => invoke<DeviceNetwork>('peer_action', { request }),
   inspectExit: (deviceId: string) => invoke<ExitObservation>('peer_action', { request: { action: 'inspect_exit', deviceId } }),
   observationQuery: (query: ObservationQuery) => invoke<ObservationPage>('observation_query', { query }),

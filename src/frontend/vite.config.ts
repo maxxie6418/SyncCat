@@ -6,5 +6,5 @@ export default defineConfig(({ mode }) => ({
   server: { host: '127.0.0.1', port: 1420, strictPort: true },
   build: mode === 'web'
     ? { outDir: 'dist-web', assetsInlineLimit: 0, rollupOptions: { input: 'web.html' } }
-    : undefined,
+    : { rollupOptions: { input: ['index.html', 'tray.html'] } },
 }));

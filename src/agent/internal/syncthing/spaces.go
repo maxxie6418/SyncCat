@@ -393,6 +393,9 @@ func (m *Manager) Action(ctx context.Context, req Request) (any, error) {
 			return nil, errMarkerPending
 		}
 		err = m.rest(ctx, "PATCH", "config/folders/"+url.PathEscape(id), map[string]bool{"paused": *req.Paused}, nil)
+		if err == nil && m.spaceRoot == "" {
+			err = m.forgetTrayPause(id)
+		}
 	case "set_space_mode":
 		err = m.setSpaceMode(ctx, space, req.Mode)
 	case "rename_space":
@@ -409,6 +412,9 @@ func (m *Manager) Action(ctx context.Context, req Request) (any, error) {
 		if err == nil {
 			delete(m.scans, id)
 			delete(m.markerReviews, id)
+			if m.spaceRoot == "" {
+				err = m.forgetTrayPause(id)
+			}
 		}
 	case "scan":
 		if space.Paused {

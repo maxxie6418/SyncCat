@@ -201,6 +201,17 @@ export function engineStatus(snapshot: Snapshot | null, readError: string, deskt
   }
 }
 
+export function engineUptime(snapshot: Snapshot | null) {
+  if (!snapshot?.engineStartedAt || !snapshot.observedAt) return '待读取';
+  const elapsed = Date.parse(snapshot.observedAt) - Date.parse(snapshot.engineStartedAt);
+  if (!Number.isFinite(elapsed) || elapsed < 0) return '待读取';
+  const minutes = Math.floor(elapsed / 60_000);
+  if (!minutes) return '不足 1 分钟';
+  if (minutes < 60) return `${minutes} 分钟`;
+  const hours = Math.floor(minutes / 60);
+  return hours < 24 ? `${hours} 小时 ${minutes % 60} 分` : `${Math.floor(hours / 24)} 天 ${hours % 24} 小时`;
+}
+
 const folderStates: Record<string, Status> = {
   idle: { label: '空闲', tone: 'good' },
   scanning: { label: '扫描中', tone: 'active' },

@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import { EngineActivity } from './EngineActivity';
 import type { useTrafficHistory } from './EngineActivity';
 import { overviewLayout } from './layout';
-import { engineStatus, formatBytes, spaceStatus } from './model';
+import { engineStatus, engineUptime, formatBytes, spaceStatus } from './model';
 import type { Snapshot, Space } from './model';
 import { Badge, Card, DisabledAction, Icon, Tip } from './ui';
 import { Topology } from './Topology';
@@ -13,17 +13,6 @@ import type { Workspace } from './useWorkspace';
 import './overview.css';
 
 type GoToSpace = (id?: string, invites?: boolean) => void;
-
-function engineUptime(snapshot: Snapshot | null) {
-  if (!snapshot?.engineStartedAt || !snapshot.observedAt) return '待读取';
-  const elapsed = Date.parse(snapshot.observedAt) - Date.parse(snapshot.engineStartedAt);
-  if (!Number.isFinite(elapsed) || elapsed < 0) return '待读取';
-  const minutes = Math.floor(elapsed / 60_000);
-  if (!minutes) return '不足 1 分钟';
-  if (minutes < 60) return `${minutes} 分钟`;
-  const hours = Math.floor(minutes / 60);
-  return hours < 24 ? `${hours} 小时 ${minutes % 60} 分` : `${Math.floor(hours / 24)} 天 ${hours % 24} 小时`;
-}
 
 function Metric({ title, badge, children, detail }: { title: string, badge?: ReactNode, children: ReactNode, detail: ReactNode }) {
   return <section className="card metric">

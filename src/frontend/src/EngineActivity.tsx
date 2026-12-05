@@ -5,11 +5,11 @@ import { Card } from './ui';
 
 interface Counter { received: number; sent: number }
 interface PeerCounter extends Counter { connections: string }
-interface Sample extends Counter { engine: string; time: number; peers: Record<string, PeerCounter>; cpuMillis?: number }
+interface Sample extends Counter { engine: string; time: number; peers: Record<string, PeerCounter>; cpuMillis?: number; memory?: number }
 interface Rate { time: number; incoming: number; outgoing: number }
 const memoryScaleBytes = 256_000_000;
 
-export function useTrafficHistory(snapshot: Snapshot | null) {
+export function useTrafficHistory(snapshot: Snapshot | null, residentMemory?: number) {
   const [samples, setSamples] = useState<Sample[]>([]);
   useEffect(() => {
     const traffic = snapshot?.traffic;
@@ -26,7 +26,8 @@ export function useTrafficHistory(snapshot: Snapshot | null) {
       }]] : [];
     }) ?? []);
     const sample = { engine: `${snapshot.deviceId}/${snapshot.engineStartedAt ?? ''}`, time: Date.parse(traffic.at),
-      received: traffic.inBytesTotal, sent: traffic.outBytesTotal, peers, cpuMillis: snapshot.engineUsage?.cpuMillis };
+      received: traffic.inBytesTotal, sent: traffic.outBytesTotal, peers, cpuMillis: snapshot.engineUsage?.cpuMillis,
+      memory: residentMemory };
     if (!Number.isFinite(sample.time)) return;
     setSamples(previous => {
       const last = previous.at(-1);
@@ -34,7 +35,7 @@ export function useTrafficHistory(snapshot: Snapshot | null) {
       if (sample.time === last.time) return previous;
       return [...previous.slice(-24), sample];
     });
-  }, [snapshot]);
+  }, [snapshot, residentMemory]);
   return samples;
 }
 

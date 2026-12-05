@@ -26,6 +26,7 @@ export function App({ web = false, toolbar, initialInvite }: { web?: boolean; to
   const [invite, setInvite] = useState<string | null>(initialInvite ?? null);
   const [inviteRevision, setInviteRevision] = useState(0);
   const [selected, setSelected] = useState<string | null>(null);
+  const [trayNavigation, setTrayNavigation] = useState(0);
   const [destination, setDestination] = useState<{ invites?: boolean; create?: boolean; pairing?: boolean; exitDevice?: string; queue?: boolean }>({});
   const [theme, setTheme] = useState<Theme>(() => {
     try {
@@ -53,6 +54,26 @@ export function App({ web = false, toolbar, initialInvite }: { web?: boolean; to
     }
     const listening = listen('invite-open', () => void takeLink());
     void listening.then(takeLink, takeLink);
+    return () => {
+      active = false;
+      void listening.then(unlisten => unlisten(), () => {});
+    };
+  }, [desktopConnected, web]);
+
+  useEffect(() => {
+    if (web || !desktopConnected) return;
+    let active = true;
+    async function takeSpace() {
+      const id = await desktop.takeTrayDestination();
+      if (!active || !id) return;
+      setSelected(id);
+      setTrayNavigation(current => current + 1);
+      setDestination({});
+      setPage('spaces');
+    }
+    const read = () => void takeSpace().catch(() => {});
+    const listening = listen('tray-open-space', read);
+    void listening.then(read, read);
     return () => {
       active = false;
       void listening.then(unlisten => unlisten(), () => {});
@@ -92,7 +113,7 @@ export function App({ web = false, toolbar, initialInvite }: { web?: boolean; to
     overview: <Overview ws={data} open={showSpaces} createSpace={() => { setDestination({ create: true }); setPage('spaces'); }}
       showPairing={() => showDevices({ pairing: true })} samples={samples}
       showQueue={web ? () => { setDestination({ queue: true }); setPage('activity'); } : undefined} />,
-    spaces: <SpacesView ws={data} selectedId={selected} onSelect={setSelected} focusInvitations={destination.invites} startCreating={destination.create}
+    spaces: <SpacesView key={trayNavigation} ws={data} selectedId={selected} onSelect={setSelected} focusInvitations={destination.invites} startCreating={destination.create}
       onJoinLink={() => { setInvite(''); setInviteRevision(current => current + 1); }}
       openBrowser={id => { setSelected(id); navigate('browser'); }} />,
     network: <NetworkView ws={data} samples={samples} openExit={id => showDevices({ exitDevice: id })} />,

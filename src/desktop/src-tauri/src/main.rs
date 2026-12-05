@@ -2,6 +2,7 @@
 
 mod observation;
 mod sidecar;
+mod tray;
 mod update;
 mod update_credentials;
 
@@ -10,8 +11,6 @@ use serde_json::{json, Value};
 use sidecar::Backend;
 use std::{path::PathBuf, sync::Mutex};
 use tauri::{
-    menu::{Menu, MenuItem},
-    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     AppHandle, Emitter, Manager, RunEvent, State, WebviewWindow, WebviewWindowBuilder,
 };
 #[cfg(windows)]
@@ -322,6 +321,7 @@ fn main() {
         .plugin(tauri_plugin_deep_link::init())
         .manage(Mutex::new(()))
         .manage(InviteLink::default())
+        .manage(tray::Tray::default())
         .invoke_handler(tauri::generate_handler![
             snapshot,
             tailnet_status,
@@ -343,6 +343,9 @@ fn main() {
             scan,
             open_space,
             restart_engine,
+            tray::tray_state,
+            tray::tray_action,
+            tray::take_tray_destination,
             autostart_status,
             set_autostart,
             update::update_status,
@@ -368,32 +371,7 @@ fn main() {
                 open_invite_links(&link_window, event.urls());
                 reopen_window(&link_window);
             });
-            let show = MenuItem::with_id(app, "open", "打开 SyncCat", true, None::<&str>)?;
-            let quit = MenuItem::with_id(app, "exit", "退出 SyncCat", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&show, &quit])?;
-            TrayIconBuilder::with_id("synccat")
-                .icon(app.default_window_icon().ok_or("缺少应用图标")?.clone())
-                .tooltip("SyncCat")
-                .menu(&menu)
-                .show_menu_on_left_click(false)
-                .on_menu_event(|app, event| match event.id.as_ref() {
-                    "open" => reopen_window(app),
-                    "exit" => app.exit(0),
-                    _ => {}
-                })
-                .on_tray_icon_event(|tray, event| {
-                    if matches!(
-                        event,
-                        TrayIconEvent::Click {
-                            button: MouseButton::Left,
-                            button_state: MouseButtonState::Up,
-                            ..
-                        }
-                    ) {
-                        reopen_window(tray.app_handle());
-                    }
-                })
-                .build(app)?;
+            tray::install(app.handle())?;
             if !std::env::args_os().any(|arg| arg == START_IN_TRAY) {
                 WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?.build()?;
             }
