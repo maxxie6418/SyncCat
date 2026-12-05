@@ -2,17 +2,21 @@ import { Fragment, useEffect, useRef, useState } from 'react';
 import { navigation } from './layout';
 import type { Page } from './layout';
 import { engineStatus, spaceStatus } from './model';
-import { Badge } from './ui';
+import { Badge, Icon } from './ui';
 import type { Workspace } from './useWorkspace';
 
 export function Sidebar({ ws, page, navigate }: { ws: Workspace, page: Page, navigate: (page: Page) => void }) {
   const { snapshot } = ws;
   const items = navigation.filter(item => ws.web || !('webOnly' in item));
+  const currentTitle = items.find(item => item.id === page)?.title;
   const status = engineStatus(snapshot, ws.readError, ws.connected);
   const ready = snapshot?.engineState === 'ready';
   const problems = ready ? snapshot.spaces.filter(space => spaceStatus(space).tone === 'error').length : 0;
   const navStatus = problems ? { tone: 'error' as const, label: `${problems} 异常` } : { ...status, label: ready ? '正常' : status.label };
+  const [menuOpen, setMenuOpen] = useState(false);
   const [expanded, setExpanded] = useState(false);
+  const sidebar = useRef<HTMLElement>(null);
+  const menuButton = useRef<HTMLButtonElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
@@ -53,15 +57,46 @@ export function Sidebar({ ws, page, navigate }: { ws: Workspace, page: Page, nav
     const fields = name ? [{ label: '设备名称', value: name }, ...info] : info;
     void ws.copyValue(fields.map(field => field.label + '：' + field.value).join('\n'), '本机身份信息');
   }
-  return <aside className="sidebar">
-    <nav aria-label="主导航"><div className="nav-list">{items.map((item, index) => <Fragment key={item.id}>
+  function closeMenu() {
+    setMenuOpen(false);
+    menuButton.current?.focus();
+  }
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    function outside(event: Event) {
+      if (event.target instanceof Node && !sidebar.current?.contains(event.target)) setMenuOpen(false);
+    }
+    document.addEventListener('pointerdown', outside);
+    document.addEventListener('focusin', outside);
+    return () => {
+      document.removeEventListener('pointerdown', outside);
+      document.removeEventListener('focusin', outside);
+    };
+  }, [menuOpen]);
+
+  return <aside className="sidebar" ref={sidebar} onKeyDown={event => {
+    if (event.key === 'Escape' && menuOpen) closeMenu();
+  }}>
+    {ws.web ? <button type="button" className="mobile-nav-toggle btn" ref={menuButton}
+      aria-label={`页面导航，当前页面：${currentTitle}`}
+      aria-expanded={menuOpen} aria-controls="primary-navigation" onClick={() => setMenuOpen(open => !open)}>
+      <span>{currentTitle}</span><Icon name="next" />
+    </button> : null}
+    <nav id="primary-navigation" aria-label="主导航" data-open={menuOpen}><div className="nav-list">{items.map((item, index) => <Fragment key={item.id}>
       {item.group !== items[index - 1]?.group ? <div className="nav-label">{item.group}</div> : null}
-      <button type="button" aria-current={page === item.id ? 'page' : undefined} className="nav-item" onClick={() => navigate(item.id)}>
+      <button type="button" aria-current={page === item.id ? 'page' : undefined} className="nav-item" onClick={() => {
+        if (menuOpen) closeMenu();
+        navigate(item.id);
+      }}>
         <span>{item.title}</span>{item.id === 'overview' ? <Badge status={navStatus} /> : null}
       </button>
     </Fragment>)}</div></nav>
     <button type="button" className="identity" ref={trigger} aria-label="本机身份详情" aria-haspopup="dialog"
-      aria-controls={expanded ? 'identity-popover' : undefined} aria-expanded={expanded} disabled={!available} onClick={() => setExpanded(value => !value)}>
+      aria-controls={expanded ? 'identity-popover' : undefined} aria-expanded={expanded} disabled={!available} onClick={() => {
+        setMenuOpen(false);
+        setExpanded(value => !value);
+      }}>
       <span className="identity-row"><span className="node-name"><i className={`indicator tone-${status.tone}`} />{snapshot?.deviceName || '本机节点'}</span>
         <Badge status={{ ...status, label: ready ? '在线' : status.label }} /></span>
       <span className="identity-row"><span className="node-id mono">{snapshot?.deviceId?.split('-')[0] || '身份待读取'}</span>

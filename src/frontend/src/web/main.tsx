@@ -122,7 +122,7 @@ function InviteLanding({ code, leave }: { code: string; leave: () => void }) {
 
   return <main className="web-gate">
     <header><div className="brand"><img alt="" src={logo} /><span>SyncCat</span></div></header>
-    <section>
+    <section className="card">
       <h1>加入同步空间</h1>
       <p><a className="btn primary" href={appInviteLink(code)}>打开桌面 SyncCat</a></p>
       <form onSubmit={openDocker}>
