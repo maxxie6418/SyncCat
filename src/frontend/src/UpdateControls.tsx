@@ -5,7 +5,7 @@ import { Modal } from './Modal';
 import { UpdateCredentialDialog } from './UpdateCredentialDialog';
 import { api } from './web/requests';
 
-type Phase = 'idle' | 'checking' | 'current' | 'downloading' | 'waiting' | 'installing' | 'complete';
+type Phase = 'idle' | 'checking' | 'current' | 'available' | 'downloading' | 'waiting' | 'installing' | 'complete';
 
 interface UpdateStatus {
   supported: boolean;
@@ -59,14 +59,15 @@ export function UpdateControls({ web = false }: { web?: boolean }) {
     };
   }, [active, phase, statusRefresh, web]);
 
-  async function start(password?: FormDataEntryValue | null) {
+  async function start(action: 'check' | 'install', password?: FormDataEntryValue | null) {
     const request = ++revision.current;
     setStarting(true);
     setProblem('');
     setCredentialNotice('');
     try {
-      const result = web ? await api<UpdateStatus>('/api/console/update', { password })
-        : await invoke<UpdateStatus>('update_start');
+      const result = !web ? await invoke<UpdateStatus>('update_start') : action === 'check'
+        ? await api<UpdateStatus>('/api/console/update/check', {})
+        : await api<UpdateStatus>('/api/console/update', { password });
       if (request === revision.current) {
         setStatus(result);
         setConfirming(false);
@@ -82,7 +83,7 @@ export function UpdateControls({ web = false }: { web?: boolean }) {
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!starting) void start(new FormData(event.currentTarget).get('password'));
+    if (!starting) void start('install', new FormData(event.currentTarget).get('password'));
   }
 
   function credentialChanged(message: string) {
@@ -105,21 +106,22 @@ export function UpdateControls({ web = false }: { web?: boolean }) {
     : phase === 'installing' ? '正在更新'
     : '检查并更新';
   const result = phase === 'current' ? '已是最新版本'
+    : phase === 'available' && status ? '发现新版 ' + status.version
     : phase === 'complete' && status ? '已更新至 ' + status.version
     : active ? status?.version : '';
   const message = usable ? ((!confirming && problem) || status.error || credentialNotice || result) : unavailable;
   return <div className="about-update">
     {message ? <small className="about-update-message" role="status">{message}</small> : null}
     <div className="about-update-actions">
-      <button type="button" className="btn primary about-update-start" disabled={starting || active || !usable}
-        onClick={() => {
-          if (web) {
-            setProblem('');
-            setConfirming(true);
-          } else {
-            void start();
-          }
-        }}>{button}</button>
+      {web ? <>
+        <button type="button" className="btn primary about-update-start" disabled={starting || active || !usable}
+          onClick={() => void start('check')}>{phase === 'checking' ? '正在检查' : '检查更新'}</button>
+        <button type="button" className="btn" disabled={starting || !usable || phase !== 'available'}
+          onClick={() => { setProblem(''); setConfirming(true); }}>
+          {phase === 'downloading' || phase === 'waiting' || phase === 'installing' ? button : '安装更新'}
+        </button>
+      </> : <button type="button" className="btn primary about-update-start" disabled={starting || active || !usable}
+        onClick={() => void start('install')}>{button}</button>}
       {!web && status?.supported && <button type="button" className="btn" disabled={active || starting}
         onClick={() => setEditingCredential(true)}>更新凭据</button>}
       {web && <button type="button" className="btn" onClick={() => setSetupOpen(true)}>宿主机与凭据</button>}
@@ -133,10 +135,10 @@ export function UpdateControls({ web = false }: { web?: boolean }) {
     {!web && editingCredential && <UpdateCredentialDialog close={() => setEditingCredential(false)}
       onSaved={() => credentialChanged('更新凭据已验证并保存')}
       onCleared={() => credentialChanged('已清除应用内更新凭据')} />}
-    {web && confirming && <Modal title="检查并更新服务节点" busy={starting} onSubmit={submit}
+    {web && confirming && <Modal title="安装服务节点更新" busy={starting} onSubmit={submit}
       onCancel={() => { setProblem(''); setConfirming(false); }} actions={<>
         <button type="button" className="btn" disabled={starting} onClick={() => { setProblem(''); setConfirming(false); }}>取消</button>
-        <button type="submit" className="btn primary" disabled={starting}>检查并更新</button>
+        <button type="submit" className="btn primary" disabled={starting}>验证并安装</button>
       </>}>
       <p>有新版时，宿主机将在同步空闲后更新服务。页面会短暂断开。</p>
       <label className="app-modal-field">管理员密码<input autoFocus required name="password" type="password" autoComplete="current-password" /></label>

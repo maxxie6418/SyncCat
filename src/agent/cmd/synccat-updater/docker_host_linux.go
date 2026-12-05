@@ -103,6 +103,7 @@ func serveDockerHost(args []string) error {
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /status", host.handleStatus)
+	mux.HandleFunc("POST /check", host.handleCheck)
 	mux.HandleFunc("POST /update", host.handleUpdate)
 	server := &http.Server{Handler: mux, ReadHeaderTimeout: 3 * time.Second, WriteTimeout: 5 * time.Second}
 	return server.Serve(listener)
@@ -134,13 +135,21 @@ func (h *dockerHost) handleStatus(w http.ResponseWriter, _ *http.Request) {
 	writeDockerStatus(w, status)
 }
 
+func (h *dockerHost) handleCheck(w http.ResponseWriter, _ *http.Request) {
+	h.startTask(w, h.checkRelease)
+}
+
 func (h *dockerHost) handleUpdate(w http.ResponseWriter, _ *http.Request) {
+	h.startTask(w, func() error { return h.upgrade(context.Background(), false, "", "") })
+}
+
+func (h *dockerHost) startTask(w http.ResponseWriter, run func() error) {
 	h.mu.Lock()
 	if !h.busy {
 		h.busy = true
 		h.status = dockerStatus{Phase: "checking"}
 		go func() {
-			err := h.upgrade(context.Background(), false, "", "")
+			err := run()
 			h.mu.Lock()
 			defer h.mu.Unlock()
 			h.busy = false
@@ -152,6 +161,25 @@ func (h *dockerHost) handleUpdate(w http.ResponseWriter, _ *http.Request) {
 	status := h.status
 	h.mu.Unlock()
 	writeDockerStatus(w, status)
+}
+
+func (h *dockerHost) checkRelease() error {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	current, err := h.nodeStatus(ctx)
+	if err != nil {
+		return err
+	}
+	version, err := latestRelease(ctx, "docker", current.Version)
+	if err != nil {
+		return err
+	}
+	if version == "" {
+		h.setStatus("current", current.Version)
+	} else {
+		h.setStatus("available", version)
+	}
+	return nil
 }
 
 func writeDockerStatus(w http.ResponseWriter, status dockerStatus) {

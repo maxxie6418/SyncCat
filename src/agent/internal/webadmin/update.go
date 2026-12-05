@@ -21,6 +21,8 @@ type nodeUpdateStatus struct {
 	Error      string `json:"error"`
 }
 
+var errIndependentUpdateCheck = errors.New("宿主机更新器需要升级才能单独检查版本。请使用正式发布包中的更新器。")
+
 func (a *webAdmin) registerNodeUpdate(mux *http.ServeMux, socket string) {
 	dialer := net.Dialer{Timeout: time.Second}
 	host := &http.Client{
@@ -30,7 +32,7 @@ func (a *webAdmin) registerNodeUpdate(mux *http.ServeMux, socket string) {
 		}},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
-	get := func(ctx context.Context, method, action string) (nodeUpdateStatus, error) {
+	requestHost := func(ctx context.Context, method, action string) (nodeUpdateStatus, error) {
 		if socket == "" {
 			return nodeUpdateStatus{}, os.ErrNotExist
 		}
@@ -43,6 +45,9 @@ func (a *webAdmin) registerNodeUpdate(mux *http.ServeMux, socket string) {
 			return nodeUpdateStatus{}, err
 		}
 		defer reply.Body.Close()
+		if action == "check" && (reply.StatusCode == http.StatusNotFound || reply.StatusCode == http.StatusMethodNotAllowed) {
+			return nodeUpdateStatus{}, errIndependentUpdateCheck
+		}
 		var result nodeUpdateStatus
 		if reply.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(reply.Body, 4096)).Decode(&result) != nil {
 			return nodeUpdateStatus{}, errors.New("无法读取宿主机更新状态")
@@ -56,9 +61,21 @@ func (a *webAdmin) registerNodeUpdate(mux *http.ServeMux, socket string) {
 			writeJSON(w, http.StatusOK, nodeUpdateStatus{})
 			return
 		}
-		status, err := get(r.Context(), http.MethodGet, "status")
+		status, err := requestHost(r.Context(), http.MethodGet, "status")
 		if err != nil {
 			status = nodeUpdateStatus{Supported: true, Phase: "idle", Error: "宿主机更新器暂不可用"}
+		}
+		writeJSON(w, http.StatusOK, status)
+	})
+	mux.HandleFunc("POST /api/console/update/check", func(w http.ResponseWriter, r *http.Request) {
+		status, err := requestHost(r.Context(), http.MethodPost, "check")
+		if errors.Is(err, errIndependentUpdateCheck) {
+			consoleError(w, http.StatusNotImplemented, err)
+			return
+		}
+		if err != nil {
+			consoleError(w, http.StatusServiceUnavailable, errors.New("宿主机更新器未配置或暂不可用"))
+			return
 		}
 		writeJSON(w, http.StatusOK, status)
 	})
@@ -72,7 +89,7 @@ func (a *webAdmin) registerNodeUpdate(mux *http.ServeMux, socket string) {
 		if _, ok := a.verifyPasswordUntil(w, r, input.Password); !ok {
 			return
 		}
-		status, err := get(r.Context(), http.MethodPost, "update")
+		status, err := requestHost(r.Context(), http.MethodPost, "update")
 		if err != nil {
 			consoleError(w, http.StatusServiceUnavailable, errors.New("宿主机更新器未配置或暂不可用"))
 			return
