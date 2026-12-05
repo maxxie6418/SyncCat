@@ -31,6 +31,29 @@ function DeviceSummary({ ws }: { ws: Workspace }) {
   </section>;
 }
 
+function LocalDeviceId({ id, copy }: { id: string; copy: () => Promise<boolean> }) {
+  const [showFull, setShowFull] = useState(false);
+  const dismiss = () => setShowFull(false);
+  const shortId = id.length > 7 ? `${id.slice(0, 7)}…` : id;
+
+  return <>
+    <span className="device-id-actions">
+      <button type="button" className="sp-copy mono" aria-label="复制本机设备 ID" title="复制完整设备 ID"
+        onClick={() => void copy()}>{shortId}</button>
+      <button type="button" className="text-btn" aria-haspopup="dialog" onClick={() => setShowFull(true)}>查看完整 ID</button>
+    </span>
+    {showFull ? <Modal title="本机设备 ID" busy={false} onCancel={dismiss} onSubmit={async event => {
+      event.preventDefault();
+      if (await copy()) dismiss();
+    }} actions={<>
+      <button type="button" className="btn" onClick={dismiss}>关闭</button>
+      <button type="submit" className="btn primary" autoFocus>复制完整 ID</button>
+    </>}>
+      <code className="mono device-id-value">{id}</code>
+    </Modal> : null}
+  </>;
+}
+
 function DeviceForm({ ws, initial, pairingOpen, dismiss, onAdded }: {
   ws: Workspace; initial: PendingDevice | null; pairingOpen: boolean; dismiss: () => void; onAdded: () => void;
 }) {
@@ -119,9 +142,9 @@ export function DevicesView({ ws, showPairing, exitDevice }: { ws: Workspace; sh
       <DeviceSummary ws={ws} />
       <div key={localTab} className="device-pane">
         {localTab === 'exit' ? <DeviceExitView ws={ws} initialDevice={exitDevice} /> : <>
-          <Card title="本机资料" tip="点击设备 ID 可复制完整值。">
+          <Card title="本机资料" tip="点击设备 ID 的前 7 位可复制完整值。">
             <dl className="device-facts device-local-facts">
-              <div><dt>设备 ID</dt><dd>{snapshot?.deviceId ? <button className="sp-copy mono" aria-label="复制本机设备 ID" title={snapshot.deviceId} onClick={() => void ws.copyDeviceId()}>{snapshot.deviceId}</button> : '—'}</dd></div>
+              <div><dt>设备 ID</dt><dd>{snapshot?.deviceId ? <LocalDeviceId id={snapshot.deviceId} copy={ws.copyDeviceId} /> : '—'}</dd></div>
               <div><dt>运行环境</dt><dd>{ws.web ? 'Docker 服务节点' : ws.desktopConnected ? '桌面客户端' : '网页预览'}</dd></div>
               <div><dt>同步引擎</dt><dd className="mono">{snapshot?.engineVersion || '—'}</dd></div>
               <div><dt>本地 IP</dt><dd className="mono">—</dd></div>

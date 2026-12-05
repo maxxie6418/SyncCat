@@ -41,6 +41,9 @@
 .device-facts .sp-copy, .peer-name .sp-copy { padding: 0; border: 0; background: transparent; color: var(--text-muted); font: inherit; text-align: left; }
 .device-facts .sp-copy:hover, .peer-name .sp-copy:hover { color: var(--brand); }
 .device-facts .sp-copy { overflow-wrap: anywhere; white-space: normal; }
+.device-id-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
+.device-id-actions .sp-copy { font-family: var(--font-mono); }
+.device-id-value { display: block; overflow-wrap: anywhere; user-select: text; }
 .peer-rows { list-style: none; padding: 0; margin: 0; }
 .peer-rows li { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; padding: 8px 0; min-width: 0; }
 .peer-rows li + li { border-top: 1px solid var(--border); }
