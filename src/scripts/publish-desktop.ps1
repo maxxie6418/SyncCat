@@ -40,8 +40,8 @@ if ($docker.Count -ne 1) { throw 'Exactly one Docker archive for the release ver
 $publicKey = (Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'desktop-update-public-key.txt')).Trim()
 Push-Location -LiteralPath (Join-Path $source 'agent')
 try {
-    & go run -ldflags "-X main.publicKey=$publicKey" ./cmd/synccat-updater sign --version $tag --stage $packageRoot
-    if ($LASTEXITCODE -ne 0) { throw 'Unable to sign the desktop update manifest.' }
+    & go run -ldflags "-X main.publicKey=$publicKey" ./cmd/synccat-updater sign --version $tag --stage $packageRoot --docker $docker[0].FullName
+    if ($LASTEXITCODE -ne 0) { throw 'Unable to sign the release update manifest.' }
 } finally { Pop-Location }
 
 $draft = & gh release view $tag --repo $repo --json isDraft,targetCommitish 2>$null

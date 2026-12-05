@@ -26,24 +26,24 @@ type output struct {
 }
 
 type progressWriter struct {
-	updates *json.Encoder
-	count   int64
-	total   int64
-	last    time.Time
+	report func(output) error
+	count  int64
+	total  int64
+	last   time.Time
 }
 
 func (p *progressWriter) Write(chunk []byte) (int, error) {
 	p.count += int64(len(chunk))
 	if p.count >= p.total || time.Since(p.last) >= 200*time.Millisecond {
 		p.last = time.Now()
-		if err := p.updates.Encode(output{Downloaded: p.count, Total: p.total}); err != nil {
+		if err := p.report(output{Downloaded: p.count, Total: p.total}); err != nil {
 			return 0, err
 		}
 	}
 	return len(chunk), nil
 }
 
-func download(ctx context.Context, folder, version, kind string, updates *json.Encoder) error {
+func download(ctx context.Context, folder, version, kind string, report func(output) error) error {
 	metaCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
 	res, err := request(metaCtx, releasesAPI+"/tags/"+version, "application/vnd.github+json")
@@ -60,7 +60,10 @@ func download(ctx context.Context, folder, version, kind string, updates *json.E
 	if err != nil {
 		return err
 	}
-	pkg := data.Packages[kind]
+	pkg := data.packageFor(kind)
+	if pkg.Name == "" {
+		return errors.New("所选版本没有签名更新包")
+	}
 	res, err = assetResponse(ctx, item, pkg.Name)
 	if err != nil {
 		return err
@@ -69,8 +72,8 @@ func download(ctx context.Context, folder, version, kind string, updates *json.E
 	if res.ContentLength >= 0 && res.ContentLength != pkg.Size {
 		return errors.New("更新包长度异常，请重新下载")
 	}
-	progress := &progressWriter{updates: updates, total: pkg.Size, last: time.Now()}
-	if err := updates.Encode(output{Total: pkg.Size}); err != nil {
+	progress := &progressWriter{report: report, total: pkg.Size, last: time.Now()}
+	if err := report(output{Total: pkg.Size}); err != nil {
 		return err
 	}
 	temp, err := os.CreateTemp(folder, "download-*.part")
@@ -111,12 +114,16 @@ func run(updates *json.Encoder) error {
 		return errors.New("缺少更新操作")
 	}
 	action := os.Args[1]
+	if action == "docker-host" {
+		return serveDockerHost(os.Args[2:])
+	}
 	args := flag.NewFlagSet(action, flag.ContinueOnError)
 	args.SetOutput(io.Discard)
 	folder := args.String("stage", "", "private staging directory")
 	kind := args.String("kind", "", "installer or portable")
 	version := args.String("version", "", "release tag")
 	privateFile := args.String("private-file", "", "new file for the signing seed")
+	dockerPath := args.String("docker", "", "Docker release archive to sign")
 	executable := args.String("app", "", "current SyncCat executable")
 	pid := args.Uint("pid", 0, "desktop process")
 	if err := args.Parse(os.Args[2:]); err != nil {
@@ -126,14 +133,14 @@ func run(updates *json.Encoder) error {
 		return keygen(*privateFile)
 	}
 	if action == "sign" && validVersion(*version) && filepath.IsAbs(*folder) {
-		return writeManifest(*folder, *version)
+		return writeManifest(*folder, *version, *dockerPath)
 	}
 	if !validVersion("v"+appVersion) || packageName("", *kind) == "" {
 		return errors.New("当前更新程序的版本或安装类型无效")
 	}
 	ctx := context.Background()
 	if action == "check" {
-		found, err := latestRelease(ctx, *kind)
+		found, err := latestRelease(ctx, *kind, "v"+appVersion)
 		if err != nil {
 			return err
 		}
@@ -144,7 +151,7 @@ func run(updates *json.Encoder) error {
 	}
 	switch action {
 	case "download":
-		return download(ctx, *folder, *version, *kind, updates)
+		return download(ctx, *folder, *version, *kind, func(progress output) error { return updates.Encode(progress) })
 	case "apply":
 		if *pid == 0 || *pid > 1<<32-1 || !filepath.IsAbs(*executable) {
 			return errors.New("无法定位当前桌面程序")

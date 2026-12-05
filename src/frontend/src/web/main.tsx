@@ -9,7 +9,7 @@ import '../styles.css';
 import '../motion.css';
 import './web.css';
 
-type Session = { signedIn: boolean; needsActivation?: boolean; lockedUntil?: number };
+type Session = { signedIn: boolean; needsActivation?: boolean; lockedUntil?: number; validForMillis?: number };
 const toMessage = (reason: unknown) => reason instanceof Error ? reason.message : '请求失败，请重试。';
 
 function Authenticate({ activation, onSession, initialLock }: {
@@ -164,6 +164,72 @@ function App() {
       window.removeEventListener(sessionExpired, expire);
     };
   }, [incoming?.mode]);
+
+  const validForMillis = session?.validForMillis;
+  useEffect(() => {
+    if (!session?.signedIn || validForMillis === undefined) return;
+    const controller = new AbortController();
+    let deadline = Date.now() + validForMillis;
+    let checkTimer = 0;
+    let activityTimer = 0;
+    let lastActivityRequest = -Infinity;
+    let revision = 0;
+
+    function scheduleCheck() {
+      window.clearTimeout(checkTimer);
+      checkTimer = window.setTimeout(() => void readSession(false), Math.max(0, deadline - Date.now()));
+    }
+
+    async function readSession(activity: boolean) {
+      const request = ++revision;
+      try {
+        const result = await api<Session>(activity ? '/api/auth/activity' : '/api/auth/session',
+          activity ? {} : undefined, controller.signal);
+        if (controller.signal.aborted || request !== revision) return;
+        if (!result.signedIn || result.validForMillis === undefined) {
+          setSession(result);
+          return;
+        }
+        deadline = Date.now() + result.validForMillis;
+        scheduleCheck();
+      } catch {
+        if (!controller.signal.aborted && request === revision && Date.now() >= deadline) {
+          setSession({ signedIn: false });
+        }
+      }
+    }
+
+    function reportActivity(event: Event) {
+      if (!event.isTrusted || document.hidden || activityTimer) return;
+      const send = () => {
+        activityTimer = 0;
+        if (document.hidden) return;
+        lastActivityRequest = Date.now();
+        void readSession(true);
+      };
+      const delay = 5000 - (Date.now() - lastActivityRequest);
+      if (delay > 0) activityTimer = window.setTimeout(send, delay);
+      else send();
+    }
+
+    function recheckVisible() {
+      if (!document.hidden) void readSession(false);
+    }
+
+    const activityEvents = ['pointerdown', 'keydown', 'wheel'];
+    for (const event of activityEvents) window.addEventListener(event, reportActivity, { passive: true });
+    document.addEventListener('visibilitychange', recheckVisible);
+    window.addEventListener('pageshow', recheckVisible);
+    scheduleCheck();
+    return () => {
+      controller.abort();
+      window.clearTimeout(checkTimer);
+      window.clearTimeout(activityTimer);
+      for (const event of activityEvents) window.removeEventListener(event, reportActivity);
+      document.removeEventListener('visibilitychange', recheckVisible);
+      window.removeEventListener('pageshow', recheckVisible);
+    };
+  }, [session?.signedIn, validForMillis]);
 
   useEffect(() => {
     if (session?.signedIn && incoming?.mode === 'join') {

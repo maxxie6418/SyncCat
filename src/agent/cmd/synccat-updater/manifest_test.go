@@ -24,12 +24,12 @@ func TestSignedUpdateBindsVersionAndPackage(t *testing.T) {
 	dir := t.TempDir()
 	const version = "v0.5.0-alpha.11"
 	const payload = "authenticated update test"
-	for _, kind := range []string{"portable", "installer"} {
+	for _, kind := range []string{"portable", "installer", "docker"} {
 		if err := os.WriteFile(filepath.Join(dir, packageName(version, kind)), []byte(payload), 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := writeManifest(dir, version); err != nil {
+	if err := writeManifest(dir, version, filepath.Join(dir, packageName(version, "docker"))); err != nil {
 		t.Fatal(err)
 	}
 	raw, err := os.ReadFile(filepath.Join(dir, manifestName))
@@ -39,6 +39,9 @@ func TestSignedUpdateBindsVersionAndPackage(t *testing.T) {
 	data, err := verifyManifest(raw, version)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if len(data.Packages) != 2 || data.packageFor("docker").Name != packageName(version, "docker") {
+		t.Fatal("the Docker archive must be signed outside the two legacy desktop packages")
 	}
 	if _, err := verifyManifest(raw, "v0.5.1"); err == nil {
 		t.Fatal("signed manifest accepted for a different version")
@@ -59,6 +62,9 @@ func TestSignedUpdateBindsVersionAndPackage(t *testing.T) {
 		}
 	}
 	if _, err := verifyPackage(dir, version, "portable"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := verifyPackage(dir, version, "docker"); err != nil {
 		t.Fatal(err)
 	}
 }

@@ -22,9 +22,7 @@ enum Phase {
     Idle,
     Checking,
     Current,
-    Available,
     Downloading,
-    Ready,
     Waiting,
     Installing,
 }
@@ -35,7 +33,6 @@ pub struct UpdateStatus {
     supported: bool,
     phase: Phase,
     version: String,
-    auto_install: bool,
     downloaded: u64,
     total: u64,
     error: String,
@@ -87,7 +84,6 @@ impl Updater {
                         && helper.is_file(),
                     phase: Phase::Idle,
                     version: String::new(),
-                    auto_install: false,
                     downloaded: 0,
                     total: 0,
                     error,
@@ -242,14 +238,14 @@ fn install_when_idle(app: AppHandle) {
         };
         let Some(path) = path else {
             backend.resume_after_update_error();
-            updater.fail(Phase::Available, "下载的更新包已失效，请重新下载");
+            updater.fail(Phase::Idle, "下载的更新包已失效，请重新下载");
             return;
         };
         if let Err(error) = updater.handoff(&path, &version).await {
             backend.resume_after_update_error();
             let stage = updater.state().stage.take();
             drop(stage);
-            updater.fail(Phase::Available, error);
+            updater.fail(Phase::Idle, error);
             return;
         }
         if let Some(stage) = updater.state().stage.take() {
@@ -265,105 +261,49 @@ pub fn update_status(updater: State<'_, Updater>) -> UpdateStatus {
 }
 
 #[tauri::command]
-pub fn update_auto(value: bool, updater: State<'_, Updater>) -> UpdateStatus {
-    let mut state = updater.state();
-    if !matches!(
-        state.status.phase,
-        Phase::Waiting | Phase::Installing | Phase::Ready
-    ) {
-        state.status.auto_install = value;
-    }
-    state.status.clone()
-}
-
-#[tauri::command]
-pub fn update_check(app: AppHandle) -> UpdateStatus {
+pub fn update_start(app: AppHandle) -> UpdateStatus {
     let updater = app.state::<Updater>();
     let status = {
         let mut state = updater.state();
-        if !state.status.supported
-            || matches!(
-                state.status.phase,
-                Phase::Checking
-                    | Phase::Downloading
-                    | Phase::Ready
-                    | Phase::Waiting
-                    | Phase::Installing
-            )
-        {
+        if !state.status.supported || !matches!(state.status.phase, Phase::Idle | Phase::Current) {
             return state.status.clone();
         }
         state.status.phase = Phase::Checking;
         state.status.error.clear();
         state.status.version.clear();
+        state.status.downloaded = 0;
+        state.status.total = 0;
         state.status.clone()
     };
     tauri::async_runtime::spawn(async move {
         let updater = app.state::<Updater>();
-        match updater.check().await {
-            Ok(reply) => {
-                let mut current = updater.state();
-                current.status.phase = if reply.version.is_empty() {
-                    Phase::Current
-                } else {
-                    Phase::Available
-                };
-                current.status.version = reply.version;
+        let version = match updater.check().await {
+            Ok(reply) if reply.version.is_empty() => {
+                updater.state().status.phase = Phase::Current;
+                return;
+            }
+            Ok(reply) => reply.version,
+            Err(error) => {
+                updater.fail(Phase::Idle, error);
+                return;
+            }
+        };
+        {
+            let mut state = updater.state();
+            state.status.version.clone_from(&version);
+            state.status.phase = Phase::Downloading;
+        }
+        match updater.download(&version).await {
+            Ok(stage) => {
+                {
+                    let mut state = updater.state();
+                    state.stage = Some(stage);
+                    state.status.phase = Phase::Waiting;
+                }
+                install_when_idle(app);
             }
             Err(error) => updater.fail(Phase::Idle, error),
         }
     });
-    status
-}
-
-#[tauri::command]
-pub fn update_download(app: AppHandle) -> UpdateStatus {
-    let updater = app.state::<Updater>();
-    let status = {
-        let mut state = updater.state();
-        if state.status.phase != Phase::Available {
-            return state.status.clone();
-        }
-        state.status.phase = Phase::Downloading;
-        state.status.downloaded = 0;
-        state.status.total = 0;
-        state.status.error.clear();
-        state.status.clone()
-    };
-    let version = status.version.clone();
-    tauri::async_runtime::spawn(async move {
-        let updater = app.state::<Updater>();
-        match updater.download(&version).await {
-            Ok(stage) => {
-                let auto = {
-                    let mut state = updater.state();
-                    state.stage = Some(stage);
-                    let auto = state.status.auto_install;
-                    state.status.phase = if auto { Phase::Waiting } else { Phase::Ready };
-                    auto
-                };
-                if auto {
-                    install_when_idle(app);
-                }
-            }
-            Err(error) => updater.fail(Phase::Available, error),
-        }
-    });
-    status
-}
-
-#[tauri::command]
-pub fn update_install(app: AppHandle) -> UpdateStatus {
-    let updater = app.state::<Updater>();
-    let status = {
-        let mut state = updater.state();
-        if state.status.phase != Phase::Ready {
-            return state.status.clone();
-        }
-        state.status.phase = Phase::Waiting;
-        state.status.error.clear();
-        state.status.clone()
-    };
-    install_when_idle(app);
     status
 }

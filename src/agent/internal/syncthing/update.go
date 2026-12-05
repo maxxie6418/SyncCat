@@ -8,8 +8,20 @@ import (
 )
 
 // PrepareUpdate checks both incoming work and connected peers' outgoing work.
-// The agent serializes this request with configuration and scan operations.
 func (m *Manager) PrepareUpdate(ctx context.Context) (bool, error) {
+	idle, err := m.UpdateIdle(ctx)
+	if idle && err == nil && m.cmd != nil {
+		select {
+		case <-m.done:
+		default:
+			m.stop()
+		}
+	}
+	return idle, err
+}
+
+// UpdateIdle is called under the manager gate while other commands are blocked.
+func (m *Manager) UpdateIdle(ctx context.Context) (bool, error) {
 	if m.cmd == nil {
 		return true, nil
 	}
@@ -73,6 +85,5 @@ func (m *Manager) PrepareUpdate(ctx context.Context) (bool, error) {
 			}
 		}
 	}
-	m.stop()
 	return true, nil
 }

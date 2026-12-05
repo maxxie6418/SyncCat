@@ -96,7 +96,7 @@ jobs:
         with:
           name: docker-amd64
           path: .docker-release
-      - name: Sign the desktop manifest and publish both packages
+      - name: Sign the update manifest and publish both packages
         env:
           GH_TOKEN: ${{ github.token }}
           SYNCCAT_UPDATE_SIGNING_KEY: ${{ secrets.SYNCCAT_UPDATE_SIGNING_KEY }}

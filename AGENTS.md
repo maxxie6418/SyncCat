@@ -15,7 +15,7 @@
 ### 分支与发版
 
 - **分支。** 长期保留 `dev` 和 `main`。Windows、Web 和 Docker 的日常改动统一汇入 `dev`。需要隔离开发时，从 `dev` 创建临时 `codex/*` 分支，合回后清理。`main` 用于正式发布。
-- **版本。** 发版前在 `dev` 更新 `src/VERSION` 和 `CHANGELOG.md`。对外和更新器使用 SyncCat 独立 SemVer。M0–M2 使用 `v0.x.y`，M3 体验完善后升至 `v1.0.0`。产品版本统一注入 Go、Tauri、前端“关于”页和 Docker 标签。引擎版本取自 `src/scripts/syncthing.lock.json`，内部元数据与诊断包记录两种版本。仅改自研代码时升次版本或修订号。升级引擎时至少递增产品修订号，并在发版说明中注明引擎版本变化。纯文档改动沿用当前产品版本。
+- **版本。** 发版前在 `dev` 更新 `src/VERSION` 和 `CHANGELOG.md`。正式产品版本使用 SemVer，默认只将修订号加 1。变更主版本号或次版本号须经用户同意。产品版本统一注入 Go、Tauri、前端“关于”页和 Docker 标签。引擎版本取自 `src/scripts/syncthing.lock.json`，升级时在发版说明注明引擎版本变化。纯文档改动沿用当前产品版本。
 - **验证与发布。** `dev` 的 Windows 和 Docker 构建及测试通过后，将同一提交合入 `main`。主分支的双端任务均成功后，才将 Windows 安装包、免安装包、签名更新清单和 Docker 离线包发布到同一个 GitHub Release。发布后核对标签指向和四项附件。[双端发版工作流](.github/workflows/desktop-release.yml)
 - **生产部署。** 使用正式 Release 离线包，或从相同版本的发布标签构建。部署平台只支持分支时使用 `main`，核对 `src/VERSION` 已有对应正式 Release。已有节点沿用原 Compose 项目、数据卷及私有配置。[Docker 部署说明](src/deploy/docker/README.md)
 

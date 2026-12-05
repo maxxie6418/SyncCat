@@ -164,7 +164,7 @@ func runInstaller(pkg, app string) error {
 	cmd := exec.CommandContext(ctx, pkg)
 	cmd.Dir = filepath.Dir(pkg)
 	// NSIS parses /D as the unquoted remainder of the command line.
-	cmd.SysProcAttr = &syscall.SysProcAttr{CmdLine: windows.EscapeArg(pkg) + " /S /D=" + filepath.Dir(app)}
+	cmd.SysProcAttr = &syscall.SysProcAttr{CmdLine: windows.EscapeArg(pkg) + " /S /UPDATE /D=" + filepath.Dir(app)}
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("安装程序未完成，请使用下载的安装包重试：%w", err)
 	}

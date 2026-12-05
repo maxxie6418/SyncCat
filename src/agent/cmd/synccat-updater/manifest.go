@@ -38,6 +38,14 @@ type artifact struct {
 type manifest struct {
 	Version  string              `json:"version"`
 	Packages map[string]artifact `json:"packages"`
+	Docker   *artifact           `json:"docker,omitempty"`
+}
+
+func (m manifest) packageFor(kind string) artifact {
+	if kind == "docker" && m.Docker != nil {
+		return *m.Docker
+	}
+	return m.Packages[kind]
 }
 
 type signedManifest struct {
@@ -46,6 +54,9 @@ type signedManifest struct {
 }
 
 func packageName(version, kind string) string {
+	if kind == "docker" {
+		return "SyncCat-" + version + "-linux-amd64-docker.tar.gz"
+	}
 	suffix := map[string]string{"installer": "-setup.exe", "portable": "-portable.zip"}[kind]
 	if suffix == "" {
 		return ""
@@ -71,10 +82,13 @@ func verifyManifest(raw []byte, expected string) (manifest, error) {
 		data.Version != expected || len(data.Packages) != 2 {
 		return data, errors.New("更新清单与所选版本不匹配")
 	}
-	for _, kind := range []string{"installer", "portable"} {
-		pkg := data.Packages[kind]
-		hash, err := hex.DecodeString(pkg.SHA256)
-		if pkg.Name != packageName(data.Version, kind) || err != nil || len(hash) != sha256.Size ||
+	for _, kind := range []string{"installer", "portable", "docker"} {
+		if kind == "docker" && data.Docker == nil {
+			continue
+		}
+		pkg := data.packageFor(kind)
+		digest, err := hex.DecodeString(pkg.SHA256)
+		if pkg.Name != packageName(data.Version, kind) || err != nil || len(digest) != sha256.Size ||
 			pkg.Size <= 0 || pkg.Size > maxPackage {
 			return data, errors.New("更新清单中的安装包信息无效")
 		}
@@ -173,7 +187,7 @@ func fetchManifest(ctx context.Context, r release) (manifest, []byte, error) {
 	return data, raw, err
 }
 
-func latestRelease(ctx context.Context, kind string) (string, error) {
+func latestRelease(ctx context.Context, kind, current string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
 	res, err := request(ctx, releasesAPI+"?per_page=100", "application/vnd.github+json")
@@ -188,17 +202,21 @@ func latestRelease(ctx context.Context, kind string) (string, error) {
 	sort.Slice(releases, func(i, j int) bool { return semver.Compare(releases[i].Version, releases[j].Version) > 0 })
 	for _, item := range releases {
 		_, signed := item.asset(manifestName)
-		if item.Draft || !signed || !validVersion(item.Version) || semver.Compare(item.Version, "v"+appVersion) <= 0 {
+		if item.Draft || !signed || !validVersion(item.Version) || semver.Compare(item.Version, current) <= 0 {
 			continue
 		}
-		if semver.Prerelease("v"+appVersion) == "" && semver.Prerelease(item.Version) != "" {
+		if semver.Prerelease(current) == "" && semver.Prerelease(item.Version) != "" {
 			continue
 		}
 		data, _, err := fetchManifest(ctx, item)
 		if err != nil {
 			return "", err
 		}
-		if _, ok := item.asset(data.Packages[kind].Name); !ok {
+		pkg := data.packageFor(kind)
+		if kind == "docker" && pkg.Name == "" {
+			continue
+		}
+		if _, ok := item.asset(pkg.Name); !ok {
 			return "", errors.New("该版本尚未提供对应的更新包")
 		}
 		return data.Version, nil
@@ -227,7 +245,10 @@ func verifyPackage(folder, version, kind string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	pkg := data.Packages[kind]
+	pkg := data.packageFor(kind)
+	if pkg.Name == "" {
+		return "", errors.New("所选版本没有签名更新包")
+	}
 	file := filepath.Join(folder, pkg.Name)
 	input, err := os.Open(file)
 	if err != nil {
@@ -237,7 +258,21 @@ func verifyPackage(folder, version, kind string) (string, error) {
 	return file, verifiedCopy(io.Discard, input, pkg)
 }
 
-func writeManifest(folder, version string) error {
+func measureArtifact(path, name string) (artifact, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return artifact{}, err
+	}
+	defer file.Close()
+	hash := sha256.New()
+	size, err := io.Copy(hash, io.LimitReader(file, maxPackage+1))
+	if err != nil || size == 0 || size > maxPackage {
+		return artifact{}, errors.New("发布包内容不完整或超过大小限制")
+	}
+	return artifact{Name: name, SHA256: hex.EncodeToString(hash.Sum(nil)), Size: size}, nil
+}
+
+func writeManifest(folder, version, dockerPath string) error {
 	seed, err := base64.StdEncoding.DecodeString(strings.TrimSpace(os.Getenv("SYNCCAT_UPDATE_SIGNING_KEY")))
 	if err != nil || len(seed) != ed25519.SeedSize {
 		return errors.New("未配置有效的 GitHub 更新签名密钥")
@@ -249,17 +284,22 @@ func writeManifest(folder, version string) error {
 	data := manifest{Version: version, Packages: make(map[string]artifact)}
 	for _, kind := range []string{"installer", "portable"} {
 		name := packageName(version, kind)
-		file, err := os.Open(filepath.Join(folder, name))
+		pkg, err := measureArtifact(filepath.Join(folder, name), name)
 		if err != nil {
 			return err
 		}
-		hash := sha256.New()
-		size, err := io.Copy(hash, io.LimitReader(file, maxPackage+1))
-		file.Close()
-		if err != nil || size == 0 || size > maxPackage {
-			return errors.New("发布包内容不完整或超过大小限制")
+		data.Packages[kind] = pkg
+	}
+	if dockerPath != "" {
+		name := packageName(version, "docker")
+		if filepath.Base(dockerPath) != name {
+			return errors.New("Docker 发布包名称与版本不匹配")
 		}
-		data.Packages[kind] = artifact{Name: name, SHA256: hex.EncodeToString(hash.Sum(nil)), Size: size}
+		pkg, err := measureArtifact(dockerPath, name)
+		if err != nil {
+			return err
+		}
+		data.Docker = &pkg
 	}
 	raw, err := json.Marshal(data)
 	if err != nil {

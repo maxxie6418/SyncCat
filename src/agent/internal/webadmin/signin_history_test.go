@@ -49,7 +49,8 @@ func TestSigninHistoryIsPrivateAndRecordsOnlyOutcomes(t *testing.T) {
 	for _, want := range []int{401, 401, 429, 429} {
 		request(http.MethodPost, "/api/auth/login", wrong, nil, want)
 	}
-	response := request(http.MethodGet, history, "", setup.Result().Cookies()[0], http.StatusOK)
+	request(http.MethodGet, history, "", setup.Result().Cookies()[0], http.StatusUnauthorized)
+	response := request(http.MethodGet, history, "", signedIn.Result().Cookies()[0], http.StatusOK)
 	var rows struct{ Items []signinEntry }
 	if err := json.Unmarshal(response.Body.Bytes(), &rows); err != nil || len(rows.Items) != 5 {
 		t.Fatalf("expected two successful, two failed and one lock event: %v", err)

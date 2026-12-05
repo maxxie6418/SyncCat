@@ -40,6 +40,7 @@ type sessionView struct {
 	SignedIn        bool  `json:"signedIn"`
 	NeedsActivation bool  `json:"needsActivation,omitempty"`
 	LockedUntil     int64 `json:"lockedUntil,omitempty"`
+	ValidForMillis  int64 `json:"validForMillis,omitempty"`
 }
 
 func New(stateFile, assets, origin, activationCode string, status func(context.Context) (Status, error), console *Console) (http.Handler, error) {
@@ -68,6 +69,7 @@ func New(stateFile, assets, origin, activationCode string, status func(context.C
 	})
 	mux.Handle("GET /assets/", http.StripPrefix("/assets/", http.FileServer(http.Dir(filepath.Join(assets, "assets")))))
 	mux.HandleFunc("GET /api/auth/session", admin.getSession)
+	mux.HandleFunc("POST /api/auth/activity", admin.recordSessionActivity)
 	mux.HandleFunc("POST /api/auth/login", admin.login)
 	mux.HandleFunc("POST /api/auth/activate", admin.activate)
 	mux.HandleFunc("POST /api/auth/logout", admin.logout)
@@ -146,6 +148,13 @@ func (a *webAdmin) getSession(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, a.auth.session(cookie(r)))
 }
 
+func (a *webAdmin) recordSessionActivity(w http.ResponseWriter, r *http.Request) {
+	if !readJSON(w, r, &struct{}{}) {
+		return
+	}
+	writeJSON(w, http.StatusOK, a.auth.sessionView(cookie(r), true))
+}
+
 func (a *webAdmin) login(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		Username string `json:"username"`
@@ -195,7 +204,7 @@ func (a *webAdmin) finishAuthentication(w http.ResponseWriter, r *http.Request, 
 	}
 	a.auth.logout(cookie(r))
 	setCookie(w, r, token, int(sessionLifetime/time.Second))
-	writeJSON(w, http.StatusOK, sessionView{SignedIn: true})
+	writeJSON(w, http.StatusOK, a.auth.session(token))
 }
 
 func (a *webAdmin) logout(w http.ResponseWriter, r *http.Request) {

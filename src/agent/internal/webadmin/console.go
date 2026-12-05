@@ -15,14 +15,15 @@ import (
 
 // Console connects the authenticated browser to the service node's business operations.
 type Console struct {
-	Invites     *shareinvite.Service
-	Manager     *syncthing.Manager
-	Observation *observe.Service
-	Activity    *Activity
-	Backups     *Backups
-	Spaces      string
-	State       string
-	Gate        chan struct{}
+	Invites      *shareinvite.Service
+	UpdateSocket string
+	Manager      *syncthing.Manager
+	Observation  *observe.Service
+	Activity     *Activity
+	Backups      *Backups
+	Spaces       string
+	State        string
+	Gate         chan struct{}
 }
 
 func (a *webAdmin) consoleHandler(c *Console) http.Handler {
@@ -54,6 +55,7 @@ func (a *webAdmin) consoleHandler(c *Console) http.Handler {
 	mux.HandleFunc("GET /api/console/devices/policy", c.peerPolicy)
 	mux.HandleFunc("POST /api/console/devices/policy", a.requireVerification(c.peerPolicy))
 	mux.HandleFunc("POST /api/console/settings/password", a.requireVerification(a.changePassword))
+	a.registerNodeUpdate(mux, c.UpdateSocket)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !a.auth.session(cookie(r)).SignedIn {
 			consoleError(w, http.StatusUnauthorized, errSession)
@@ -112,7 +114,7 @@ func (a *webAdmin) changePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	setCookie(w, r, newToken, int(sessionLifetime/time.Second))
-	writeJSON(w, http.StatusOK, sessionView{SignedIn: true})
+	writeJSON(w, http.StatusOK, a.auth.session(newToken))
 }
 
 func (a *webAdmin) verify(w http.ResponseWriter, r *http.Request) {
@@ -122,10 +124,17 @@ func (a *webAdmin) verify(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &input) {
 		return
 	}
-	until, err := a.auth.verify(cookie(r), input.Password)
+	until, ok := a.verifyPasswordUntil(w, r, input.Password)
+	if ok {
+		writeJSON(w, http.StatusOK, map[string]int64{"verifiedUntil": until.UnixMilli()})
+	}
+}
+
+func (a *webAdmin) verifyPasswordUntil(w http.ResponseWriter, r *http.Request, password string) (time.Time, bool) {
+	until, err := a.auth.verify(cookie(r), password)
 	switch err {
 	case nil:
-		writeJSON(w, http.StatusOK, map[string]int64{"verifiedUntil": until.UnixMilli()})
+		return until, true
 	case errCredentials:
 		consoleError(w, http.StatusUnprocessableEntity, errors.New("管理员密码有误。"))
 	case errLocked:
@@ -135,6 +144,7 @@ func (a *webAdmin) verify(w http.ResponseWriter, r *http.Request) {
 	default:
 		consoleError(w, http.StatusServiceUnavailable, err)
 	}
+	return time.Time{}, false
 }
 
 func (a *webAdmin) requireVerification(fn http.HandlerFunc) http.HandlerFunc {

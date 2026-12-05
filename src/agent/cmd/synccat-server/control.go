@@ -20,7 +20,7 @@ import (
 )
 
 const controlHelp = `ctl [--socket PATH] COMMAND
-  health | status
+  health | status | update-ready
   pairing open | pairing close
   device add DEVICE_ID | device confirm DEVICE_ID | device remove DEVICE_ID
   device address DEVICE_ID tcp://HOST:PORT
@@ -127,6 +127,8 @@ func execute(ctx context.Context, manager *syncthing.Manager, spaces string, por
 		return "ready", nil
 	case len(args) == 1 && args[0] == "status":
 		return manager.Snapshot(ctx), nil
+	case len(args) == 1 && args[0] == "update-ready":
+		return manager.UpdateIdle(ctx)
 	case len(args) == 2 && args[0] == "pairing" && (args[1] == "open" || args[1] == "close"):
 		return manager.Action(ctx, syncthing.Request{Action: args[1] + "_pairing"})
 	case len(args) == 3 && args[0] == "device" && (args[1] == "add" || args[1] == "confirm" || args[1] == "remove"):

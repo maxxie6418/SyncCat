@@ -13,9 +13,44 @@ use tauri::{
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     AppHandle, Emitter, Manager, RunEvent, State, WebviewWindow, WebviewWindowBuilder,
 };
+#[cfg(windows)]
+use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_deep_link::DeepLinkExt;
 
 type CommandResult = Result<Value, String>;
+const START_IN_TRAY: &str = "--start-in-tray";
+
+#[tauri::command]
+fn autostart_status(app: AppHandle) -> Result<Option<bool>, String> {
+    #[cfg(windows)]
+    return app
+        .autolaunch()
+        .is_enabled()
+        .map(Some)
+        .map_err(|error| error.to_string());
+    #[cfg(not(windows))]
+    {
+        let _ = app;
+        Ok(None)
+    }
+}
+
+#[tauri::command]
+fn set_autostart(app: AppHandle, enabled: bool) -> Result<Option<bool>, String> {
+    #[cfg(windows)]
+    {
+        let autostart = app.autolaunch();
+        if enabled {
+            autostart.enable()
+        } else {
+            autostart.disable()
+        }
+        .map_err(|_| "无法修改 Windows 自启动设置".to_owned())?;
+    }
+    #[cfg(not(windows))]
+    let _ = enabled;
+    autostart_status(app)
+}
 
 #[tauri::command]
 async fn snapshot(backend: State<'_, Backend>) -> CommandResult {
@@ -270,10 +305,19 @@ fn reopen_window(app: &AppHandle) {
 }
 
 fn main() {
-    tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
-            reopen_window(app)
-        }))
+    let builder =
+        tauri::Builder::default().plugin(tauri_plugin_single_instance::init(|app, args, _| {
+            if !args.iter().any(|arg| arg == START_IN_TRAY) {
+                reopen_window(app);
+            }
+        }));
+    #[cfg(windows)]
+    let builder = builder.plugin(
+        tauri_plugin_autostart::Builder::new()
+            .args([START_IN_TRAY])
+            .build(),
+    );
+    builder
         .plugin(tauri_plugin_deep_link::init())
         .manage(Mutex::new(()))
         .manage(InviteLink::default())
@@ -298,11 +342,10 @@ fn main() {
             scan,
             open_space,
             restart_engine,
+            autostart_status,
+            set_autostart,
             update::update_status,
-            update::update_auto,
-            update::update_check,
-            update::update_download,
-            update::update_install
+            update::update_start
         ])
         .setup(|app| {
             let exe = std::env::current_exe()?;
@@ -347,7 +390,9 @@ fn main() {
                     }
                 })
                 .build(app)?;
-            WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?.build()?;
+            if !std::env::args_os().any(|arg| arg == START_IN_TRAY) {
+                WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?.build()?;
+            }
             Ok(())
         })
         .build(tauri::generate_context!())

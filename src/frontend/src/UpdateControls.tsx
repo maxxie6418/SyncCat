@@ -1,87 +1,118 @@
 import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useRef, useState } from 'react';
-import { Icon } from './ui';
+import type { FormEvent } from 'react';
+import { Modal } from './Modal';
+import { api } from './web/requests';
 
-type Phase = 'idle' | 'checking' | 'current' | 'available' | 'downloading' | 'ready' | 'waiting' | 'installing';
+type Phase = 'idle' | 'checking' | 'current' | 'downloading' | 'waiting' | 'installing' | 'complete';
+
 interface UpdateStatus {
   supported: boolean;
   phase: Phase;
   version: string;
-  autoInstall: boolean;
   downloaded: number;
   total: number;
   error: string;
 }
 
-const labels: Partial<Record<Phase, string>> = {
-  checking: '正在检查更新',
-  current: '已是最新版本',
-  waiting: '等待同步完成',
-  installing: '正在安装并重启',
-};
+function readUpdate(web: boolean, signal: AbortSignal) {
+  return web ? api<UpdateStatus>('/api/console/update', undefined, signal) : invoke<UpdateStatus>('update_status');
+}
 
-export function UpdateControls() {
+export function UpdateControls({ web = false }: { web?: boolean }) {
   const [status, setStatus] = useState<UpdateStatus>();
   const [problem, setProblem] = useState('');
+  const [confirming, setConfirming] = useState(false);
+  const [starting, setStarting] = useState(false);
   const revision = useRef(0);
   const phase = status?.phase;
   const active = phase === 'checking' || phase === 'downloading' || phase === 'waiting' || phase === 'installing';
 
   useEffect(() => {
-    let done = false;
-    let timer: number | undefined;
+    const controller = new AbortController();
+    let timer = 0;
     async function read() {
       const request = revision.current;
       try {
-        const current = await invoke<UpdateStatus>('update_status');
-        if (!done && request === revision.current) setStatus(current);
+        const result = await readUpdate(web, controller.signal);
+        if (!controller.signal.aborted && request === revision.current) {
+          setStatus(result);
+          if (active) setProblem('');
+        }
       } catch {
-        if (!done && request === revision.current) setProblem('无法读取更新状态');
+        if (!controller.signal.aborted && request === revision.current && phase !== 'installing') {
+          setProblem('暂时无法读取更新状态');
+        }
       }
-      if (!done && active) timer = window.setTimeout(read, 750);
+      if (!controller.signal.aborted && active) timer = window.setTimeout(read, web ? 2000 : 750);
     }
     void read();
     return () => {
-      done = true;
+      controller.abort();
       window.clearTimeout(timer);
     };
-  }, [active]);
+  }, [active, phase, web]);
 
-  async function command(action: string, args?: { value: boolean }) {
+  async function start(password?: FormDataEntryValue | null) {
     const request = ++revision.current;
+    setStarting(true);
     setProblem('');
     try {
-      const current = await invoke<UpdateStatus>(action, args);
-      if (request === revision.current) setStatus(current);
-    } catch {
-      if (request === revision.current) setProblem('更新操作未能开始，请重试');
+      const result = web ? await api<UpdateStatus>('/api/console/update', { password })
+        : await invoke<UpdateStatus>('update_start');
+      if (request === revision.current) {
+        setStatus(result);
+        setConfirming(false);
+      }
+    } catch (reason) {
+      if (request === revision.current) {
+        setProblem(web && reason instanceof Error ? reason.message : '更新未能开始，请重试');
+      }
+    } finally {
+      if (request === revision.current) setStarting(false);
     }
   }
 
-  if (status && !status.supported) return null;
-  const ready = phase === 'ready';
-  const downloading = phase === 'downloading';
-  const percent = downloading && status && status.total > 0 ? Math.floor(status.downloaded * 100 / status.total) : null;
-  const button = downloading ? percent == null ? '下载中' : `下载中 ${percent}%`
-    : ready ? '安装重启' : phase === 'waiting' ? '等待同步完成' : phase === 'installing' ? '安装中' : '下载更新';
-  const message = problem || status?.error || (phase && labels[phase]) ||
-    (status?.version ? `${ready ? '已下载' : '可用版本'} ${status.version}` : '');
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!starting) void start(new FormData(event.currentTarget).get('password'));
+  }
 
+  if (status && !status.supported) return web
+    ? <small className="muted">未接入宿主机更新器</small>
+    : null;
+
+  const percent = status && phase === 'downloading' && status.total > 0
+    ? Math.floor(status.downloaded * 100 / status.total)
+    : null;
+  const button = phase === 'checking' ? '正在检查'
+    : phase === 'downloading' ? (percent === null ? '正在下载' : '下载中 ' + percent + '%')
+    : phase === 'waiting' ? '等待同步空闲'
+    : phase === 'installing' ? '正在更新'
+    : '检查并更新';
+  const result = phase === 'current' ? '已是最新版本'
+    : phase === 'complete' && status ? '已更新至 ' + status.version
+    : active ? status?.version : '';
+  const message = (!confirming && problem) || status?.error || result;
   return <div className="about-update">
-    <div className="about-update-actions">
-      <button type="button" className="about-check-update" aria-label="检查更新" title="检查更新"
-        disabled={!status || active || ready} onClick={() => void command('update_check')}>
-        <Icon name="refresh" />
-      </button>
-      <button type="button" className="btn primary about-download" disabled={!ready && phase !== 'available'}
-        onClick={() => void command(ready ? 'update_install' : 'update_download')}>{button}</button>
-      <label className="about-update-option">
-        <input type="checkbox" checked={status?.autoInstall ?? false}
-          disabled={!status || ready || phase === 'waiting' || phase === 'installing'}
-          onChange={event => void command('update_auto', { value: event.currentTarget.checked })} />
-        <span>下载完自动安装</span>
-      </label>
-    </div>
-    <small className="about-update-message" role="status" title={message}>{message}</small>
+    <button type="button" className="btn primary" disabled={starting || active || (!status && !problem)}
+      onClick={() => {
+        if (web) {
+          setProblem('');
+          setConfirming(true);
+        } else {
+          void start();
+        }
+      }}>{button}</button>
+    <small className="about-update-message" role="status" title={message || undefined}>{message}</small>
+    {web && confirming && <Modal title="检查并更新服务节点" busy={starting} onSubmit={submit}
+      onCancel={() => { setProblem(''); setConfirming(false); }} actions={<>
+        <button type="button" className="btn" disabled={starting} onClick={() => { setProblem(''); setConfirming(false); }}>取消</button>
+        <button type="submit" className="btn primary" disabled={starting}>检查并更新</button>
+      </>}>
+      <p>有新版时，宿主机将在同步空闲后更新服务。页面会短暂断开。</p>
+      <label className="app-modal-field">管理员密码<input autoFocus required name="password" type="password" autoComplete="current-password" /></label>
+      {problem && <p className="app-modal-problem" role="alert">{problem}</p>}
+    </Modal>}
   </div>;
 }

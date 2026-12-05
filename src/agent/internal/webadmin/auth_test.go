@@ -176,18 +176,46 @@ func TestVerificationExpiresAndPasswordChangeRotatesSessions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := a.verify(one, testPassword); err != nil || !a.verified(one) || a.verified(two) {
-		t.Fatal("verification must be limited to the current session")
+	if _, err := a.verify(one, testPassword); err != errSession || a.session(one).SignedIn || a.verified(two) {
+		t.Fatal("a second login must revoke the first session without granting verified writes")
+	}
+	if _, err := a.verify(two, testPassword); err != nil || !a.verified(two) {
+		t.Fatal("verification must apply to the current session")
 	}
 	now = now.Add(5 * time.Minute)
-	if a.verified(one) {
+	if a.verified(two) {
 		t.Fatal("verification did not expire")
 	}
-	if _, err := a.verify(one, testPassword); err != nil {
+	if _, err := a.verify(two, testPassword); err != nil {
 		t.Fatal(err)
 	}
-	updated, err := a.changePassword(one, "Updated!1234")
+	updated, err := a.changePassword(two, "Updated!1234")
 	if err != nil || !a.session(updated).SignedIn || a.session(one).SignedIn || a.session(two).SignedIn || a.verified(updated) {
 		t.Fatal("password change must revoke previous sessions and their verification")
+	}
+}
+
+func TestReadOnlySessionChecksDoNotRenewIdleDeadline(t *testing.T) {
+	a := activatedAuth(t, filepath.Join(t.TempDir(), "auth.json"))
+	now := time.Now()
+	a.now = func() time.Time { return now }
+	token, _, err := a.login(adminName, testPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(9 * time.Minute)
+	if view := a.session(token); !view.SignedIn || view.ValidForMillis != time.Minute.Milliseconds() {
+		t.Fatalf("unexpected idle state: %+v", view)
+	}
+	if view := a.sessionView(token, true); view.ValidForMillis != sessionIdle.Milliseconds() {
+		t.Fatalf("actual activity must renew the idle deadline: %+v", view)
+	}
+	now = now.Add(9 * time.Minute)
+	if !a.session(token).SignedIn {
+		t.Fatal("session should be active after recent user activity")
+	}
+	now = now.Add(time.Minute)
+	if a.session(token).SignedIn || a.sessionView(token, true).SignedIn {
+		t.Fatal("an expired session must not be renewed")
 	}
 }

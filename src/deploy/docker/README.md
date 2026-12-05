@@ -22,6 +22,22 @@ docker compose -p synccat -f src/deploy/docker/compose.source.yaml ps
 
 从对应的 GitHub Release 下载与 Windows 同版本的 Docker 离线包。首次部署在部署目录解包，会自动创建独立的状态卷和文件卷。升级已有节点时，在临时目录解包并校验、导入镜像后，将部署目录的 `SYNCCAT_VERSION` 改为新版本，再使用原 Compose 项目启动。保留原来的 `.env` 和挂载配置。[SyncCat Releases](https://github.com/maxxie6418/SyncCat/releases)
 
+### 接入网页更新
+
+从 `v0.7.1` 起，Docker 发布包提供 Linux amd64 宿主机更新器及 `compose.update.yaml`。接入时保留原 Compose 项目名、主文件、`.env`、端口与数据卷。更新器只更新这个项目的 SyncCat 服务，网页仅连接一个按项目配置的本地套接字。Docker 和 GitHub 凭据由宿主机管理。
+
+1. 校验正式离线包，将其中的 `synccat-updater` 用 `install -m 0755` 放到宿主机，例如 `/usr/local/bin/synccat-updater`。把 `compose.update.yaml` 放在现有 Compose 主文件旁。已有源码部署继续用其 `compose.source.yaml`。已有多个 Compose 文件时，按原部署顺序为每个文件提供一个 `--compose` 参数。
+2. 在原部署的 `.env` 填写 `SYNCCAT_UPDATE_SOCKET_DIR=/var/lib/synccat-updater/synccat`。为每个项目分配独立目录。先创建父目录，保持末级目录由更新器创建并设置权限。私有仓库的 `SYNCCAT_UPDATE_GITHUB_TOKEN` 通过宿主机进程环境提供，权限为本项目的 Contents 只读。用 systemd 管理时可放在仅宿主机管理员可读的 `EnvironmentFile`。
+3. 对正在运行的 `v0.7.0` 节点，确认同步空闲后用下方命令加 `--bootstrap` 执行首次升级。首次接入与日常更新共用 Release 验签，首次接入完成后，以同一命令去掉 `--bootstrap` 常驻运行。对已经运行 `v0.7.1` 或更新版本的节点，启动常驻更新器后，用原 Compose 主文件和 `compose.update.yaml` 一起重建一次服务，以挂载本地套接字。
+
+```bash
+/usr/local/bin/synccat-updater docker-host --project synccat \
+  --compose /opt/synccat/compose.yaml --env-file /opt/synccat/.env \
+  --socket-dir /var/lib/synccat-updater/synccat
+```
+
+接入后在「系统设置 → 引擎与运行 → 运行信息」点击「检查并更新」，输入管理员密码。有新版时会验证对应 Docker 发布包的签名和 SHA-256，等待同步空闲，使用原 Compose 项目和数据卷重建，核对新版健康状态和原设备 ID。健康检查失败时会尝试使用原镜像和配置回退。后续在宿主机手动管理此项目时，Compose 命令同时指定原主文件和 `compose.update.yaml`。
+
 ```bash
 tar -xzf SyncCat-v0.6.0-linux-amd64-docker.tar.gz
 sha256sum -c SHA256SUMS
@@ -50,6 +66,8 @@ ssh -N -L 17680:127.0.0.1:17680 USER@SERVER
 ```
 
 首次打开网页时，输入激活码、管理员账号和新密码。密码至少 8 位，同时包含英文字母和数字。保存后直接进入总概览，激活码立即失效，后续使用账号和密码登录。5 分钟内累计输错激活码或登录凭据 3 次会锁定 10 分钟，锁定随状态卷保存。已配置管理员的节点升级时沿用现有账号和密码。每台服务器单独完成初始化。需要修改宿主机 Web 端口时在 `.env` 设置 `SYNCCAT_WEB_PORT`。同一宿主机的多个节点各自使用独立 Web 端口。
+
+管理页面 10 分钟无操作后需重新登录，页面后台刷新不会续期。管理员的新登录会使之前的设备或浏览器会话失效。单次会话最长 8 小时。
 
 配置宿主机 HTTPS 反向代理时，将相应的 HTTPS 源地址填入 `SYNCCAT_WEB_ORIGIN`，例如 `https://sync.example.com`。代理指向本机 Web 端口，保留访问域名的 `Host`，并以实际协议覆盖 `X-Forwarded-Proto`。按部署网络限制 Web 端口的外部访问，尤其在较旧的 Docker Engine 上。[Docker 端口发布](https://docs.docker.com/engine/network/port-publishing/)
 

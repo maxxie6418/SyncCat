@@ -22,6 +22,7 @@ const (
 	loginWindow     = 5 * time.Minute
 	loginLock       = 10 * time.Minute
 	sessionLifetime = 8 * time.Hour
+	sessionIdle     = 10 * time.Minute
 )
 
 var (
@@ -59,7 +60,11 @@ type auth struct {
 }
 
 type loginSession struct {
-	expires, verifiedUntil time.Time
+	expires, idleUntil, verifiedUntil time.Time
+}
+
+func (s loginSession) deadline() time.Time {
+	return minTime(s.expires, s.idleUntil)
 }
 
 func readAuthState(file string) (authState, error) {
@@ -200,24 +205,33 @@ func (a *auth) rejectAttempt(now time.Time, reason error) (string, time.Time, er
 }
 
 func (a *auth) startSession(now time.Time) string {
-	for token, session := range a.sessions {
-		if !now.Before(session.expires) {
-			delete(a.sessions, token)
-		}
-	}
+	clear(a.sessions)
 	value := make([]byte, 32)
 	rand.Read(value)
 	token := base64.RawURLEncoding.EncodeToString(value)
-	a.sessions[token] = loginSession{expires: now.Add(sessionLifetime)}
+	a.sessions[token] = loginSession{expires: now.Add(sessionLifetime), idleUntil: now.Add(sessionIdle)}
 	return token
 }
 
 func (a *auth) session(token string) sessionView {
+	return a.sessionView(token, false)
+}
+
+func (a *auth) sessionView(token string, active bool) sessionView {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	now := a.now()
-	alive := now.Before(a.sessions[token].expires)
-	view := sessionView{SignedIn: alive, NeedsActivation: a.state.MustChange}
+	session := a.sessions[token]
+	view := sessionView{SignedIn: now.Before(session.deadline()), NeedsActivation: a.state.MustChange}
+	if view.SignedIn {
+		if active {
+			session.idleUntil = now.Add(sessionIdle)
+			a.sessions[token] = session
+		}
+		view.ValidForMillis = max(1, session.deadline().Sub(now).Milliseconds())
+	} else {
+		delete(a.sessions, token)
+	}
 	if now.Before(a.state.LockedUntil) {
 		view.LockedUntil = a.state.LockedUntil.UnixMilli()
 	}
@@ -235,7 +249,7 @@ func (a *auth) verify(token, password string) (time.Time, error) {
 	defer a.mu.Unlock()
 	now := a.now()
 	session := a.sessions[token]
-	if !now.Before(session.expires) {
+	if !now.Before(session.deadline()) {
 		return time.Time{}, errSession
 	}
 	if now.Before(a.state.LockedUntil) {
@@ -249,7 +263,10 @@ func (a *auth) verify(token, password string) (time.Time, error) {
 		_, until, err := a.rejectAttempt(a.now(), errCredentials)
 		return until, err
 	}
-	session.verifiedUntil = minTime(session.expires, a.now().Add(5*time.Minute))
+	if !a.now().Before(session.deadline()) {
+		return time.Time{}, errSession
+	}
+	session.verifiedUntil = minTime(session.deadline(), a.now().Add(5*time.Minute))
 	a.sessions[token] = session
 	return session.verifiedUntil, nil
 }
@@ -264,13 +281,15 @@ func minTime(a, b time.Time) time.Time {
 func (a *auth) verified(token string) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return a.now().Before(a.sessions[token].verifiedUntil)
+	session := a.sessions[token]
+	return a.now().Before(minTime(session.verifiedUntil, session.deadline()))
 }
 
 func (a *auth) changePassword(token, password string) (string, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if !a.now().Before(a.sessions[token].verifiedUntil) {
+	session := a.sessions[token]
+	if !a.now().Before(minTime(session.verifiedUntil, session.deadline())) {
 		return "", errSession
 	}
 	if !qualifies(password) || password == "admin321" {
@@ -283,7 +302,6 @@ func (a *auth) changePassword(token, password string) (string, error) {
 	if err := a.save(state); err != nil {
 		return "", err
 	}
-	clear(a.sessions)
 	return a.startSession(a.now()), nil
 }
 

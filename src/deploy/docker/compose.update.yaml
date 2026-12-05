@@ -1,0 +1,11 @@
+services:
+  synccat:
+    environment:
+      SYNCCAT_UPDATE_SOCKET: /run/synccat-update/host.sock
+    volumes:
+      - type: bind
+        source: ${SYNCCAT_UPDATE_SOCKET_DIR:?Set the host updater socket directory}
+        target: /run/synccat-update
+        read_only: true
+        bind:
+          create_host_path: false

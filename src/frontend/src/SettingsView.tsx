@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { invoke } from '@tauri-apps/api/core';
+import { useEffect, useState } from 'react';
 import { Modal } from './Modal';
 import { UpdateControls } from './UpdateControls';
 import { Card, DisabledAction, Tabs, Tip } from './ui';
@@ -20,6 +21,41 @@ function PendingSelect({ name }: { name: string }) {
 
 function PendingSwitch({ name }: { name: string }) {
   return <input type="checkbox" role="switch" className="setting-switch" aria-label={name + '（暂未接入）'} title="暂未接入" disabled />;
+}
+
+function AutostartSetting() {
+  const [enabled, setEnabled] = useState<boolean | null>();
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    let current = true;
+    void invoke<boolean | null>('autostart_status').then(value => {
+      if (current) setEnabled(value);
+    }, () => {
+      if (current) setError('无法读取自启动设置');
+    });
+    return () => { current = false; };
+  }, []);
+
+  async function toggle(value: boolean) {
+    setPending(true);
+    setError('');
+    try {
+      setEnabled(await invoke<boolean | null>('set_autostart', { enabled: value }));
+    } catch {
+      setError('无法修改自启动设置，请重试');
+    } finally {
+      setPending(false);
+    }
+  }
+
+  if (enabled === null) return null;
+  return <Setting name="登录后静默自启" description={error || '登录 Windows 后从托盘启动。'}>
+    <input type="checkbox" role="switch" className="setting-switch" aria-label="登录后静默自启"
+      checked={enabled ?? false} disabled={enabled === undefined || pending}
+      onChange={event => void toggle(event.currentTarget.checked)} />
+  </Setting>;
 }
 
 export function SettingsView({ ws, theme, setTheme, openDeveloperTools }: {
@@ -48,7 +84,7 @@ export function SettingsView({ ws, theme, setTheme, openDeveloperTools }: {
           </select></Setting>
         </Card>
         {desktop && <Card title="启动与托盘">
-          <Setting name="登录后静默自启" description="暂未接入"><PendingSwitch name="登录后静默自启" /></Setting>
+          <AutostartSetting />
           <Setting name="关窗后继续同步" description="关闭窗口后后台继续同步，从托盘打开时重建窗口。" />
         </Card>}
       </> },
@@ -70,7 +106,7 @@ export function SettingsView({ ws, theme, setTheme, openDeveloperTools }: {
         </Card>
       </> },
       { id: 'engine', label: desktop ? '引擎与卸载' : '引擎与运行', content: <>
-        <Card title={desktop ? '关于' : '运行信息'} action={desktop ? <UpdateControls /> : undefined}><dl className="settings-facts">{engineFacts.map(({ label, value }) => <div className="setting-row" key={label}>
+        <Card title={desktop ? '关于' : '运行信息'} action={desktop || ws.web ? <UpdateControls web={ws.web} /> : undefined}><dl className="settings-facts">{engineFacts.map(({ label, value }) => <div className="setting-row" key={label}>
           <dt>{label}</dt><dd className="mono">{value ? <button className="setting-copy" type="button" onClick={() => void ws.copyValue(value, label)} title={`复制${label}`}>{value}</button> : '—'}</dd>
         </div>)}</dl></Card>
         <div className="settings-stack">

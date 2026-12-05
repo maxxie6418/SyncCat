@@ -22,15 +22,30 @@ if ($ImageOnly) { return }
 
 $release = New-Item -ItemType Directory -Force (Join-Path $ReleaseRoot "v$version/linux-amd64/docker")
 $stage = New-Item -ItemType Directory (Join-Path ([IO.Path]::GetTempPath()) ("synccat-docker-" + [guid]::NewGuid()))
+$archive = "SyncCat-v$version-linux-amd64-docker.tar.gz"
+$files = @('image.tar', 'compose.yaml', 'compose.update.yaml', 'deploy.sh', 'README.md', 'synccat-updater', '.env')
 try {
-    $archive = "SyncCat-v$version-linux-amd64-docker.tar.gz"
+    $key = (Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'desktop-update-public-key.txt')).Trim()
+    if ($key -notmatch '^[A-Za-z0-9+/]{43}=$') { throw 'Invalid update public key.' }
+    $previousBuildEnv = @($env:GOOS, $env:GOARCH, $env:CGO_ENABLED)
+    Push-Location -LiteralPath (Join-Path $source 'agent')
+    try {
+        $env:GOOS = 'linux'
+        $env:GOARCH = 'amd64'
+        $env:CGO_ENABLED = '0'
+        & go build -mod=readonly -trimpath -buildvcs=false -ldflags "-s -w -X main.appVersion=$version -X main.publicKey=$key" -o (Join-Path $stage.FullName 'synccat-updater') ./cmd/synccat-updater
+        if ($LASTEXITCODE -ne 0) { throw 'Docker host updater build failed.' }
+    } finally {
+        $env:GOOS, $env:GOARCH, $env:CGO_ENABLED = $previousBuildEnv
+        Pop-Location
+    }
+
     & docker @context image save --output (Join-Path $stage.FullName 'image.tar') $image
     if ($LASTEXITCODE -ne 0) { throw 'Could not export the image.' }
-    foreach ($name in 'compose.yaml', 'deploy.sh', 'README.md') {
+    foreach ($name in 'compose.yaml', 'compose.update.yaml', 'deploy.sh', 'README.md') {
         Copy-Item -LiteralPath (Join-Path $deploy $name) -Destination $stage.FullName
     }
     [IO.File]::WriteAllText((Join-Path $stage.FullName '.env'), "SYNCCAT_VERSION=$version`n")
-    $files = @('image.tar', 'compose.yaml', 'deploy.sh', 'README.md', '.env')
     $sums = foreach ($file in $files) {
         $digest = (Get-FileHash -LiteralPath (Join-Path $stage.FullName $file) -Algorithm SHA256).Hash.ToLowerInvariant()
         "$digest  $file"
@@ -42,7 +57,7 @@ try {
     Move-Item -LiteralPath (Join-Path $stage.FullName $archive) -Destination $archivePath -Force
     Write-Output $archivePath
 } finally {
-    foreach ($file in 'image.tar', 'compose.yaml', 'deploy.sh', 'README.md', '.env', 'SHA256SUMS', $archive) {
+    foreach ($file in $files + @('SHA256SUMS', $archive)) {
         $path = Join-Path $stage.FullName $file
         if (Test-Path -LiteralPath $path -PathType Leaf) { Remove-Item -LiteralPath $path -Force }
     }
