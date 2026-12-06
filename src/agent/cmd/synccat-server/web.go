@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"synccat/agent/internal/connectivity"
 	"synccat/agent/internal/observe"
 	"synccat/agent/internal/webadmin"
 )
@@ -80,7 +81,7 @@ func recordObservation(ctx context.Context, console *webadmin.Console) {
 				select {
 				case console.Gate <- struct{}{}:
 					defer func() { <-console.Gate }()
-					return console.Manager.CaptureObservation()
+					return connectivity.CaptureObservation(console.Manager, console.Tailnet)
 				case <-ctx.Done():
 					return observe.Source{}
 				}

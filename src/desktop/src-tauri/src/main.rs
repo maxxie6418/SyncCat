@@ -100,6 +100,31 @@ async fn tailnet_logout(backend: State<'_, Backend>) -> CommandResult {
 }
 
 #[tauri::command]
+async fn local_file(request: Value, backend: State<'_, Backend>) -> CommandResult {
+    backend.request(json!({"action":"local_file","file":request})).await
+}
+
+#[tauri::command]
+async fn activity_query(query: Value, backend: State<'_, Backend>) -> CommandResult {
+    backend.request(json!({"action":"activity_query","activity":query})).await
+}
+
+#[tauri::command]
+async fn activity_export(query: Value, window: WebviewWindow, backend: State<'_, Backend>) -> CommandResult {
+    let Some(path) = rfd::AsyncFileDialog::new()
+        .set_parent(&window)
+        .set_title("导出文件活动")
+        .set_file_name("synccat-activity.csv")
+        .add_filter("CSV", &["csv"])
+        .save_file()
+        .await
+    else {
+        return Ok(Value::Null);
+    };
+    backend.request(json!({"action":"activity_export","activity":query,"path":path.path()})).await
+}
+
+#[tauri::command]
 async fn authorize_tailnet(backend: State<'_, Backend>) -> Result<bool, String> {
     let current = backend
         .request(json!({"action":"tailnet_authorization_url"}))
@@ -354,6 +379,9 @@ fn main() {
             tailnet_status,
             tailnet_change,
             tailnet_logout,
+            local_file,
+            activity_query,
+            activity_export,
             authorize_tailnet,
             add_space,
             peer_action,

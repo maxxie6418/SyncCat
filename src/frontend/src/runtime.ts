@@ -17,8 +17,18 @@ export type DeviceNetworkRequest =
   | { action: 'tailnet_bind'; deviceId: string; node: string }
   | { action: 'device_route'; deviceId: string; route: DeviceNetwork['route'] };
 
+type LocalFileRequest =
+  | { action: 'list'; space: string; path: string; offset: number }
+  | { action: 'preview'; space: string; path: string }
+  | { action: 'save'; space: string; path: string; text: string; tag: string };
+
+export type ActivityQuery = { q: string; space: string; action: string; from?: number; offset?: number };
+
 // This boundary owns the desktop transport. Shared views only consume product data.
 export const desktop = {
+  localFile: <T>(request: LocalFileRequest) => invoke<T>('local_file', { request }),
+  activity: <T>(query: ActivityQuery) => invoke<T>('activity_query', { query }),
+  exportActivity: (query: ActivityQuery) => invoke<number | null>('activity_export', { query }),
   snapshot: () => invoke<Snapshot>('snapshot'),
   pauseSpaces: (paused: boolean) => invoke<Snapshot>('set_transfer_paused', { paused }),
   transferLimits: (deviceId?: string, limits?: RateLimits) => invoke<RateLimits>('transfer_limits', { deviceId, limits }),

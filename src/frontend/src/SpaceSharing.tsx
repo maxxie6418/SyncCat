@@ -7,7 +7,7 @@ import { Modal } from './Modal';
 import { SendLinkInvite } from './LinkInvites';
 import { SyncModeSelect } from './SyncModeSettings';
 import type { Invitation, SyncMode } from './model';
-import { Badge, Card, DisabledAction, Icon, Placeholder } from './ui';
+import { Badge, Card, Icon } from './ui';
 import type { Workspace } from './useWorkspace';
 
 const percent = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 1 });
@@ -29,7 +29,7 @@ function progressText(peer: PeerProgress) {
   return `${percent.format(peer.completion)}% · ${peer.needItems.toLocaleString('zh-CN')} 项待同步`;
 }
 
-export function SpaceSharing({ space, ws }: { space: Space; ws: Workspace }) {
+export function SpaceSharing({ space, ws, openActivity }: { space: Space; ws: Workspace; openActivity: (id: string) => void }) {
   const [selected, setSelected] = useState('');
   const [inviting, setInviting] = useState(false);
   const [inviteError, setInviteError] = useState('');
@@ -95,8 +95,8 @@ export function SpaceSharing({ space, ws }: { space: Space; ws: Workspace }) {
       {inviteError && <p className="app-modal-problem" role="alert">{inviteError}</p>}
     </Modal>}
     <div className="space-activity">
-      <div className="card-head"><h3>文件活动记录</h3><DisabledAction>全部活动</DisabledAction></div>
-      <Placeholder>文件活动记录暂未接入</Placeholder>
+      <div className="card-head"><h3>文件活动记录</h3>
+        <button className="btn" type="button" disabled={!ws.snapshot?.activityAvailable} onClick={() => openActivity(space.id)}>全部活动</button></div>
     </div>
     {stopping ? <PeerConfirm title={stopTitle} detail={`停止向「${deviceName(stopping.deviceId, devices.get(stopping.deviceId))}」分享此空间。双方已有文件保留。`}
       busy={busy} confirmDisabled={!ready} onCancel={() => setStopping(null)} onConfirm={async () => {

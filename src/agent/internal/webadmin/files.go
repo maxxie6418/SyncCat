@@ -155,6 +155,47 @@ func previewKind(name string) string {
 	return ""
 }
 
+type fileListing struct {
+	Items []fileEntry `json:"items"`
+	Next  int         `json:"next,omitempty"`
+}
+
+func listDirectory(root *os.Root, name string, offset int) (fileListing, error) {
+	dir, err := openDirectory(root, name)
+	if err != nil {
+		return fileListing{}, errPath
+	}
+	defer dir.Close()
+	entries, err := fs.ReadDir(dir.FS(), ".")
+	if err != nil {
+		return fileListing{}, errPath
+	}
+	visible := entries[:0]
+	for _, entry := range entries {
+		if entry.Type().IsRegular() || entry.IsDir() {
+			if _, err := relativePath(entry.Name(), false); err == nil {
+				visible = append(visible, entry)
+			}
+		}
+	}
+	sort.SliceStable(visible, func(i, j int) bool { return visible[i].IsDir() && !visible[j].IsDir() })
+	start := min(max(0, offset), len(visible))
+	end := min(start+200, len(visible))
+	items := make([]fileEntry, 0, end-start)
+	for _, entry := range visible[start:end] {
+		info, err := entry.Info()
+		if err != nil || !(info.IsDir() || info.Mode().IsRegular()) {
+			continue
+		}
+		kind := ""
+		if info.Mode().IsRegular() {
+			kind = previewKind(entry.Name())
+		}
+		items = append(items, fileEntry{entry.Name(), path.Join(name, entry.Name()), info.IsDir(), info.Size(), info.ModTime().UnixMilli(), kind})
+	}
+	return fileListing{Items: items, Next: nextOffset(end, len(visible))}, nil
+}
+
 func (c *Console) listFiles(w http.ResponseWriter, r *http.Request) {
 	name, err := relativePath(r.URL.Query().Get("path"), true)
 	if err != nil {
@@ -163,44 +204,12 @@ func (c *Console) listFiles(w http.ResponseWriter, r *http.Request) {
 	}
 	offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
 	c.withSpace(w, r, func(_ context.Context, _ string, root *os.Root) {
-		dir, err := openDirectory(root, name)
+		result, err := listDirectory(root, name, offset)
 		if err != nil {
-			consoleError(w, http.StatusNotFound, errPath)
+			consoleError(w, http.StatusNotFound, err)
 			return
 		}
-		defer dir.Close()
-		entries, err := fs.ReadDir(dir.FS(), ".")
-		if err != nil {
-			consoleError(w, http.StatusBadRequest, errPath)
-			return
-		}
-		visible := entries[:0]
-		for _, entry := range entries {
-			if entry.Type().IsRegular() || entry.IsDir() {
-				if _, err := relativePath(entry.Name(), false); err == nil {
-					visible = append(visible, entry)
-				}
-			}
-		}
-		sort.SliceStable(visible, func(i, j int) bool { return visible[i].IsDir() && !visible[j].IsDir() })
-		start := min(max(0, offset), len(visible))
-		end := min(start+200, len(visible))
-		items := make([]fileEntry, 0, end-start)
-		for _, entry := range visible[start:end] {
-			info, err := entry.Info()
-			if err != nil || !(info.IsDir() || info.Mode().IsRegular()) {
-				continue
-			}
-			kind := ""
-			if info.Mode().IsRegular() {
-				kind = previewKind(entry.Name())
-			}
-			items = append(items, fileEntry{entry.Name(), path.Join(name, entry.Name()), info.IsDir(), info.Size(), info.ModTime().UnixMilli(), kind})
-		}
-		writeJSON(w, http.StatusOK, struct {
-			Items []fileEntry `json:"items"`
-			Next  int         `json:"next,omitempty"`
-		}{items, nextOffset(end, len(visible))})
+		writeJSON(w, http.StatusOK, result)
 	})
 }
 
@@ -386,6 +395,9 @@ func (c *Console) replaceFile(root *os.Root, space, name string, source io.Reade
 	}
 	current, err := dir.Lstat(base)
 	if err != nil || !os.SameFile(info, current) || info.Size() != current.Size() || !info.ModTime().Equal(current.ModTime()) {
+		return errChanged
+	}
+	if err := old.Close(); err != nil {
 		return errChanged
 	}
 	if err := dir.Rename(temp, base); err != nil {

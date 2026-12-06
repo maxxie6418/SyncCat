@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { Modal } from '../Modal';
 import { api } from './requests';
@@ -15,32 +15,37 @@ export function consoleURL(action: string, params: Record<string, string | numbe
 }
 
 export function useConsoleQuery<T>(url: string | null, interval?: number) {
-  const [result, setResult] = useState<{ url: string; value?: T; error?: string }>();
+  const read = useMemo(() => url ? (signal: AbortSignal) => api<T>(url, undefined, signal) : null, [url]);
+  return useResourceQuery(read, interval);
+}
+
+export function useResourceQuery<T>(read: ((signal: AbortSignal) => Promise<T>) | null, interval?: number) {
+  const [result, setResult] = useState<{ read: typeof read; value?: T; error?: string }>();
   const [revision, setRevision] = useState(0);
   const refresh = useCallback(() => setRevision(value => value + 1), []);
   useEffect(() => {
-    if (!url) return;
+    if (!read) return;
     const controller = new AbortController();
-    void api<T>(url, undefined, controller.signal).then(value => {
-      if (!controller.signal.aborted) setResult({ url, value });
+    void read(controller.signal).then(value => {
+      if (!controller.signal.aborted) setResult({ read, value });
     }, reason => {
-      if (!controller.signal.aborted) setResult({ url, error: errorMessage(reason) });
+      if (!controller.signal.aborted) setResult({ read, error: errorMessage(reason) });
     });
     return () => controller.abort();
-  }, [revision, url]);
+  }, [revision, read]);
   useEffect(() => {
-    if (!url || !interval) return;
+    if (!read || !interval) return;
     const timer = window.setInterval(() => { if (!document.hidden) refresh(); }, interval);
     return () => window.clearInterval(timer);
-  }, [interval, refresh, url]);
-  return { value: result?.url === url ? result.value : undefined, error: result?.url === url ? result.error : undefined, refresh };
+  }, [interval, refresh, read]);
+  return { value: result?.read === read ? result.value : undefined, error: result?.read === read ? result.error : undefined, refresh };
 }
 
 export function verifyAdministrator(password: FormDataEntryValue | null) {
   return api<{ verifiedUntil: number }>(consoleURL('verify'), { password });
 }
 
-export function VerifyDialog({ title, children, run, close }: { title: string; children?: ReactNode; run: () => Promise<void>; close: () => void }) {
+export function VerifyDialog({ title, children, run, close, verify = true }: { title: string; children?: ReactNode; run: () => Promise<void>; close: () => void; verify?: boolean }) {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState('');
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -50,7 +55,7 @@ export function VerifyDialog({ title, children, run, close }: { title: string; c
     setBusy(true);
     setProblem('');
     try {
-      await verifyAdministrator(password);
+      if (verify) await verifyAdministrator(password);
       await run();
       close();
     } catch (reason) {
@@ -64,7 +69,7 @@ export function VerifyDialog({ title, children, run, close }: { title: string; c
     <button type="submit" className="btn primary" disabled={busy}>{busy ? '处理中…' : '确认'}</button>
   </>}>
     {children}
-    <label className="app-modal-field">管理员密码<input required autoFocus name="password" type="password" autoComplete="current-password" /></label>
+    {verify && <label className="app-modal-field">管理员密码<input required autoFocus name="password" type="password" autoComplete="current-password" /></label>}
     {problem && <p role="alert" className="app-modal-problem">{problem}</p>}
   </Modal>;
 }

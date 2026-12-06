@@ -5,12 +5,15 @@ import (
 	"database/sql"
 	"encoding/csv"
 	"errors"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
+
+	"synccat/agent/internal/syncthing"
 
 	_ "modernc.org/sqlite"
 )
@@ -69,6 +72,19 @@ func (c *Console) RecordActivity(ctx context.Context) {
 	if c.Activity == nil {
 		return
 	}
+	c.Activity.Record(ctx, func(poll context.Context, engine int64, cursor int) (int64, int, []syncthing.FileEvent, error) {
+		select {
+		case c.Gate <- struct{}{}:
+			read := c.Manager.CaptureFileEvents()
+			<-c.Gate
+			return read(poll, engine, cursor)
+		case <-poll.Done():
+			return 0, 0, nil, poll.Err()
+		}
+	})
+}
+
+func (a *Activity) Record(ctx context.Context, read syncthing.FileEventReader) {
 	timer := time.NewTicker(3 * time.Second)
 	defer timer.Stop()
 	var engine int64
@@ -76,21 +92,15 @@ func (c *Console) RecordActivity(ctx context.Context) {
 	for {
 		select {
 		case now := <-timer.C:
-			_, _ = c.Activity.db.ExecContext(ctx, `DELETE FROM signin_history WHERE at < ?`, now.Add(-activityDays*24*time.Hour).UnixMilli())
+			_, _ = a.db.ExecContext(ctx, `DELETE FROM signin_history WHERE at < ?`, now.Add(-activityDays*24*time.Hour).UnixMilli())
 			func() {
 				poll, cancel := context.WithTimeout(ctx, 2*time.Second)
 				defer cancel()
-				select {
-				case c.Gate <- struct{}{}:
-				case <-poll.Done():
-					return
-				}
-				generation, next, rows, err := c.Manager.FileEvents(poll, engine, cursor)
-				<-c.Gate
+				generation, next, rows, err := read(poll, engine, cursor)
 				if err != nil {
 					return
 				}
-				tx, err := c.Activity.db.BeginTx(ctx, nil)
+				tx, err := a.db.BeginTx(ctx, nil)
 				if err != nil {
 					return
 				}
@@ -124,68 +134,107 @@ func (c *Console) logFileAction(ctx context.Context, space, path, action string)
 	}
 }
 
-func (c *Console) activityList(w http.ResponseWriter, r *http.Request) {
-	if c.Activity == nil {
-		consoleError(w, http.StatusServiceUnavailable, errors.New("文件活动数据库不可用。"))
-		return
+type ActivityQuery struct {
+	Term   string `json:"q"`
+	Space  string `json:"space"`
+	Action string `json:"action"`
+	From   int64  `json:"from"`
+	To     int64  `json:"to"`
+	Offset int    `json:"offset"`
+}
+
+type ActivityPage struct {
+	Items []activityEntry `json:"items"`
+	Next  int             `json:"next,omitempty"`
+}
+
+func (a *Activity) Query(ctx context.Context, query ActivityQuery, export bool) (ActivityPage, error) {
+	if a == nil {
+		return ActivityPage{}, errors.New("文件活动数据库不可用。")
 	}
-	query := r.URL.Query()
-	term := strings.TrimSpace(query.Get("q"))
-	space, action := query.Get("space"), query.Get("action")
-	from, _ := strconv.ParseInt(query.Get("from"), 10, 64)
-	to, _ := strconv.ParseInt(query.Get("to"), 10, 64)
-	offset, _ := strconv.Atoi(query.Get("offset"))
-	offset = min(max(0, offset), activityRows)
-	if to <= 0 {
-		to = time.Now().UnixMilli()
+	query.Term = strings.TrimSpace(query.Term)
+	query.Offset = min(max(0, query.Offset), activityRows)
+	if query.To <= 0 {
+		query.To = time.Now().UnixMilli()
 	}
-	export := query.Get("export") == "csv"
 	limit := 201
 	if export {
-		limit, offset = activityRows, 0
+		limit, query.Offset = activityRows, 0
 	}
-	rows, err := c.Activity.db.QueryContext(r.Context(), `SELECT id,at,space,path,action FROM activity
+	rows, err := a.db.QueryContext(ctx, `SELECT id,at,space,path,action FROM activity
  WHERE at >= ? AND at <= ? AND (? = '' OR space = ?) AND (? = '' OR action = ?) AND instr(lower(path), lower(?)) > 0
  AND NOT EXISTS (SELECT 1 FROM space_access WHERE space_access.space = activity.space AND mode = 'hidden')
-ORDER BY at DESC, id DESC LIMIT ? OFFSET ?`, from, to, space, space, action, action, term, limit, offset)
+ORDER BY at DESC, id DESC LIMIT ? OFFSET ?`, query.From, query.To, query.Space, query.Space, query.Action, query.Action, query.Term, limit, query.Offset)
 	if err != nil {
-		consoleError(w, http.StatusServiceUnavailable, errors.New("无法读取文件活动。"))
-		return
+		return ActivityPage{}, errors.New("无法读取文件活动。")
 	}
 	defer rows.Close()
-	items := []activityEntry{}
+	page := ActivityPage{Items: []activityEntry{}}
 	for rows.Next() {
 		var item activityEntry
 		if err := rows.Scan(&item.ID, &item.At, &item.Space, &item.Path, &item.Action); err != nil {
-			consoleError(w, http.StatusServiceUnavailable, errors.New("无法读取文件活动。"))
-			return
+			return ActivityPage{}, errors.New("无法读取文件活动。")
 		}
-		items = append(items, item)
+		page.Items = append(page.Items, item)
 	}
 	if err := rows.Err(); err != nil {
-		consoleError(w, http.StatusServiceUnavailable, errors.New("无法读取文件活动。"))
+		return ActivityPage{}, errors.New("无法读取文件活动。")
+	}
+	if !export && len(page.Items) == limit {
+		page.Items = page.Items[:limit-1]
+		page.Next = query.Offset + len(page.Items)
+	}
+	return page, nil
+}
+
+func (p ActivityPage) WriteCSV(destination io.Writer) error {
+	writer := csv.NewWriter(destination)
+	_ = writer.Write([]string{"时间", "空间", "路径", "操作"})
+	for _, row := range p.Items {
+		_ = writer.Write([]string{time.UnixMilli(row.At).Format(time.RFC3339), csvCell(row.Space), csvCell(row.Path), row.Action})
+	}
+	writer.Flush()
+	return writer.Error()
+}
+
+func (a *Activity) Export(ctx context.Context, query ActivityQuery, target string) (int, error) {
+	if !filepath.IsAbs(target) {
+		return 0, errors.New("导出路径无效。")
+	}
+	page, err := a.Query(ctx, query, true)
+	if err != nil {
+		return 0, err
+	}
+	file, err := os.CreateTemp(filepath.Dir(target), ".synccat-activity-*.csv")
+	if err != nil {
+		return 0, errors.New("无法创建导出文件。")
+	}
+	defer os.Remove(file.Name())
+	writeErr := page.WriteCSV(file)
+	if errors.Join(writeErr, file.Sync(), file.Close()) != nil || os.Rename(file.Name(), target) != nil {
+		return 0, errors.New("无法保存导出文件。")
+	}
+	return len(page.Items), nil
+}
+
+func (c *Console) activityList(w http.ResponseWriter, r *http.Request) {
+	params := r.URL.Query()
+	from, _ := strconv.ParseInt(params.Get("from"), 10, 64)
+	to, _ := strconv.ParseInt(params.Get("to"), 10, 64)
+	offset, _ := strconv.Atoi(params.Get("offset"))
+	export := params.Get("export") == "csv"
+	page, err := c.Activity.Query(r.Context(), ActivityQuery{Term: params.Get("q"), Space: params.Get("space"), Action: params.Get("action"), From: from, To: to, Offset: offset}, export)
+	if err != nil {
+		consoleError(w, http.StatusServiceUnavailable, err)
 		return
 	}
 	if export {
 		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 		w.Header().Set("Content-Disposition", "attachment; filename=synccat-activity.csv")
-		writer := csv.NewWriter(w)
-		_ = writer.Write([]string{"时间", "空间", "路径", "操作"})
-		for _, row := range items {
-			_ = writer.Write([]string{time.UnixMilli(row.At).Format(time.RFC3339), csvCell(row.Space), csvCell(row.Path), row.Action})
-		}
-		writer.Flush()
+		_ = page.WriteCSV(w)
 		return
 	}
-	more := 0
-	if len(items) == limit {
-		items = items[:limit-1]
-		more = offset + len(items)
-	}
-	writeJSON(w, http.StatusOK, struct {
-		Items []activityEntry `json:"items"`
-		Next  int             `json:"next,omitempty"`
-	}{items, more})
+	writeJSON(w, http.StatusOK, page)
 }
 
 func csvCell(value string) string {

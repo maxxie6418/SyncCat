@@ -9,7 +9,7 @@ import { SpaceInvitations, SpaceSharing } from './SpaceSharing';
 import { SyncModeSettings } from './SyncModeSettings';
 import './spaces.css';
 
-type Props = { ws: Workspace; selectedId: string | null; onSelect: (id: string | null) => void; focusInvitations?: boolean; startCreating?: boolean; openBrowser: (id: string) => void };
+type Props = { ws: Workspace; selectedId: string | null; onSelect: (id: string | null) => void; focusInvitations?: boolean; startCreating?: boolean; openBrowser: (id: string) => void; openActivity: (id: string) => void };
 type Change = { kind: 'rename' | 'remove'; space: Space };
 
 function indexedSize(space: Space) {
@@ -71,7 +71,7 @@ function ChangeDialog({ change, ws, dismiss }: { change: Change; ws: Workspace; 
   </Modal>;
 }
 
-function Details({ space, ws, change, openBrowser }: { space: Space; ws: Workspace; change: (value: Change) => void; openBrowser: (id: string) => void }) {
+function Details({ space, ws, change, openBrowser, openActivity }: { space: Space; ws: Workspace; change: (value: Change) => void; openBrowser: (id: string) => void; openActivity: (id: string) => void }) {
   const disabled = !!ws.pending;
   const status = spaceStatus(space);
   const time = displayTime(ws.snapshot?.observedAt);
@@ -93,7 +93,7 @@ function Details({ space, ws, change, openBrowser }: { space: Space; ws: Workspa
       </dl>
       {(space.issue || status.tone === 'error' || space.state === 'unknown' && !space.paused) && <p className="sp-inline-issue" role="status">{space.issue || (status.tone === 'error' ? '引擎报告空间异常，未返回详细原因。' : '尚未取得此空间的引擎状态。')}</p>}
     </Card>
-    <SpaceSharing space={space} ws={ws} />
+    <SpaceSharing space={space} ws={ws} openActivity={openActivity} />
     <Card title="附属重点关注" action={<DisabledAction>离开前一键核验</DisabledAction>}>
       <Placeholder>重点关注暂未接入</Placeholder>
     </Card>
@@ -109,7 +109,7 @@ function Details({ space, ws, change, openBrowser }: { space: Space; ws: Workspa
   </section>;
 }
 
-export function SpacesView({ ws, selectedId, onSelect, focusInvitations, startCreating, openBrowser, onJoinLink }: Props & { onJoinLink: () => void }) {
+export function SpacesView({ ws, selectedId, onSelect, focusInvitations, startCreating, openBrowser, openActivity, onJoinLink }: Props & { onJoinLink: () => void }) {
   const selectedEntry = useRef<HTMLButtonElement>(null);
   const [query, setQuery] = useState('');
   const [change, setChange] = useState<Change | null>(null);
@@ -180,7 +180,7 @@ export function SpacesView({ ws, selectedId, onSelect, focusInvitations, startCr
       <SpaceInvitations ws={ws} focusOnOpen={focusInvitations} onAccepted={id => { setQuery(''); onSelect(id); }} />
       <footer className="sp-count mono"><span>{ready ? term ? visible.length + ' / ' + spaces.length + ' 个空间' : spaces.length + ' 个空间' : '空间数待获取'}</span><span>{sum}</span></footer>
     </aside>
-    {selected ? <Details key={selected.id} space={selected} ws={ws} change={setChange} openBrowser={openBrowser} /> :
+    {selected ? <Details key={selected.id} space={selected} ws={ws} change={setChange} openBrowser={openBrowser} openActivity={openActivity} /> :
       <section className="sp-empty"><Blank title={emptyTitle} detail={emptyDetail} />{ready && !!term && <button className="text-btn" onClick={() => setQuery('')}>清除搜索</button>}</section>}
     {creating && <Modal title="新建同步空间" size="medium" busy={Boolean(ws.pending)} onCancel={() => setCreating(false)}
       onSubmit={event => {

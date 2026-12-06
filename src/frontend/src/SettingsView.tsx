@@ -66,7 +66,7 @@ export function SettingsView({ ws, theme, setTheme, openDiagnostics }: {
     { label: 'SyncCat', value: snapshot?.appVersion },
     { label: 'Syncthing', value: snapshot?.engineVersion },
     { label: '锁定引擎版本', value: snapshot?.expectedEngineVersion },
-    { label: 'Tailscale（tsnet）' },
+    { label: 'Tailscale（tsnet）', value: snapshot?.tailnetVersion },
     { label: '运行环境', value: ws.web ? 'Docker 服务节点' : desktop ? '桌面客户端' : '网页预览' },
     ...(!ws.web ? [{ label: '配置目录' }, { label: '数据目录' }] : []),
   ];
@@ -97,7 +97,7 @@ export function SettingsView({ ws, theme, setTheme, openDiagnostics }: {
       { id: 'security', label: '安全与日志', content: <>
         {ws.web ? <AdministratorSettings /> : <Card title="安全口令"><Setting name="冻结与解冻验证"><DisabledAction>修改口令</DisabledAction></Setting></Card>}
         <Card title="日志保留上限">
-          <Setting name="文件活动记录"><span className="muted">{ws.web ? '30 天 · SQLite 有界存储' : '暂未接入'}</span></Setting>
+          <Setting name="文件活动记录"><span className="muted">{snapshot?.activityAvailable ? '30 天 · SQLite 有界存储' : '暂不可用'}</span></Setting>
           {ws.connected ? <Setting name="网络诊断（JSONL）">
             <button className="text-btn" type="button" onClick={openDiagnostics}>打开网络诊断</button>
           </Setting> : null}

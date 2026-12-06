@@ -8,22 +8,70 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
+	"strings"
 	"time"
+
+	"synccat/agent/internal/updatefeed"
 )
 
 type nodeUpdateStatus struct {
-	Supported  bool   `json:"supported"`
-	Available  bool   `json:"available"`
-	Phase      string `json:"phase"`
-	Version    string `json:"version"`
-	Downloaded int64  `json:"downloaded"`
-	Total      int64  `json:"total"`
-	Error      string `json:"error"`
+	Supported             bool   `json:"supported"`
+	Available             bool   `json:"available"`
+	CanCheck              bool   `json:"canCheck"`
+	CanInstall            bool   `json:"canInstall"`
+	LocalCheck            bool   `json:"localCheck,omitempty"`
+	CredentialInput       bool   `json:"credentialInput,omitempty"`
+	EnvironmentCredential bool   `json:"environmentCredential,omitempty"`
+	HostError             string `json:"hostError,omitempty"`
+	Phase                 string `json:"phase"`
+	Version               string `json:"version"`
+	Downloaded            int64  `json:"downloaded"`
+	Total                 int64  `json:"total"`
+	Error                 string `json:"error"`
 }
 
 var errIndependentUpdateCheck = errors.New("宿主机更新器需要升级才能单独检查版本。请使用正式发布包中的更新器。")
+var errCredentialRead = errors.New("无法读取已保存的更新凭据。")
+var errCredentialSave = errors.New("无法保存更新凭据。")
+var errCredentialHost = errors.New("请升级宿主机更新器，使其能够使用网页保存的凭据。")
 
-func (a *webAdmin) registerNodeUpdate(mux *http.ServeMux, socket string) {
+func loadUpdateToken(file string) (string, error) {
+	f, err := os.Open(file)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", errCredentialRead
+	}
+	defer f.Close()
+	raw, err := io.ReadAll(io.LimitReader(f, 2561))
+	if err != nil || !updatefeed.ValidToken(string(raw)) {
+		return "", errCredentialRead
+	}
+	return string(raw), nil
+}
+
+func saveUpdateToken(file, token string) error {
+	f, err := os.CreateTemp(filepath.Dir(file), ".update-credential-*")
+	if err != nil {
+		return errCredentialSave
+	}
+	defer os.Remove(f.Name())
+	_, writeErr := f.WriteString(token)
+	syncErr := f.Sync()
+	if errors.Join(writeErr, syncErr, f.Close()) != nil || os.Rename(f.Name(), file) != nil {
+		return errCredentialSave
+	}
+	return nil
+}
+
+func (a *webAdmin) registerNodeUpdate(mux *http.ServeMux, cfg *Console) {
+	socket := cfg.UpdateSocket
+	credentialFile := filepath.Join(cfg.State, "web-update-credential")
+	feed := cfg.UpdateFeed
+	current := "v" + feed.Version
+	localCheck := updatefeed.ValidVersion(current) && feed.PublicKey != ""
 	dialer := net.Dialer{Timeout: time.Second}
 	host := &http.Client{
 		Timeout: 3 * time.Second,
@@ -32,13 +80,16 @@ func (a *webAdmin) registerNodeUpdate(mux *http.ServeMux, socket string) {
 		}},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
-	requestHost := func(ctx context.Context, method, action string) (nodeUpdateStatus, error) {
+	requestHost := func(ctx context.Context, method, action, token string) (nodeUpdateStatus, error) {
 		if socket == "" {
 			return nodeUpdateStatus{}, os.ErrNotExist
 		}
 		request, err := http.NewRequestWithContext(ctx, method, "http://localhost/"+action, nil)
 		if err != nil {
 			return nodeUpdateStatus{}, err
+		}
+		if token != "" {
+			request.Header.Set("Authorization", "Bearer "+token)
 		}
 		reply, err := host.Do(request)
 		if err != nil {
@@ -52,33 +103,77 @@ func (a *webAdmin) registerNodeUpdate(mux *http.ServeMux, socket string) {
 		if reply.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(reply.Body, 4096)).Decode(&result) != nil {
 			return nodeUpdateStatus{}, errors.New("无法读取宿主机更新状态")
 		}
-		result.Supported = true
-		result.Available = true
+		result.Supported, result.Available = true, true
 		return result, nil
 	}
-	mux.HandleFunc("GET /api/console/update", func(w http.ResponseWriter, r *http.Request) {
+
+	decorate := func(status nodeUpdateStatus, token string) nodeUpdateStatus {
+		status.CanCheck = localCheck || status.Available
+		status.CanInstall = status.Available && (token == "" || status.CredentialInput)
+		if status.Available && !status.CanInstall {
+			status.HostError = errCredentialHost.Error()
+		}
+		return status
+	}
+	hostStatus := func(ctx context.Context) nodeUpdateStatus {
 		if socket == "" {
-			writeJSON(w, http.StatusOK, nodeUpdateStatus{})
-			return
+			return nodeUpdateStatus{Phase: "idle", HostError: "未接入宿主机更新器"}
 		}
-		status, err := requestHost(r.Context(), http.MethodGet, "status")
+		status, err := requestHost(ctx, http.MethodGet, "status", "")
 		if err != nil {
-			status = nodeUpdateStatus{Supported: true, Phase: "idle", Error: "宿主机更新器暂不可用"}
+			return nodeUpdateStatus{Supported: true, Phase: "idle", HostError: "宿主机更新器暂不可用"}
 		}
-		writeJSON(w, http.StatusOK, status)
+		return status
+	}
+
+	mux.HandleFunc("GET /api/console/update", func(w http.ResponseWriter, r *http.Request) {
+		status := hostStatus(r.Context())
+		token, err := loadUpdateToken(credentialFile)
+		if err != nil {
+			status.Error = err.Error()
+		}
+		writeJSON(w, http.StatusOK, decorate(status, token))
 	})
 	mux.HandleFunc("POST /api/console/update/check", func(w http.ResponseWriter, r *http.Request) {
-		status, err := requestHost(r.Context(), http.MethodPost, "check")
-		if errors.Is(err, errIndependentUpdateCheck) {
-			consoleError(w, http.StatusNotImplemented, err)
+		token, err := loadUpdateToken(credentialFile)
+		if err != nil {
+			consoleError(w, http.StatusInternalServerError, err)
 			return
 		}
-		if err != nil {
+		status := decorate(hostStatus(r.Context()), token)
+		if status.Available && token == "" {
+			reply, err := requestHost(r.Context(), http.MethodPost, "check", "")
+			if err == nil {
+				writeJSON(w, http.StatusOK, decorate(reply, token))
+				return
+			}
+			if errors.Is(err, errIndependentUpdateCheck) {
+				consoleError(w, http.StatusNotImplemented, err)
+				return
+			}
+		}
+		if !localCheck {
 			consoleError(w, http.StatusServiceUnavailable, errors.New("宿主机更新器未配置或暂不可用"))
 			return
 		}
+		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+		defer cancel()
+		client := feed
+		client.Token = token
+		found, err := client.Latest(ctx, "docker", current)
+		if err != nil {
+			consoleError(w, http.StatusBadGateway, err)
+			return
+		}
+		status.LocalCheck = true
+		status.Error = ""
+		status.Phase, status.Version = "current", current
+		if found != "" {
+			status.Phase, status.Version = "available", found
+		}
 		writeJSON(w, http.StatusOK, status)
 	})
+
 	mux.HandleFunc("POST /api/console/update", func(w http.ResponseWriter, r *http.Request) {
 		var input struct {
 			Password string `json:"password"`
@@ -89,11 +184,78 @@ func (a *webAdmin) registerNodeUpdate(mux *http.ServeMux, socket string) {
 		if _, ok := a.verifyPasswordUntil(w, r, input.Password); !ok {
 			return
 		}
-		status, err := requestHost(r.Context(), http.MethodPost, "update")
+		token, err := loadUpdateToken(credentialFile)
+		if err != nil {
+			consoleError(w, http.StatusInternalServerError, err)
+			return
+		}
+		status := decorate(hostStatus(r.Context()), token)
+		if !status.CanInstall {
+			consoleError(w, http.StatusServiceUnavailable, errors.New(status.HostError))
+			return
+		}
+		status, err = requestHost(r.Context(), http.MethodPost, "update", token)
 		if err != nil {
 			consoleError(w, http.StatusServiceUnavailable, errors.New("宿主机更新器未配置或暂不可用"))
 			return
 		}
-		writeJSON(w, http.StatusOK, status)
+		writeJSON(w, http.StatusOK, decorate(status, token))
+	})
+
+	mux.HandleFunc("GET /api/console/update/credential", func(w http.ResponseWriter, r *http.Request) {
+		token, err := loadUpdateToken(credentialFile)
+		if err != nil {
+			consoleError(w, http.StatusInternalServerError, err)
+			return
+		}
+		source := "none"
+		if token != "" {
+			source = "saved"
+		} else if hostStatus(r.Context()).EnvironmentCredential {
+			source = "environment"
+		}
+		writeJSON(w, http.StatusOK, source)
+	})
+	mux.HandleFunc("POST /api/console/update/credential", func(w http.ResponseWriter, r *http.Request) {
+		var input struct {
+			Token string `json:"token"`
+		}
+		if !readJSON(w, r, &input) {
+			return
+		}
+		token := strings.TrimSpace(input.Token)
+		if !updatefeed.ValidToken(token) {
+			consoleError(w, http.StatusBadRequest, errors.New("请输入完整的 GitHub 细粒度令牌。"))
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+		defer cancel()
+		client := feed
+		client.Token = token
+		found, err := client.Latest(ctx, "docker", "")
+		if err != nil {
+			consoleError(w, http.StatusBadGateway, err)
+			return
+		}
+		if found == "" {
+			consoleError(w, http.StatusBadGateway, errors.New("没有找到可验证的正式 Docker 更新包。"))
+			return
+		}
+		if !a.auth.session(cookie(r)).SignedIn {
+			consoleError(w, http.StatusUnauthorized, errSession)
+			return
+		}
+		if err := saveUpdateToken(credentialFile, token); err != nil {
+			consoleError(w, http.StatusInternalServerError, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, "saved")
+	})
+	mux.HandleFunc("POST /api/console/update/credential/clear", func(w http.ResponseWriter, _ *http.Request) {
+		if err := os.Remove(credentialFile); err != nil && !errors.Is(err, os.ErrNotExist) {
+			consoleError(w, http.StatusInternalServerError, errors.New("无法清除已保存的更新凭据。"))
+			return
+		}
+		writeJSON(w, http.StatusOK, "none")
 	})
 }

@@ -1,11 +1,13 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Badge, Blank, Card, Icon } from '../ui';
 import { displayTime, formatBytes } from '../model';
-import { request, RequestError } from './requests';
-import { consoleURL, errorMessage, ResultNotice, useConsoleQuery, VerifyDialog } from './consoleState';
+import { api, request, RequestError } from './requests';
+import { consoleURL, errorMessage, ResultNotice, useConsoleQuery, useResourceQuery, VerifyDialog } from './consoleState';
+import { desktop } from '../runtime';
 
 type Entry = { name: string; path: string; size: number; modifiedAt: number; directory: boolean; preview?: 'text' | 'image' };
 type Listing = { items: Entry[]; next?: number };
+type Preview = { text: string; tag?: string; image?: string; mime?: string };
 
 export function useTextPreview(url: string | null) {
   const [value, setValue] = useState<{ url: string; text?: string; tag?: string; error?: string }>();
@@ -23,18 +25,31 @@ export function useTextPreview(url: string | null) {
   return value?.url === url ? value : undefined;
 }
 
-function FilePreview({ item, space, refresh, writable }: { item: Entry; space: string; refresh: () => void; writable: boolean }) {
+function FilePreview({ item, space, refresh, writable, openLocal }: { item: Entry; space: string; refresh: () => void; writable: boolean; openLocal?: () => void }) {
   const [draft, setDraft] = useState<string>();
   const [draftTag, setDraftTag] = useState<string>();
   const [confirm, setConfirm] = useState(false);
   const [version, setVersion] = useState(0);
   const view = consoleURL('file', { space, path: item.path, view: 'preview', version });
-  const text = useTextPreview(item.preview === 'text' ? view : null);
+  const local = !!openLocal;
+  const read = useCallback(async (signal: AbortSignal): Promise<Preview> => {
+    if (local) return desktop.localFile<Preview>({ action: 'preview', space, path: item.path });
+    const response = await request(view, { signal });
+    return { text: await response.text(), tag: response.headers.get('ETag') ?? undefined };
+  }, [item.path, local, space, view]);
+  const preview = useResourceQuery(item.preview === 'text' || item.preview === 'image' && openLocal ? read : null);
+  const text = preview.value;
+  const image = openLocal ? text?.image && `data:${text.mime};base64,${text.image}` : view;
   const link = consoleURL('file', { space, path: item.path });
   async function save() {
     if (draft === undefined || !draftTag) return;
     try {
-      await request(link, { method: 'PUT', headers: { 'Content-Type': 'text/plain', 'If-Match': draftTag }, body: draft });
+      if (openLocal) {
+        const result = await desktop.localFile<{ changed: boolean }>({ action: 'save', space, path: item.path, text: draft, tag: draftTag });
+        if (result.changed) throw new RequestError('文件已发生变化，请刷新后重新操作。', 409);
+      } else {
+        await request(link, { method: 'PUT', headers: { 'Content-Type': 'text/plain', 'If-Match': draftTag }, body: draft });
+      }
     } catch (reason) {
       if (reason instanceof RequestError && reason.status === 409) {
         setDraftTag(undefined);
@@ -47,14 +62,15 @@ function FilePreview({ item, space, refresh, writable }: { item: Entry; space: s
     setVersion(value => value + 1);
     refresh();
   }
-  return <Card title={item.name} action={<a className="btn" href={link} download>下载</a>}>
+  return <Card title={item.name} action={openLocal ? undefined : <a className="btn" href={link} download>下载</a>}>
     <p className="muted">{formatBytes(item.size)} · {displayTime(new Date(item.modifiedAt).toISOString())}</p>
-    {item.preview === 'image' && <img className="file-preview-image" src={view} alt={item.name} />}
+    {item.preview === 'image' && (image ? <img className="file-preview-image" src={image} alt={item.name} />
+      : <ResultNotice error={preview.error} pending={!text} />)}
     {item.preview === 'text' && <>
-      <ResultNotice error={text?.error} pending={!text} />
+      <ResultNotice error={preview.error} pending={!text} />
       {draft === undefined && text?.text !== undefined && <pre className="file-preview-text">{text.text}</pre>}
       {draft !== undefined && <textarea aria-label="文件内容" className="file-editor" value={draft} onChange={event => setDraft(event.target.value)} />}
-      {draft !== undefined && !draftTag && <p role="alert" className="app-modal-problem">服务器文件已变化。请先复制草稿，取消编辑后核对最新版本。</p>}
+      {draft !== undefined && !draftTag && <p role="alert" className="app-modal-problem">文件已变化。请先复制草稿，取消编辑后核对最新版本。</p>}
       {writable && text?.tag && <div className="console-actions">
         {draft === undefined ? <button className="btn" onClick={() => { setDraft(text.text ?? ''); setDraftTag(text.tag); }}>编辑文本</button> : <>
           <button className="btn" onClick={() => setDraft(undefined)}>取消编辑</button>
@@ -62,20 +78,23 @@ function FilePreview({ item, space, refresh, writable }: { item: Entry; space: s
         </>}
       </div>}
     </>}
-    {!item.preview && <p className="muted">下载后可用本地应用打开。</p>}
-    {confirm && <VerifyDialog title="保存文件" close={() => setConfirm(false)} run={save}>
+    {!item.preview && <p className="muted">{openLocal ? '可从本机目录打开。' : '下载后可用本地应用打开。'}</p>}
+    {confirm && <VerifyDialog title="保存文件" verify={!openLocal} close={() => setConfirm(false)} run={save}>
       <p>保存后进入空间同步，修改前的内容保留在历史版本。</p>
     </VerifyDialog>}
   </Card>;
 }
 
-function Directory({ space, writable }: { space: string; writable: boolean }) {
+export function Directory({ space, writable, openLocal }: { space: string; writable: boolean; openLocal?: () => void }) {
   const [directory, setDirectory] = useState('');
   const [offset, setOffset] = useState(0);
   const [selected, setSelected] = useState<Entry>();
   const [upload, setUpload] = useState<File>();
-  const params = { space, path: directory, offset };
-  const listing = useConsoleQuery<Listing>(consoleURL('files', params));
+  const local = !!openLocal;
+  const read = useCallback((signal: AbortSignal) => local
+    ? desktop.localFile<Listing>({ action: 'list', space, path: directory, offset })
+    : api<Listing>(consoleURL('files', { space, path: directory, offset }), undefined, signal), [directory, local, offset, space]);
+  const listing = useResourceQuery(read);
   function move(next: string) {
     setDirectory(next);
     setOffset(0);
@@ -88,7 +107,7 @@ function Directory({ space, writable }: { space: string; writable: boolean }) {
     listing.refresh();
   }
   return <div className="console-two-columns">
-    <Card title="空间目录" action={writable ? <label className="btn file-upload-button">
+    <Card title="空间目录" action={openLocal ? <button type="button" className="btn" onClick={openLocal}><Icon name="folder" />打开本机目录</button> : writable ? <label className="btn file-upload-button">
       上传文件<input aria-label="上传文件" type="file" onChange={event => { setUpload(event.target.files?.[0]); event.target.value = ''; }} />
     </label> : undefined}>
       <nav aria-label="当前路径" className="console-actions">
@@ -109,7 +128,7 @@ function Directory({ space, writable }: { space: string; writable: boolean }) {
         <button className="btn" disabled={!listing.value?.next} onClick={() => setOffset(listing.value?.next ?? 0)}>下一页</button>
       </div> : null}
     </Card>
-    {selected ? <FilePreview key={selected.path} item={selected} space={space} writable={writable} refresh={listing.refresh} /> : <Card title="文件预览"><Blank title="选择文件查看详情" /></Card>}
+    {selected ? <FilePreview key={selected.path} item={selected} space={space} writable={writable} refresh={listing.refresh} openLocal={openLocal} /> : <Card title="文件预览"><Blank title="选择文件查看详情" /></Card>}
     {upload && <VerifyDialog title="上传文件" close={() => setUpload(undefined)} run={sendFile}>
       <p>{upload.name} · {formatBytes(upload.size)}</p><p>单文件上限 32 MiB。同名文件须选其他目录或改名。</p>
     </VerifyDialog>}

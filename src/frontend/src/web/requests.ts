@@ -1,5 +1,5 @@
-import type { AddSpaceResult, ObservationPage, ObservationQuery, ObservationStatus, Snapshot } from '../model';
-import type { PeerRequest } from '../runtime';
+import type { AddSpaceResult, DeviceNetwork, ObservationPage, ObservationQuery, ObservationStatus, Snapshot, TailnetStatus } from '../model';
+import type { DeviceNetworkRequest, PeerRequest } from '../runtime';
 import type { LinkInviteRequest } from '../linkInvite';
 
 export const sessionExpired = 'synccat:session-expired';
@@ -39,6 +39,18 @@ export async function api<T>(path: string, body?: object, signal?: AbortSignal):
 function action<T = Snapshot>(action: string, params?: object) {
   return api<T>('/api/console/workspace', { action, ...params });
 }
+
+const tailnetPath = '/api/console/tailnet';
+const deviceNetworkPath = '/api/console/devices/network';
+export const webNetwork = {
+  tailnetStatus: () => api<TailnetStatus>(tailnetPath),
+  setTailnetEnabled: (enabled: boolean) => api<TailnetStatus>(tailnetPath, { action: 'tailnet_change', enabled }),
+  logoutTailnet: () => api<TailnetStatus>(tailnetPath, { action: 'tailnet_logout' }),
+  authorizeTailnet: () => api<string>(tailnetPath, { action: 'tailnet_authorization_url' }),
+  deviceNetwork: (request: DeviceNetworkRequest) => request.action === 'device_network'
+    ? api<DeviceNetwork>(deviceNetworkPath + '?device=' + encodeURIComponent(request.deviceId))
+    : api<DeviceNetwork>(deviceNetworkPath, request),
+};
 
 export function downloadFile(blob: Blob, name: string) {
   const url = URL.createObjectURL(blob);

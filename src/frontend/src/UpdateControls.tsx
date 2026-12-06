@@ -10,6 +10,10 @@ type Phase = 'idle' | 'checking' | 'current' | 'available' | 'downloading' | 'wa
 interface UpdateStatus {
   supported: boolean;
   available?: boolean;
+  canCheck?: boolean;
+  canInstall?: boolean;
+  localCheck?: boolean;
+  hostError?: string;
   phase: Phase;
   version: string;
   downloaded: number;
@@ -23,6 +27,7 @@ function readUpdate(web: boolean, signal: AbortSignal) {
 
 export function UpdateControls({ web = false }: { web?: boolean }) {
   const [status, setStatus] = useState<UpdateStatus>();
+  const [checked, setChecked] = useState<Pick<UpdateStatus, 'phase' | 'version'>>();
   const [problem, setProblem] = useState('');
   const [confirming, setConfirming] = useState(false);
   const [starting, setStarting] = useState(false);
@@ -69,6 +74,7 @@ export function UpdateControls({ web = false }: { web?: boolean }) {
         ? await api<UpdateStatus>('/api/console/update/check', {})
         : await api<UpdateStatus>('/api/console/update', { password });
       if (request === revision.current) {
+        setChecked(result.localCheck ? { phase: result.phase, version: result.version } : undefined);
         setStatus(result);
         setConfirming(false);
       }
@@ -90,11 +96,18 @@ export function UpdateControls({ web = false }: { web?: boolean }) {
     ++revision.current;
     setProblem('');
     setStatus(current => current && { ...current, error: '' });
+    if (web) {
+      setChecked({ phase: 'idle', version: '' });
+      setStatusRefresh(current => current + 1);
+    }
     setCredentialNotice(message);
     setEditingCredential(false);
   }
 
   const usable = status?.supported && status.available !== false;
+  const canCheck = status?.canCheck ?? usable;
+  const canInstall = status?.canInstall ?? usable;
+  const shown = !active && checked ? checked : status;
   const unavailable = !status ? (problem || '正在读取更新状态…')
     : !status.supported ? (web ? '未接入宿主机更新器' : '当前安装暂不支持在线更新') : status.error;
   const percent = status && phase === 'downloading' && status.total > 0
@@ -105,34 +118,35 @@ export function UpdateControls({ web = false }: { web?: boolean }) {
     : phase === 'waiting' ? '等待同步空闲'
     : phase === 'installing' ? '正在更新'
     : '检查并更新';
-  const result = phase === 'current' ? '已是最新版本'
-    : phase === 'available' && status ? '发现新版 ' + status.version
+  const result = shown?.phase === 'current' ? '已是最新版本'
+    : shown?.phase === 'available' ? '发现新版 ' + shown.version
     : phase === 'complete' && status ? '已更新至 ' + status.version
     : active ? status?.version : '';
-  const message = usable ? ((!confirming && problem) || status.error || credentialNotice || result) : unavailable;
+  const message = web || usable ? ((!confirming && problem) || credentialNotice || status?.error || result || (!status ? unavailable : '')) : unavailable;
   return <div className="about-update">
     {message ? <small className="about-update-message" role="status">{message}</small> : null}
+    {web && status?.hostError && <small className="about-update-message">{status.hostError}</small>}
     <div className="about-update-actions">
       {web ? <>
-        <button type="button" className="btn primary about-update-start" disabled={starting || active || !usable}
-          onClick={() => void start('check')}>{phase === 'checking' ? '正在检查' : '检查更新'}</button>
-        <button type="button" className="btn" disabled={starting || !usable || phase !== 'available'}
+        <button type="button" className="btn primary about-update-start" disabled={starting || active || !canCheck}
+          onClick={() => void start('check')}>{phase === 'checking' || starting && !confirming ? '正在检查' : '检查更新'}</button>
+        <button type="button" className="btn" disabled={starting || active || !canInstall || shown?.phase !== 'available'}
           onClick={() => { setProblem(''); setConfirming(true); }}>
           {phase === 'downloading' || phase === 'waiting' || phase === 'installing' ? button : '安装更新'}
         </button>
       </> : <button type="button" className="btn primary about-update-start" disabled={starting || active || !usable}
         onClick={() => void start('install')}>{button}</button>}
-      {!web && status?.supported && <button type="button" className="btn" disabled={active || starting}
+      {(web || status?.supported) && <button type="button" className="btn" disabled={active || starting}
         onClick={() => setEditingCredential(true)}>更新凭据</button>}
-      {web && <button type="button" className="btn" onClick={() => setSetupOpen(true)}>宿主机与凭据</button>}
+      {web && status?.hostError && <button type="button" className="text-btn" onClick={() => setSetupOpen(true)}>接入说明</button>}
       {!usable && (status || problem) && <button type="button" className="text-btn" onClick={() => setStatusRefresh(current => current + 1)}>刷新状态</button>}
     </div>
-    {web && setupOpen && <Modal title="宿主机更新器与凭据" size="medium" busy={false} onCancel={() => setSetupOpen(false)}
+    {web && setupOpen && <Modal title="宿主机更新器" size="medium" busy={false} onCancel={() => setSetupOpen(false)}
       onSubmit={event => event.preventDefault()} actions={<button type="button" className="btn" onClick={() => setSetupOpen(false)}>关闭</button>}>
       <p>用正式发布包中的更新器在 Linux 宿主机启动 <code>docker-host</code>，再使用 <code>compose.update.yaml</code> 将更新套接字接入当前的 Compose 项目。</p>
-      <p>私有仓库的 GitHub 只读凭据由宿主机管理员管理。更换时，更新宿主机更新器的 <code>SYNCCAT_UPDATE_GITHUB_TOKEN</code> 并重启更新器。</p>
+      <p>接入后可从网页安装更新。使用当前发布包的宿主机更新器，即可读取本页设置的更新凭据。</p>
     </Modal>}
-    {!web && editingCredential && <UpdateCredentialDialog close={() => setEditingCredential(false)}
+    {editingCredential && <UpdateCredentialDialog web={web} close={() => setEditingCredential(false)}
       onSaved={() => credentialChanged('更新凭据已验证并保存')}
       onCleared={() => credentialChanged('已清除应用内更新凭据')} />}
     {web && confirming && <Modal title="安装服务节点更新" busy={starting} onSubmit={submit}

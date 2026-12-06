@@ -24,10 +24,12 @@ docker compose -p synccat -f src/deploy/docker/compose.source.yaml ps
 
 ### 接入网页更新
 
-从 `v0.7.1` 起，Docker 发布包提供 Linux amd64 宿主机更新器及 `compose.update.yaml`。接入时保留原 Compose 项目名、主文件、`.env`、端口与数据卷。更新器只更新这个项目的 SyncCat 服务，网页仅连接一个按项目配置的本地套接字。Docker 和 GitHub 凭据由宿主机管理。
+在「系统设置 → 引擎与运行 → 应用更新」点「更新凭据」，粘贴对 SyncCat 仓库拥有 Contents 只读权限的 GitHub 细粒度令牌。网页验证签名发布清单后，将令牌保存在当前节点的私有状态卷。已登录即可检查更新，包括尚未接入宿主机更新器的节点。已保存凭据可从同一窗口更换或清除。
+
+安装更新需要接入 Linux amd64 宿主机更新器。Docker 发布包自 `v0.7.1` 起提供更新器与 `compose.update.yaml`。接入时保留原 Compose 项目名、主文件、`.env`、端口与数据卷。更新器只更新这个项目的 SyncCat 服务，网页仅连接一个按项目配置的本地套接字。
 
 1. 校验正式离线包，将其中的 `synccat-updater` 用 `install -m 0755` 放到宿主机，例如 `/usr/local/bin/synccat-updater`。把 `compose.update.yaml` 放在现有 Compose 主文件旁。已有源码部署继续用其 `compose.source.yaml`。已有多个 Compose 文件时，按原部署顺序为每个文件提供一个 `--compose` 参数。
-2. 在原部署的 `.env` 填写 `SYNCCAT_UPDATE_SOCKET_DIR=/var/lib/synccat-updater/synccat`。为每个项目分配独立目录。先创建父目录，保持末级目录由更新器创建并设置权限。私有仓库的 `SYNCCAT_UPDATE_GITHUB_TOKEN` 通过宿主机进程环境提供，权限为本项目的 Contents 只读。用 systemd 管理时可放在仅宿主机管理员可读的 `EnvironmentFile`。
+2. 在原部署的 `.env` 填写 `SYNCCAT_UPDATE_SOCKET_DIR=/var/lib/synccat-updater/synccat`。为每个项目分配独立目录。先创建父目录，保持末级目录由更新器创建并设置权限。既有更新器进程的 `SYNCCAT_UPDATE_GITHUB_TOKEN` 仍可作为安装时的备用凭据，用 systemd 管理时可放在仅宿主机管理员可读的 `EnvironmentFile`。
 3. 对正在运行的 `v0.7.0` 节点，确认同步空闲后用下方命令加 `--bootstrap` 执行首次升级。首次接入与日常更新共用 Release 验签，首次接入完成后，以同一命令去掉 `--bootstrap` 常驻运行。对已经运行 `v0.7.1` 或更新版本的节点，启动常驻更新器后，用原 Compose 主文件和 `compose.update.yaml` 一起重建一次服务，以挂载本地套接字。
 
 ```bash
@@ -38,7 +40,7 @@ docker compose -p synccat -f src/deploy/docker/compose.source.yaml ps
 
 接入后在「系统设置 → 引擎与运行 → 应用更新」点击「检查更新」。已登录的管理员可以直接查看是否存在可用的签名版本。发现新版后点击「安装更新」，验证管理员密码后由宿主机下载、验证包签名和 SHA-256、等待同步空闲，再使用原 Compose 项目和数据卷重建并核对健康状态及设备 ID。健康检查失败时会尝试使用原镜像和配置回退。
 
-独立检查需要运行同一正式发布包提供的宿主机更新器。使用 v0.7.2 网页和更新器时，原有的「检查并更新」仍将检查和安装合并。更新到支持独立检查的容器版本时，一并替换并重启宿主机更新器。卡片中的接入状态区分套接字尚未配置与更新器暂不可用。「宿主机与凭据」说明接入方式和凭据归属。更换凭据时更新宿主机更新器的环境变量并重启更新器。后续手动管理此项目时，沿用原 Compose 配置和 `compose.update.yaml`。
+要用网页保存的凭据安装更新，请同时升级容器与宿主机更新器，并重启更新器一次。后续更换令牌只需通过网页操作。继续使用宿主机环境变量的现有部署可沿用原凭据。手动管理此项目时，沿用原 Compose 配置和 `compose.update.yaml`。
 
 ```bash
 tar -xzf SyncCat-v0.6.0-linux-amd64-docker.tar.gz
@@ -92,6 +94,8 @@ ssh -N -L 17680:127.0.0.1:17680 USER@SERVER
 在「容灾与备份」选择来源空间、目标、周期及快照保留数。独立磁盘填写备份卷中的仓库目录名。S3 填入包含桶及可选前缀的 HTTPS 地址，WebDAV 填入用于此仓库的 HTTPS 目录。保存后可立即运行、验证仓库、选择快照和恢复。备份仓库需要具备与其保留设置相符的读写权限。 [Restic 仓库配置规范](https://restic.readthedocs.io/en/stable/030_preparing_a_new_repo.html)
 
 ## 与 Windows 配对和共享
+
+使用内嵌 Tailnet 时，从「设备管理 → 本机资料」启用并授权此服务节点。在已配对的设备策略中绑定对端的 Tailnet 节点并选择「Tailnet 通道」。原生 TCP 和 QUIC 继续沿用现有 Compose 端口。授权和切换需要管理员复验，Tailnet 状态保存在当前节点的状态卷。
 
 1. 在服务节点开放配对窗口，用 `status` 查阅容器的 `deviceId`。
 

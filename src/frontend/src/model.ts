@@ -91,6 +91,8 @@ export interface Snapshot {
   pairingClosesAt?: number;
   invitations?: Invitation[] | null;
   observation?: ObservationStatus;
+  tailnetVersion?: string;
+  activityAvailable?: boolean;
 }
 
 export interface ObservationPath {

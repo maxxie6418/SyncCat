@@ -26,7 +26,7 @@ export function App({ web = false, toolbar, initialInvite }: { web?: boolean; to
   const [inviteRevision, setInviteRevision] = useState(0);
   const [selected, setSelected] = useState<string | null>(null);
   const [trayNavigation, setTrayNavigation] = useState(0);
-  const [destination, setDestination] = useState<{ invites?: boolean; create?: boolean; pairing?: boolean; exitDevice?: string; queue?: boolean }>({});
+  const [destination, setDestination] = useState<{ invites?: boolean; create?: boolean; pairing?: boolean; exitDevice?: string; queue?: boolean; activitySpace?: string }>({});
   const [theme, setTheme] = useState<Theme>(() => {
     try {
       const stored = localStorage.getItem('synccat.theme');
@@ -114,12 +114,13 @@ export function App({ web = false, toolbar, initialInvite }: { web?: boolean; to
       showQueue={() => { setDestination({ queue: true }); setPage('activity'); }} />,
     spaces: <SpacesView key={trayNavigation} ws={data} selectedId={selected} onSelect={setSelected} focusInvitations={destination.invites} startCreating={destination.create}
       onJoinLink={() => { setInvite(''); setInviteRevision(current => current + 1); }}
-      openBrowser={id => { setSelected(id); navigate('browser'); }} />,
+      openBrowser={id => { setSelected(id); navigate('browser'); }}
+      openActivity={id => { setDestination({ activitySpace: id }); setPage('activity'); }} />,
     network: <NetworkView ws={data} samples={samples} openExit={id => showDevices({ exitDevice: id })} />,
     browser: <BrowserView ws={data} selectedId={selected} />,
     devices: <DevicesView ws={data} showPairing={destination.pairing} exitDevice={destination.exitDevice} />,
     diagnostics: <DeveloperTools ws={data} />,
-    activity: <ActivityPage ws={data} queue={destination.queue} openSpace={showSpaces} recover={id => { setSelected(id); navigate('recovery'); }} />,
+    activity: <ActivityPage ws={data} queue={destination.queue} initialSpace={destination.activitySpace} openSpace={showSpaces} recover={id => { setSelected(id); navigate('recovery'); }} />,
     recovery: <RecoveryPage ws={data} target={selected} />,
     backup: <BackupPage ws={data} />,
     extensions: <ExtensionsPage ws={data} navigate={navigate} />,

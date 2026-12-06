@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
-import type { Device, RateLimits } from '../model';
-import { nativePathLabel } from '../model';
+import type { RateLimits } from '../model';
 import { Card } from '../ui';
 import { LimitsFields, readRates } from '../RateLimits';
 import { api } from './requests';
@@ -61,23 +60,19 @@ export function AdministratorSettings() {
   </CredentialForm></Card>;
 }
 
-export function ServerPeerPolicy({ device, dismiss, refresh }: { device: Device; dismiss: () => void; refresh: () => Promise<void> }) {
-  const url = consoleURL('devices/policy', { device: device.id });
+export function ServerPeerSettings({ deviceId, native, refresh }: { deviceId: string; native: boolean; refresh: () => Promise<void> }) {
+  const url = consoleURL(native ? 'devices/policy' : 'settings/limits', { device: deviceId });
   const policy = useConsoleQuery<Policy>(url);
-  const observed = (device.paths ?? [device.path]).filter(Boolean).map(nativePathLabel).join(' / ');
-  return <section id="device-policy-panel" className="device-policy" aria-label="设备策略" onKeyDown={event => { if (event.key === 'Escape') dismiss(); }}>
-    <header><h3>{device.name || device.id.split('-')[0]}</h3><button className="win-btn" type="button" onClick={dismiss} aria-label="关闭策略面板">×</button></header>
-    <div className="device-policy-body">
-      <p className="muted">实际路径 {observed || (device.connected ? '未知' : '未连接')}</p>
+  return <>
       <ResultNotice error={policy.error} pending={!policy.value} />
       {policy.value && <CredentialForm label="保存策略" action={async data => {
-      await api(url, { ...readRates(data), address: String(data.get('address')).trim() });
-      policy.refresh();
-      await refresh();
+        const rates = readRates(data);
+        await api(url, native ? { ...rates, address: String(data.get('address')).trim() } : rates);
+        policy.refresh();
+        await refresh();
       }}>
-        <label className="app-modal-field">固定同步地址<input name="address" placeholder="留空使用自动发现" defaultValue={policy.value.address} /></label>
+        {native && <label className="app-modal-field">固定同步地址<input name="address" placeholder="留空使用自动发现" defaultValue={policy.value.address} /></label>}
         <LimitsFields current={policy.value} />
       </CredentialForm>}
-    </div>
-  </section>;
+  </>;
 }

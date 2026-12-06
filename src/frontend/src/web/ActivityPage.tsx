@@ -1,26 +1,52 @@
-import { Fragment, useDeferredValue, useState } from 'react';
+import { Fragment, useCallback, useDeferredValue, useState } from 'react';
 import { displayTime, isQueuedSpace, spaceStatus } from '../model';
 import { Badge, Blank, Card, Tabs } from '../ui';
 import type { Workspace } from '../useWorkspace';
-import { consoleURL, ResultNotice, useConsoleQuery } from './consoleState';
+import { consoleURL, errorMessage, ResultNotice, useConsoleQuery, useResourceQuery } from './consoleState';
+import { api } from './requests';
+import { desktop } from '../runtime';
 
 type Event = { id: number; at: number; space: string; path: string; action: string };
+type ActivityListing = { items: Event[]; next?: number };
 const eventLabels: Record<string, string> = {
   added: '新增', modified: '修改', deleted: '删除', change: '变动', applied: '已应用', failed: '失败',
-  edit: '网页编辑', upload: '上传', restore: '恢复', conflict: '冲突处置',
+  edit: '编辑', upload: '上传', restore: '恢复', conflict: '冲突处置',
 };
 
-function History({ ws, recover }: { ws: Workspace; recover: (id: string) => void }) {
-  const [filter, setFilter] = useState({ q: '', space: '', action: '', from: '' });
+function History({ ws, recover, initialSpace = '' }: { ws: Workspace; recover: (id: string) => void; initialSpace?: string }) {
+  const [filter, setFilter] = useState({ q: '', space: initialSpace, action: '', from: '' });
   const [offset, setOffset] = useState(0);
+  const [exporting, setExporting] = useState(false);
+  const [exportStatus, setExportStatus] = useState<{ message: string; error?: boolean }>();
   const q = useDeferredValue(filter.q);
   const selectedDay = Date.parse(filter.from);
-  const query = { ...filter, q, from: Number.isNaN(selectedDay) ? undefined : selectedDay };
-  const items = useConsoleQuery<{ items: Event[]; next?: number }>(consoleURL('activity', { ...query, offset }), 10000);
+  const from = Number.isNaN(selectedDay) ? undefined : selectedDay;
+  const { action, space } = filter;
+  const { web, desktopConnected } = ws;
+  const query = { q, space, action, from };
+  const read = useCallback((signal: AbortSignal) => {
+    const parameters = { q, space, action, from, offset };
+    return web ? api<ActivityListing>(consoleURL('activity', parameters), undefined, signal)
+      : desktop.activity<ActivityListing>(parameters);
+  }, [action, from, offset, q, space, web]);
+  const items = useResourceQuery(web || desktopConnected ? read : null, 10000);
   const spaces = ws.snapshot?.spaces ?? [];
   function update(key: keyof typeof filter, value: string) {
     setOffset(0);
     setFilter(current => ({ ...current, [key]: value }));
+  }
+
+  async function exportLocal() {
+    setExporting(true);
+    setExportStatus(undefined);
+    try {
+      const count = await desktop.exportActivity(query);
+      if (count !== null) setExportStatus({ message: `已导出 ${count} 条文件活动` });
+    } catch (reason) {
+      setExportStatus({ message: errorMessage(reason), error: true });
+    } finally {
+      setExporting(false);
+    }
   }
   const groups = new Map<string, Event[]>();
   for (const event of items.value?.items ?? []) {
@@ -34,10 +60,11 @@ function History({ ws, recover }: { ws: Workspace; recover: (id: string) => void
     return <li key={event.id} className="console-event"><time className="mono">{displayTime(new Date(event.at).toISOString())}</time>
       <strong>{eventLabels[event.action] ?? event.action}</strong><span title={event.path}>{event.path}</span>
       <span>{spaces.find(space => space.id === event.space)?.label || event.space}</span>
-      {event.action === 'conflict' || event.action === 'restore' ? <button className="text-btn" onClick={() => recover(event.space)}>查看历史</button> : null}
+      {web && (event.action === 'conflict' || event.action === 'restore') ? <button className="text-btn" onClick={() => recover(event.space)}>查看历史</button> : null}
     </li>;
   }
-  return <Card title="文件活动" action={<a className="btn" href={consoleURL('activity', { ...query, export: 'csv' })} download>导出当前筛选</a>}>
+  return <Card title="文件活动" action={web ? <a className="btn" href={consoleURL('activity', { ...query, export: 'csv' })} download>导出当前筛选</a>
+    : <button className="btn" disabled={exporting || !desktopConnected} onClick={() => void exportLocal()}>导出当前筛选</button>}>
     <div className="console-actions">
       <input className="setting-select" type="search" aria-label="搜索文件路径" placeholder="搜索文件路径" value={filter.q} onChange={event => update('q', event.target.value)} />
       <select className="setting-select" aria-label="按同步空间筛选" value={filter.space} onChange={event => update('space', event.target.value)}>
@@ -49,7 +76,8 @@ function History({ ws, recover }: { ws: Workspace; recover: (id: string) => void
       <input type="date" aria-label="起始日期" className="setting-select" value={filter.from} onChange={event => update('from', event.target.value)} />
       <button className="btn" onClick={items.refresh}>刷新</button>
     </div>
-    <ResultNotice error={items.error} pending={!items.value} />
+    <ResultNotice error={items.error} pending={!!(web || desktopConnected) && !items.value} />
+    {exportStatus && <p role={exportStatus.error ? 'alert' : 'status'} className={exportStatus.error ? 'app-modal-problem' : 'muted'}>{exportStatus.message}</p>}
     {items.value && groups.size === 0 && <Blank title="暂无符合条件的活动" />}
     <ul className="console-list">
       {Array.from(groups.values(), group => group.length <= 20 ? <Fragment key={group[0].id}>{group.map(row)}</Fragment>
@@ -115,15 +143,15 @@ function SigninHistory() {
   </Card>;
 }
 
-export function ActivityPage({ ws, queue, openSpace, recover }: { ws: Workspace; queue?: boolean; openSpace: (id: string) => void; recover: (id: string) => void }) {
+export function ActivityPage({ ws, queue, initialSpace, openSpace, recover }: { ws: Workspace; queue?: boolean; initialSpace?: string; openSpace: (id: string) => void; recover: (id: string) => void }) {
   const currentQueue = { id: 'queue', label: '当前队列', content: <Queue ws={ws} openSpace={openSpace} /> };
-  const items = ws.web ? [
-    { id: 'history', label: '历史活动', content: <History ws={ws} recover={recover} /> },
+  const items = [
+    { id: 'history', label: '历史活动', content: <History ws={ws} recover={recover} initialSpace={initialSpace} /> },
     currentQueue,
-    { id: 'signins', label: '登录记录', content: <SigninHistory /> },
-  ] : [currentQueue];
+    ...(ws.web ? [{ id: 'signins', label: '登录记录', content: <SigninHistory /> }] : []),
+  ];
   return <section className="activity-view">
     <header className="page-header"><h1>活动日志</h1></header>
-    <Tabs label="活动记录分类" initial={queue || !ws.web ? 'queue' : 'history'} items={items} />
+    <Tabs label="活动记录分类" initial={queue ? 'queue' : 'history'} items={items} />
   </section>;
 }

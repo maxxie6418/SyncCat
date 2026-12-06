@@ -69,6 +69,8 @@ type Snapshot struct {
 	PairingClosesAt   int64           `json:"pairingClosesAt,omitempty"`
 	Invitations       []Invitation    `json:"invitations"`
 	Observation       *observe.Status `json:"observation,omitempty"`
+	TailnetVersion    string          `json:"tailnetVersion,omitempty"`
+	ActivityAvailable bool            `json:"activityAvailable,omitempty"`
 }
 
 type TransferTotals struct {

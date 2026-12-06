@@ -22,6 +22,8 @@ import (
 	"time"
 
 	"golang.org/x/mod/semver"
+
+	"synccat/agent/internal/updatefeed"
 )
 
 const updateGroup = 10001
@@ -29,7 +31,9 @@ const maxDockerImage = 2 << 30
 
 type dockerStatus struct {
 	output
-	Phase string `json:"phase"`
+	Phase                 string `json:"phase"`
+	CredentialInput       bool   `json:"credentialInput"`
+	EnvironmentCredential bool   `json:"environmentCredential"`
 }
 
 type dockerHost struct {
@@ -61,7 +65,7 @@ func serveDockerHost(args []string) error {
 	}
 	if flags.NArg() != 0 || len(host.compose) == 0 || !filepath.IsAbs(host.envFile) ||
 		!filepath.IsAbs(host.socketDir) || !regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`).MatchString(host.project) ||
-		((*stage != "" || *version != "") && (!*bootstrap || !filepath.IsAbs(*stage) || !validVersion(*version))) {
+		((*stage != "" || *version != "") && (!*bootstrap || !filepath.IsAbs(*stage) || !updatefeed.ValidVersion(*version))) {
 		return errors.New("请指定现有 Compose 项目、配置文件和独立的更新套接字目录")
 	}
 	if err := host.prepareSocketDir(); err != nil {
@@ -76,7 +80,7 @@ func serveDockerHost(args []string) error {
 		return errors.New("已有宿主机更新器占用此部署配置")
 	}
 	if *bootstrap {
-		return host.upgrade(context.Background(), true, *stage, *version)
+		return host.upgrade(context.Background(), true, *stage, *version, hostReleaseFeed())
 	}
 
 	socket := filepath.Join(host.socketDir, "host.sock")
@@ -139,8 +143,21 @@ func (h *dockerHost) handleCheck(w http.ResponseWriter, _ *http.Request) {
 	h.startTask(w, h.checkRelease)
 }
 
-func (h *dockerHost) handleUpdate(w http.ResponseWriter, _ *http.Request) {
-	h.startTask(w, func() error { return h.upgrade(context.Background(), false, "", "") })
+func hostReleaseFeed() updatefeed.Client {
+	return releaseFeed(os.Getenv("SYNCCAT_UPDATE_GITHUB_TOKEN"))
+}
+
+func (h *dockerHost) handleUpdate(w http.ResponseWriter, r *http.Request) {
+	feed := hostReleaseFeed()
+	if header := r.Header.Get("Authorization"); header != "" {
+		token, ok := strings.CutPrefix(header, "Bearer ")
+		if !ok || !updatefeed.ValidToken(token) {
+			http.Error(w, "invalid update credential", http.StatusBadRequest)
+			return
+		}
+		feed.Token = token
+	}
+	h.startTask(w, func() error { return h.upgrade(context.Background(), false, "", "", feed) })
 }
 
 func (h *dockerHost) startTask(w http.ResponseWriter, run func() error) {
@@ -170,7 +187,7 @@ func (h *dockerHost) checkRelease() error {
 	if err != nil {
 		return err
 	}
-	version, err := latestRelease(ctx, "docker", current.Version)
+	version, err := hostReleaseFeed().Latest(ctx, "docker", current.Version)
 	if err != nil {
 		return err
 	}
@@ -183,6 +200,8 @@ func (h *dockerHost) checkRelease() error {
 }
 
 func writeDockerStatus(w http.ResponseWriter, status dockerStatus) {
+	status.CredentialInput = true
+	status.EnvironmentCredential = hostReleaseFeed().Token != ""
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(status)
 }
@@ -193,7 +212,7 @@ func (h *dockerHost) setStatus(phase, version string) {
 	h.status = dockerStatus{Phase: phase, output: output{Version: version}}
 }
 
-func (h *dockerHost) upgrade(parent context.Context, bootstrap bool, stage, version string) error {
+func (h *dockerHost) upgrade(parent context.Context, bootstrap bool, stage, version string, feed updatefeed.Client) error {
 	ctx, cancel := context.WithTimeout(parent, 45*time.Minute)
 	defer cancel()
 	before, err := h.nodeStatus(ctx)
@@ -204,7 +223,7 @@ func (h *dockerHost) upgrade(parent context.Context, bootstrap bool, stage, vers
 		return errors.New("首次接入命令只用于尚未支持宿主机更新的旧服务节点")
 	}
 	if stage == "" {
-		version, err = latestRelease(ctx, "docker", before.Version)
+		version, err = feed.Latest(ctx, "docker", before.Version)
 		if err != nil {
 			return err
 		}
@@ -221,7 +240,7 @@ func (h *dockerHost) upgrade(parent context.Context, bootstrap bool, stage, vers
 		}
 		defer os.RemoveAll(stage)
 		h.setStatus("downloading", version)
-		err = download(ctx, stage, version, "docker", func(progress output) error {
+		err = download(ctx, stage, version, "docker", feed, func(progress output) error {
 			h.mu.Lock()
 			defer h.mu.Unlock()
 			h.status.Downloaded, h.status.Total = progress.Downloaded, progress.Total
@@ -297,7 +316,7 @@ func (h *dockerHost) nodeStatus(ctx context.Context) (dockerNode, error) {
 	if !strings.HasPrefix(node.Version, "v") {
 		node.Version = "v" + node.Version
 	}
-	if !validVersion(node.Version) {
+	if !updatefeed.ValidVersion(node.Version) {
 		return dockerNode{}, errors.New("运行中的容器版本无效")
 	}
 	return node, nil

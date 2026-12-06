@@ -8,16 +8,21 @@ import (
 	"path/filepath"
 	"time"
 
+	"synccat/agent/internal/connectivity"
 	"synccat/agent/internal/observe"
 	"synccat/agent/internal/shareinvite"
 	"synccat/agent/internal/syncthing"
+	"synccat/agent/internal/tailnet"
+	"synccat/agent/internal/updatefeed"
 )
 
 // Console connects the authenticated browser to the service node's business operations.
 type Console struct {
 	Invites      *shareinvite.Service
 	UpdateSocket string
+	UpdateFeed   updatefeed.Client
 	Manager      *syncthing.Manager
+	Tailnet      *tailnet.Manager
 	Observation  *observe.Service
 	Activity     *Activity
 	Backups      *Backups
@@ -54,8 +59,12 @@ func (a *webAdmin) consoleHandler(c *Console) http.Handler {
 	mux.HandleFunc("POST /api/console/settings/limits", a.requireVerification(c.limits))
 	mux.HandleFunc("GET /api/console/devices/policy", c.peerPolicy)
 	mux.HandleFunc("POST /api/console/devices/policy", a.requireVerification(c.peerPolicy))
+	mux.HandleFunc("GET /api/console/tailnet", c.tailnetStatus)
+	mux.HandleFunc("GET /api/console/devices/network", c.deviceNetwork)
+	mux.HandleFunc("POST /api/console/tailnet", a.requireVerification(c.tailnetChange))
+	mux.HandleFunc("POST /api/console/devices/network", a.requireVerification(c.deviceNetworkChange))
 	mux.HandleFunc("POST /api/console/settings/password", a.requireVerification(a.changePassword))
-	a.registerNodeUpdate(mux, c.UpdateSocket)
+	a.registerNodeUpdate(mux, c)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !a.auth.session(cookie(r)).SignedIn {
 			consoleError(w, http.StatusUnauthorized, errSession)
@@ -74,7 +83,7 @@ func (c *Console) limits(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	c.withManager(w, r, func(ctx context.Context) {
-		result, err := c.Manager.TransferLimits(ctx, "", update)
+		result, err := c.Manager.TransferLimits(ctx, r.URL.Query().Get("device"), update)
 		if err != nil {
 			consoleError(w, http.StatusBadRequest, err)
 			return
@@ -92,7 +101,19 @@ func (c *Console) peerPolicy(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	c.withManager(w, r, func(ctx context.Context) {
-		result, err := c.Manager.ServicePeerPolicy(ctx, r.URL.Query().Get("device"), update)
+		device := r.URL.Query().Get("device")
+		if update != nil && c.Tailnet != nil {
+			id, err := c.Manager.DeviceID(device)
+			if err != nil {
+				consoleError(w, http.StatusBadRequest, err)
+				return
+			}
+			if c.Tailnet.SelectedRoute(id) == "tailnet" {
+				consoleError(w, http.StatusConflict, errors.New("切回原生通道后可修改固定同步地址。"))
+				return
+			}
+		}
+		result, err := c.Manager.ServicePeerPolicy(ctx, device, update)
 		if err != nil {
 			consoleError(w, http.StatusBadRequest, err)
 			return
@@ -181,6 +202,8 @@ func (c *Console) decorate(snapshot syncthing.Snapshot) syncthing.Snapshot {
 	for i := range snapshot.Spaces {
 		snapshot.Spaces[i].Path = filepath.Base(snapshot.Spaces[i].Path)
 	}
+	connectivity.Decorate(&snapshot, c.Tailnet)
+	snapshot.ActivityAvailable = c.Activity != nil
 	if c.Observation != nil {
 		status := c.Observation.Status(time.Now())
 		snapshot.Observation = &status
@@ -258,7 +281,7 @@ func (c *Console) workspaceAction(w http.ResponseWriter, r *http.Request) {
 			consoleError(w, http.StatusBadRequest, errors.New("该操作在 Web 管理端不可用。"))
 			return
 		}
-		result, err := c.Manager.Action(ctx, input.Request)
+		result, err := connectivity.PeerAction(ctx, c.Manager, c.Tailnet, input.Request)
 		if err != nil {
 			consoleError(w, http.StatusBadRequest, err)
 			return

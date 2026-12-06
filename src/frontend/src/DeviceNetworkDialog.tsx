@@ -5,9 +5,13 @@ import { DisabledAction } from './ui';
 import { DesktopRateLimits } from './RateLimits';
 import { desktop } from './runtime';
 import type { DeviceNetworkRequest } from './runtime';
+import { VerifyDialog } from './web/consoleState';
+import { webNetwork } from './web/requests';
+import { ServerPeerSettings } from './web/ServerSettings';
 
-export function DeviceNetworkDialog({ device, dismiss, refresh, busy, setBusy }: {
+export function DeviceNetworkDialog({ device, web, dismiss, refresh, busy, setBusy }: {
   device: Device;
+  web: boolean;
   dismiss: () => void;
   refresh: () => Promise<void>;
   busy: boolean;
@@ -18,32 +22,40 @@ export function DeviceNetworkDialog({ device, dismiss, refresh, busy, setBusy }:
   const [node, setNode] = useState('');
   const [showAllPeers, setShowAllPeers] = useState(false);
   const [error, setError] = useState('');
+  const [verifying, setVerifying] = useState<DeviceNetworkRequest>();
+  const commands = web ? webNetwork : desktop;
   const close = useRef<HTMLButtonElement>(null);
   const title = useId();
 
   useEffect(() => {
     close.current?.focus({ preventScroll: true });
     let cancelled = false;
-    void desktop.deviceNetwork({ action: 'device_network', deviceId: id }).then(
+    void commands.deviceNetwork({ action: 'device_network', deviceId: id }).then(
       value => { if (!cancelled) setCurrent(value); },
       reason => { if (!cancelled) setError(String(reason)); },
     );
     return () => { cancelled = true; };
-  }, [id]);
+  }, [commands, id]);
 
-  async function apply(request: DeviceNetworkRequest) {
-    if (busy) return;
+  async function execute(request: DeviceNetworkRequest) {
     setBusy(true);
     setError('');
     try {
-      setCurrent(await desktop.deviceNetwork(request));
+      setCurrent(await commands.deviceNetwork(request));
       setNode('');
       await refresh();
-    } catch (reason) {
-      setError(String(reason));
     } finally {
       setBusy(false);
     }
+  }
+
+  function apply(request: DeviceNetworkRequest) {
+    if (busy) return;
+    if (web && request.action !== 'device_network') {
+      setVerifying(request);
+      return;
+    }
+    void execute(request).catch(reason => setError(reason instanceof Error ? reason.message : String(reason)));
   }
 
   const paths = device.paths ?? (device.path ? [device.path] : []);
@@ -119,12 +131,14 @@ export function DeviceNetworkDialog({ device, dismiss, refresh, busy, setBusy }:
       </div>}
     </>}
     <details className="device-rate-limits">
-      <summary>收发限速</summary>
-      <DesktopRateLimits deviceId={id} enabled disabled={busy} />
+      <summary>{web && current?.route === 'native' ? '收发限速与固定地址' : '收发限速'}</summary>
+      {web ? <ServerPeerSettings deviceId={id} native={current?.route === 'native'} refresh={refresh} />
+        : <DesktopRateLimits deviceId={id} enabled disabled={busy} />}
     </details>
-    <div className="device-policy-option"><span>设备冻结</span><DisabledAction>冻结设备</DisabledAction></div>
+    {!web && <div className="device-policy-option"><span>设备冻结</span><DisabledAction>冻结设备</DisabledAction></div>}
     {error && <p className="app-modal-problem" role="alert">{error}</p>}
     </div>
     <footer><button type="button" className="btn" disabled={busy} onClick={() => void apply({ action: 'device_network', deviceId: id })}>刷新节点</button></footer>
+    {verifying && <VerifyDialog title="确认设备网络操作" close={() => setVerifying(undefined)} run={() => execute(verifying)} />}
   </section>;
 }

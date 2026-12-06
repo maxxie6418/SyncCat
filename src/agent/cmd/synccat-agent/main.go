@@ -4,21 +4,21 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
-	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"net/netip"
 	"os"
 	"os/signal"
-	"runtime/debug"
 	"syscall"
 	"time"
 
+	"synccat/agent/internal/connectivity"
 	"synccat/agent/internal/observe"
 	"synccat/agent/internal/shareinvite"
 	"synccat/agent/internal/syncthing"
 	"synccat/agent/internal/tailnet"
+	"synccat/agent/internal/webadmin"
 )
 
 var appVersion = "dev"
@@ -32,16 +32,24 @@ type response struct {
 
 type request struct {
 	syncthing.Request
-	Limits  *syncthing.RateLimits `json:"limits"`
-	Invite  *shareinvite.Request  `json:"invite"`
-	Enabled *bool                 `json:"enabled"`
-	Node    string                `json:"node"`
-	Route   string                `json:"route"`
-	Query   observe.Query         `json:"query"`
+	Limits   *syncthing.RateLimits     `json:"limits"`
+	Invite   *shareinvite.Request      `json:"invite"`
+	Enabled  *bool                     `json:"enabled"`
+	Node     string                    `json:"node"`
+	Route    string                    `json:"route"`
+	Query    observe.Query             `json:"query"`
+	Activity webadmin.ActivityQuery    `json:"activity"`
+	File     webadmin.LocalFileRequest `json:"file"`
 }
 
-func execute(ctx context.Context, manager *syncthing.Manager, network *tailnet.Manager, observation *observe.Service, req request) (any, error) {
+func execute(ctx context.Context, manager *syncthing.Manager, network *tailnet.Manager, observation *observe.Service, content *webadmin.Console, req request) (any, error) {
 	switch req.Action {
+	case "local_file":
+		return content.LocalFile(ctx, req.File)
+	case "activity_query":
+		return content.Activity.Query(ctx, req.Activity, false)
+	case "activity_export":
+		return content.Activity.Export(ctx, req.Activity, req.Path)
 	case "tray_state":
 		return manager.TrayState(ctx)
 	case "transfer_limits":
@@ -52,13 +60,8 @@ func execute(ctx context.Context, manager *syncthing.Manager, network *tailnet.M
 		return observation.Status(time.Now()), nil
 	case "observation_versions":
 		versions := map[string]string{"synccat": appVersion, "syncthing": engineVersion}
-		if info, ok := debug.ReadBuildInfo(); ok {
-			for _, module := range info.Deps {
-				if module.Path == "tailscale.com" {
-					versions["tsnet"] = module.Version
-					break
-				}
-			}
+		if connectivity.Version != "" {
+			versions["tsnet"] = connectivity.Version
 		}
 		return versions, nil
 	case "observation_start":
@@ -74,23 +77,11 @@ func execute(ctx context.Context, manager *syncthing.Manager, network *tailnet.M
 		return observation.Stop(time.Now()), nil
 	case "prepare_update":
 		return manager.PrepareUpdate(ctx)
-	case "tailnet_status":
-		return network.Status(ctx), nil
-	case "tailnet_logout":
-		if err := network.Logout(ctx); err != nil {
-			return nil, err
-		}
-		return network.Status(ctx), nil
-	case "tailnet_change":
-		if req.Enabled == nil {
-			return nil, errors.New("请指定是否启用 Tailnet。")
-		}
-		if err := network.SetEnabled(ctx, *req.Enabled); err != nil {
-			return nil, err
-		}
-		return network.Status(ctx), nil
-	case "tailnet_authorization_url":
-		return network.AuthorizationURL(ctx)
+	case "tailnet_status", "tailnet_logout", "tailnet_change", "tailnet_authorization_url",
+		"device_network", "tailnet_bind", "tailnet_unbind", "device_route":
+		return connectivity.Execute(ctx, manager, network, observation, connectivity.Request{
+			Action: req.Action, DeviceID: req.DeviceID, Enabled: req.Enabled, Node: req.Node, Route: req.Route,
+		})
 	case "inspect_exit":
 		result, err := manager.Action(ctx, req.Request)
 		if exit, ok := result.(syncthing.ExitObservation); err == nil && ok {
@@ -103,62 +94,19 @@ func execute(ctx context.Context, manager *syncthing.Manager, network *tailnet.M
 			return exit, nil
 		}
 		return result, err
-	case "device_network", "tailnet_bind", "tailnet_unbind", "device_route":
-		device, err := manager.DeviceID(req.DeviceID)
-		if err != nil {
-			return nil, err
-		}
-		req.DeviceID = device
-		if _, _, err := manager.PeerRouting(ctx, req.DeviceID); err != nil {
-			return nil, err
-		}
-		switch req.Action {
-		case "tailnet_bind":
-			err = network.Bind(ctx, req.DeviceID, req.Node)
-		case "tailnet_unbind":
-			if err = network.SetRoute(ctx, manager, req.DeviceID, "native"); err == nil {
-				err = network.Forget(req.DeviceID)
-			}
-		case "device_route":
-			observation.Route(time.Now(), req.DeviceID, req.Route, false, false)
-			err = network.SetRoute(ctx, manager, req.DeviceID, req.Route)
-			observation.Route(time.Now(), req.DeviceID, req.Route, true, err != nil)
-		}
-		if err != nil {
-			return nil, err
-		}
-		return network.DeviceNetwork(ctx, req.DeviceID)
-	case "remove_device":
-		device, _ := manager.DeviceID(req.DeviceID)
-		result, err := manager.Action(ctx, req.Request)
-		if err == nil && device != "" {
-			_ = network.Forget(device)
-		}
-		return result, err
-	case "set_device_paused":
-		device, err := manager.DeviceID(req.DeviceID)
-		if err != nil {
-			return nil, err
-		}
-		if req.Paused != nil && *req.Paused {
-			if err := network.PreserveUserPause(device); err != nil {
-				return nil, err
-			}
-		}
-		return manager.Action(ctx, req.Request)
 	default:
-		return manager.Action(ctx, req.Request)
+		return connectivity.PeerAction(ctx, manager, network, req.Request)
 	}
 }
 
-func run(ctx context.Context, manager *syncthing.Manager, network *tailnet.Manager, observation *observe.Service, input io.Reader, output io.Writer) {
+func run(ctx context.Context, manager *syncthing.Manager, network *tailnet.Manager, observation *observe.Service, state string, input io.Reader, output io.Writer) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	lines := make(chan []byte, 8)
 	go func() {
 		defer close(lines)
 		scanner := bufio.NewScanner(input)
-		scanner.Buffer(make([]byte, 4096), 1<<20)
+		scanner.Buffer(make([]byte, 4096), 8<<20)
 		for scanner.Scan() {
 			line := append([]byte(nil), scanner.Bytes()...)
 			select {
@@ -178,6 +126,25 @@ func run(ctx context.Context, manager *syncthing.Manager, network *tailnet.Manag
 		},
 	})
 	defer invites.Close()
+	content := &webadmin.Console{Manager: manager, State: state}
+	if activity, err := webadmin.OpenActivity(state); err == nil {
+		content.Activity = activity
+		stopped := make(chan struct{})
+		go func() {
+			defer close(stopped)
+			activity.Record(ctx, func(poll context.Context, engine int64, cursor int) (int64, int, []syncthing.FileEvent, error) {
+				var read syncthing.FileEventReader
+				if err := invites.Local(poll, func() error {
+					read = manager.CaptureFileEvents()
+					return nil
+				}); err != nil {
+					return engine, cursor, nil, err
+				}
+				return read(poll, engine, cursor)
+			})
+		}()
+		defer func() { cancel(); <-stopped; _ = activity.Close() }()
+	}
 	maintenance := time.NewTicker(2500 * time.Millisecond)
 	defer maintenance.Stop()
 	sampling := time.NewTicker(time.Second)
@@ -202,7 +169,7 @@ func run(ctx context.Context, manager *syncthing.Manager, network *tailnet.Manag
 			done()
 		case tick := <-sampling.C:
 			_ = invites.Local(ctx, func() error {
-				observation.Tick(ctx, tick, func() observe.Source { return captureObservation(manager, network) })
+				observation.Tick(ctx, tick, func() observe.Source { return connectivity.CaptureObservation(manager, network) })
 				return nil
 			})
 		case reply := <-queries:
@@ -239,13 +206,19 @@ func run(ctx context.Context, manager *syncthing.Manager, network *tailnet.Manag
 					stop()
 				} else {
 					err = invites.Local(ctx, func() error {
-						value, failure := execute(ctx, manager, network, observation, req)
-						if snapshot, ok := value.(syncthing.Snapshot); ok {
+						value, failure := execute(ctx, manager, network, observation, content, req)
+						decorate := func(snapshot *syncthing.Snapshot) {
 							view := observation.Status(time.Now())
 							snapshot.Observation = &view
-							for i := range snapshot.Devices {
-								snapshot.Devices[i].SelectedRoute = network.SelectedRoute(snapshot.Devices[i].ID)
-							}
+							connectivity.Decorate(snapshot, network)
+							snapshot.ActivityAvailable = content.Activity != nil
+						}
+						switch snapshot := value.(type) {
+						case syncthing.Snapshot:
+							decorate(&snapshot)
+							value = snapshot
+						case syncthing.AddSpaceResult:
+							decorate(&snapshot.Snapshot)
 							value = snapshot
 						}
 						data = value
@@ -266,34 +239,6 @@ func run(ctx context.Context, manager *syncthing.Manager, network *tailnet.Manag
 	}
 }
 
-func captureObservation(manager *syncthing.Manager, network *tailnet.Manager) observe.Source {
-	source := manager.CaptureObservation()
-	if source.Read == nil {
-		return source
-	}
-	read, readPaths := source.Read, network.CapturePaths()
-	source.Read = func(ctx context.Context) (observe.Reading, error) {
-		reading, err := read(ctx)
-		if err != nil {
-			return reading, err
-		}
-		devices := make(map[string]struct{})
-		for _, link := range reading.Links {
-			if link.Channel == "tailnet" {
-				devices[link.Device] = struct{}{}
-			}
-		}
-		paths := readPaths(ctx, devices)
-		for i := range reading.Links {
-			link := &reading.Links[i]
-			if path := paths[link.Device]; path != "" && link.Channel == "tailnet" {
-				link.Path = path
-			}
-		}
-		return reading, nil
-	}
-	return source
-}
 func main() {
 	binary := flag.String("engine", "", "official Syncthing executable")
 	data := flag.String("data", "", "SyncCat application data")
@@ -304,16 +249,12 @@ func main() {
 		os.Exit(1)
 	}
 	defer manager.Close()
-	// The desktop uses interactive authorization and its own node profile.
-	for _, name := range []string{"TS_AUTHKEY", "TS_AUTH_KEY", "TS_CLIENT_SECRET", "TS_CLIENT_ID", "TS_ID_TOKEN", "TS_AUDIENCE", "TSNET_FORCE_LOGIN"} {
-		_ = os.Unsetenv(name)
-	}
-	network := tailnet.New(*data)
+	network := connectivity.New(*data)
 	defer network.Close()
 	observation := observe.New(*data, os.Getenv("SYNCCAT_OBSERVATION_OFF") == "1")
 	defer observation.Close()
 	network.ObserveBridgeChanges(observation.Bridge)
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-	run(ctx, manager, network, observation, os.Stdin, os.Stdout)
+	run(ctx, manager, network, observation, *data, os.Stdin, os.Stdout)
 }

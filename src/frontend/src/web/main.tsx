@@ -6,6 +6,7 @@ import { appInviteLink, dockerInviteLink, inviteFromFragment } from '../linkInvi
 import { api, RequestError, sessionExpired } from './requests';
 import '../tokens.css';
 import '../styles.css';
+import '../console.css';
 import '../motion.css';
 import './web.css';
 

@@ -3,7 +3,6 @@ import type { FormEvent } from 'react';
 import { Modal } from './Modal';
 import { DeviceExitView } from './DeviceExitView';
 import { DeviceNetworkDialog } from './DeviceNetworkDialog';
-import { ServerPeerPolicy } from './web/ServerSettings';
 import { deviceStatus, engineStatus, formatBytes, nativePathLabel } from './model';
 import type { Device, PendingDevice } from './model';
 import { PeerConfirm } from './PeerConfirm';
@@ -152,7 +151,7 @@ export function DevicesView({ ws, showPairing, exitDevice }: { ws: Workspace; sh
               <div><dt>同步数据端口</dt><dd className="mono">—</dd></div>
             </dl>
           </Card>
-          {ws.desktopConnected && <TailnetCard desktopConnected={ws.desktopConnected} />}
+          {(ws.web || ws.desktopConnected) && <TailnetCard connected={ws.connected} web={ws.web} />}
         </>}
       </div>
     </> : <div className="device-pane">
@@ -186,10 +185,8 @@ export function DevicesView({ ws, showPairing, exitDevice }: { ws: Workspace; sh
             </div>
           </li>)}
         </ul> : <Blank title={snapshot?.devices ? '尚无对端设备' : '设备状态待读取'} detail={snapshot?.devices ? '添加对方的设备 ID 开始配对。' : ws.problem} />}
-        {configuring && (ws.web
-          ? <ServerPeerPolicy key={configuring.id} device={configuring} refresh={ws.refresh} dismiss={() => { setNetworkDevice(null); policyTrigger.current?.focus(); }} />
-          : <DeviceNetworkDialog key={configuring.id} device={configuring} busy={networkBusy} setBusy={setNetworkBusy}
-            dismiss={() => { setNetworkDevice(null); policyTrigger.current?.focus(); }} refresh={ws.refresh} />)}
+        {configuring && <DeviceNetworkDialog key={configuring.id} device={configuring} web={ws.web} busy={networkBusy} setBusy={setNetworkBusy}
+          dismiss={() => { setNetworkDevice(null); policyTrigger.current?.focus(); }} refresh={ws.refresh} />}
         </div>
       </Card>
     </div>}

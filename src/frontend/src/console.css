@@ -1,0 +1,32 @@
+.console-page { display: grid; align-content: start; gap: 12px; min-width: 0; }
+.console-page > .page-header h1 { font-size: 19px; }
+.console-two-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: start; }
+.console-actions, .console-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.console-actions { margin: 8px 0; }
+.console-row { justify-content: space-between; padding: 7px 0; }
+.console-list { list-style: none; padding: 0; margin: 8px 0; }
+.console-list > li { border-bottom: 1px solid var(--border); }
+.console-list-button { width: 100%; display: flex; align-items: center; gap: 8px; text-align: left; padding: 10px;
+  border: 0; border-radius: var(--radius-sm); background: transparent; overflow-wrap: anywhere; }
+.console-list-button small { margin-left: auto; flex: none; }
+.console-list-button:hover, .console-list-button[aria-current] { background: var(--bg-hover); }
+.console-page a.btn { text-decoration: none; }
+.file-preview-image { display: block; max-width: 100%; max-height: 60vh; object-fit: contain; margin-top: 12px; }
+.file-preview-text, .file-editor { max-height: 57vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 10px;
+  background: var(--bg-shell); border: 1px solid var(--border); border-radius: var(--radius-sm); margin: 8px 0; color: var(--text-primary); }
+.file-editor { width: 100%; min-height: 200px; font: 13px var(--font-mono); resize: vertical; }
+.file-upload-button { position: relative; cursor: pointer; }
+.file-upload-button:focus-within { outline: 2px solid var(--brand); outline-offset: 2px; }
+.file-upload-button input { position: absolute; opacity: 0; inset: 0; width: 100%; cursor: pointer; }
+.console-event { display: grid; align-items: center; grid-template-columns: minmax(80px, .5fr) minmax(56px, .4fr) minmax(0, 2fr) minmax(50px, .6fr) auto; gap: 8px; padding: 8px; }
+.console-event span { overflow-wrap: anywhere; }
+.console-batch summary { padding: 8px; cursor: pointer; }
+.console-backup-task { padding: 8px 0; }
+.signin-table { border-collapse: collapse; width: 100%; }
+.signin-table th, .signin-table td { border-bottom: 1px solid var(--border); padding: 9px 8px; text-align: left; }
+.signin-table th { color: var(--text-muted); font-size: 12px; font-weight: 500; }
+.console-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; }
+
+@media (max-width: 1000px) {
+  .console-two-columns { grid-template-columns: minmax(0, 1fr); }
+}

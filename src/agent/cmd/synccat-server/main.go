@@ -10,6 +10,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -17,13 +18,17 @@ import (
 	"syscall"
 	"time"
 
+	"synccat/agent/internal/connectivity"
 	"synccat/agent/internal/observe"
 	"synccat/agent/internal/shareinvite"
 	"synccat/agent/internal/syncthing"
+	"synccat/agent/internal/tailnet"
+	"synccat/agent/internal/updatefeed"
 	"synccat/agent/internal/webadmin"
 )
 
 var appVersion = "dev"
+var updatePublicKey string
 var engineVersion = "unlocked"
 
 const defaultSocket = "/tmp/synccat/control.sock"
@@ -79,6 +84,9 @@ func serve(args []string) error {
 		return err
 	}
 	defer manager.Close()
+	network := connectivity.New(*state)
+	defer network.Close()
+	manager.SetTailnetPathProbe(network.HasBridgeSession)
 
 	if err := os.MkdirAll(filepath.Dir(*socket), 0700); err != nil {
 		return errors.New("无法创建本地管理目录。")
@@ -101,9 +109,16 @@ func serve(args []string) error {
 	if *webListen != "" {
 		observation := observe.New(*state, os.Getenv("SYNCCAT_OBSERVATION_OFF") == "1")
 		defer observation.Close()
-		console = &webadmin.Console{Manager: manager, Observation: observation, Spaces: *spaces, State: *state, Gate: gate}
+		network.ObserveBridgeChanges(observation.Bridge)
+		console = &webadmin.Console{Manager: manager, Tailnet: network, Observation: observation, Spaces: *spaces, State: *state, Gate: gate}
+		console.UpdateFeed = updatefeed.Client{Version: appVersion, PublicKey: updatePublicKey}
 		console.UpdateSocket = os.Getenv("SYNCCAT_UPDATE_SOCKET")
-		console.Invites = shareinvite.New(manager, gate, os.Getenv("SYNCCAT_WEB_ORIGIN"), *spaces, shareinvite.Tailnet{})
+		console.Invites = shareinvite.New(manager, gate, os.Getenv("SYNCCAT_WEB_ORIGIN"), *spaces, shareinvite.Tailnet{
+			Listen: network.ListenInvite, Dialer: network.InviteDialer, SyncPort: tailnet.InviteSyncPort(),
+			Bind: func(ctx context.Context, manager *syncthing.Manager, device string, address netip.Addr, added bool) error {
+				return network.BindInvite(ctx, manager, device, address, added)
+			},
+		})
 		defer console.Invites.Close()
 		activity, activityErr := webadmin.OpenActivity(*state)
 		if activityErr != nil {
@@ -135,9 +150,11 @@ func serve(args []string) error {
 		}
 		return err
 	}
+	network.Restore()
 	<-gate
+	defer func() { cancel(); background.Wait() }()
+	background.Go(func() { connectivity.MaintainRoutes(ctx, manager, network, gate) })
 	if webServer != nil {
-		defer func() { cancel(); background.Wait() }()
 		background.Go(func() { recordObservation(ctx, console) })
 		background.Go(func() { console.RecordActivity(ctx) })
 		if console.Backups != nil {

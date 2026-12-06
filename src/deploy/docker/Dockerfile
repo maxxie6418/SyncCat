@@ -49,15 +49,20 @@ COPY VERSION ./VERSION
 COPY agent/go.mod agent/go.sum ./agent/
 COPY agent/cmd/synccat-server ./agent/cmd/synccat-server
 COPY agent/internal/observe ./agent/internal/observe
+COPY agent/internal/connectivity ./agent/internal/connectivity
+COPY agent/internal/tailnet ./agent/internal/tailnet
 COPY agent/internal/shareinvite ./agent/internal/shareinvite
 COPY agent/internal/syncthing ./agent/internal/syncthing
 COPY agent/internal/webadmin ./agent/internal/webadmin
+COPY agent/internal/updatefeed ./agent/internal/updatefeed
+COPY scripts/desktop-update-public-key.txt ./desktop-update-public-key.txt
 WORKDIR /src/agent
 RUN set -eu; \
     release="$(tr -d '\r\n' < ../VERSION)"; \
     engine="$(jq -er '.version' ../syncthing.lock.json)"; \
+    update_key="$(tr -d '\r\n' < ../desktop-update-public-key.txt)"; \
     CGO_ENABLED=0 GOTOOLCHAIN=local go build -mod=readonly -trimpath -buildvcs=false \
-      -ldflags "-s -w -X main.appVersion=$release -X main.engineVersion=$engine" \
+      -ldflags "-s -w -X main.appVersion=$release -X main.engineVersion=$engine -X main.updatePublicKey=$update_key" \
       -o /out/synccat-server ./cmd/synccat-server
 
 FROM debian:bookworm-slim

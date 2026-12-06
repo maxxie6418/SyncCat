@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"golang.org/x/mod/semver"
+
+	"synccat/agent/internal/updatefeed"
 )
 
 type output struct {
@@ -43,28 +45,8 @@ func (p *progressWriter) Write(chunk []byte) (int, error) {
 	return len(chunk), nil
 }
 
-func download(ctx context.Context, folder, version, kind string, report func(output) error) error {
-	metaCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
-	defer cancel()
-	res, err := request(metaCtx, releasesAPI+"/tags/"+version, "application/vnd.github+json")
-	if err != nil {
-		return err
-	}
-	var item release
-	err = json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&item)
-	res.Body.Close()
-	if err != nil || item.Draft || item.Version != version {
-		return errors.New("GitHub 返回的版本与选定更新不匹配")
-	}
-	data, raw, err := fetchManifest(metaCtx, item)
-	if err != nil {
-		return err
-	}
-	pkg := data.packageFor(kind)
-	if pkg.Name == "" {
-		return errors.New("所选版本没有签名更新包")
-	}
-	res, err = assetResponse(ctx, item, pkg.Name)
+func download(ctx context.Context, folder, version, kind string, feed updatefeed.Client, report func(output) error) error {
+	pkg, raw, res, err := feed.Package(ctx, version, kind)
 	if err != nil {
 		return err
 	}
@@ -132,25 +114,26 @@ func run(updates *json.Encoder) error {
 	if action == "keygen" && *privateFile != "" {
 		return keygen(*privateFile)
 	}
-	if action == "sign" && validVersion(*version) && filepath.IsAbs(*folder) {
+	if action == "sign" && updatefeed.ValidVersion(*version) && filepath.IsAbs(*folder) {
 		return writeManifest(*folder, *version, *dockerPath)
 	}
-	if !validVersion("v"+appVersion) || packageName("", *kind) == "" {
+	if !updatefeed.ValidVersion("v"+appVersion) || updatefeed.PackageName("", *kind) == "" {
 		return errors.New("当前更新程序的版本或安装类型无效")
 	}
 	ctx := context.Background()
+	feed := releaseFeed(os.Getenv("SYNCCAT_UPDATE_GITHUB_TOKEN"))
 	if action == "check" {
-		found, err := latestRelease(ctx, *kind, "v"+appVersion)
+		found, err := feed.Latest(ctx, *kind, "v"+appVersion)
 		if err != nil {
 			return err
 		}
 		return updates.Encode(output{Version: found})
 	}
 	if action == "check-credential" {
-		if os.Getenv("SYNCCAT_UPDATE_GITHUB_TOKEN") == "" {
+		if feed.Token == "" {
 			return errors.New("请先提供 GitHub 更新令牌")
 		}
-		found, err := latestRelease(ctx, *kind, "")
+		found, err := feed.Latest(ctx, *kind, "")
 		if err != nil {
 			return err
 		}
@@ -159,12 +142,12 @@ func run(updates *json.Encoder) error {
 		}
 		return updates.Encode(output{Version: found})
 	}
-	if !validVersion(*version) || semver.Compare(*version, "v"+appVersion) <= 0 || !filepath.IsAbs(*folder) {
+	if !updatefeed.ValidVersion(*version) || semver.Compare(*version, "v"+appVersion) <= 0 || !filepath.IsAbs(*folder) {
 		return errors.New("更新版本或暂存位置无效")
 	}
 	switch action {
 	case "download":
-		return download(ctx, *folder, *version, *kind, func(progress output) error { return updates.Encode(progress) })
+		return download(ctx, *folder, *version, *kind, feed, func(progress output) error { return updates.Encode(progress) })
 	case "apply":
 		if *pid == 0 || *pid > 1<<32-1 || !filepath.IsAbs(*executable) {
 			return errors.New("无法定位当前桌面程序")
