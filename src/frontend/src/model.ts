@@ -26,6 +26,9 @@ export interface Device {
   connected?: boolean;
   path?: 'tcp' | 'quic' | 'relay' | 'tailnet';
   selectedRoute?: 'native' | 'tailnet';
+  lastConnectedAt?: string;
+  engineVersion?: string;
+  engineVersionAt?: string;
   paths?: NonNullable<Device['path']>[];
   address?: string;
   connections?: { path?: Device['path']; startedAt: string; inBytesTotal: number; outBytesTotal: number }[];

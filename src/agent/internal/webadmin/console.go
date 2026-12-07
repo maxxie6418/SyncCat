@@ -195,14 +195,15 @@ func (c *Console) withManager(w http.ResponseWriter, r *http.Request, fn func(co
 }
 
 func (c *Console) snapshot(ctx context.Context) syncthing.Snapshot {
-	return c.decorate(c.Manager.Snapshot(ctx))
+	return c.decorate(ctx, c.Manager.Snapshot(ctx))
 }
 
-func (c *Console) decorate(snapshot syncthing.Snapshot) syncthing.Snapshot {
+func (c *Console) decorate(ctx context.Context, snapshot syncthing.Snapshot) syncthing.Snapshot {
 	for i := range snapshot.Spaces {
 		snapshot.Spaces[i].Path = filepath.Base(snapshot.Spaces[i].Path)
 	}
 	connectivity.Decorate(&snapshot, c.Tailnet)
+	c.Activity.FillDeviceDetails(ctx, snapshot.Devices)
 	snapshot.ActivityAvailable = c.Activity != nil
 	if c.Observation != nil {
 		status := c.Observation.Status(time.Now())
@@ -275,7 +276,7 @@ func (c *Console) workspaceAction(w http.ResponseWriter, r *http.Request) {
 			}
 			writeJSON(w, http.StatusOK, c.snapshot(ctx))
 			return
-		case "open_pairing", "close_pairing", "add_device", "confirm_device", "remove_device", "set_device_paused",
+		case "open_pairing", "close_pairing", "add_device", "confirm_device", "rename_device", "remove_device", "set_device_paused",
 			"share_space", "stop_sharing", "reject_space", "set_space_mode", "set_paused", "set_transfer_paused", "rename_space", "scan", "remove_space", "restart_engine":
 		default:
 			consoleError(w, http.StatusBadRequest, errors.New("该操作在 Web 管理端不可用。"))
@@ -288,9 +289,9 @@ func (c *Console) workspaceAction(w http.ResponseWriter, r *http.Request) {
 		}
 		switch snapshot := result.(type) {
 		case syncthing.Snapshot:
-			writeJSON(w, http.StatusOK, c.decorate(snapshot))
+			writeJSON(w, http.StatusOK, c.decorate(ctx, snapshot))
 		case syncthing.AddSpaceResult:
-			snapshot.Snapshot = c.decorate(snapshot.Snapshot)
+			snapshot.Snapshot = c.decorate(ctx, snapshot.Snapshot)
 			writeJSON(w, http.StatusOK, snapshot)
 		default:
 			writeJSON(w, http.StatusOK, c.snapshot(ctx))

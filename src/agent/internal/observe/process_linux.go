@@ -7,6 +7,31 @@ import (
 	"strings"
 )
 
+func PrivateWorkingSetBytes(pid int) *uint64 {
+	if pid <= 0 {
+		return nil
+	}
+	data, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "smaps_rollup"))
+	if err != nil {
+		return nil
+	}
+	private := make(map[string]uint64, 2)
+	for _, line := range strings.Split(string(data), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) != 3 || fields[2] != "kB" || fields[0] != "Private_Clean:" && fields[0] != "Private_Dirty:" {
+			continue
+		}
+		if kib, err := strconv.ParseUint(fields[1], 10, 64); err == nil {
+			private[fields[0]] = kib
+		}
+	}
+	if len(private) != 2 {
+		return nil
+	}
+	bytes := (private["Private_Clean:"] + private["Private_Dirty:"]) * 1024
+	return &bytes
+}
+
 func processUsage(pid int) *Usage {
 	if pid <= 0 {
 		return nil

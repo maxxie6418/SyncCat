@@ -77,6 +77,9 @@ func (m *Manager) observePeers(ctx context.Context, network NetworkProvider, res
 		configured := make(map[string]deviceConfig, len(devices))
 		for _, cfg := range devices {
 			if cfg.ID == m.device {
+				if cfg.Name != "" {
+					result.DeviceName = cfg.Name
+				}
 				continue
 			}
 			configured[cfg.ID] = cfg

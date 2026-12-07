@@ -54,6 +54,10 @@ CREATE TABLE IF NOT EXISTS activity (
 );
 CREATE INDEX IF NOT EXISTS activity_by_time ON activity(at DESC);
 CREATE TABLE IF NOT EXISTS space_access (space TEXT PRIMARY KEY, mode TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS device_details (
+  device TEXT PRIMARY KEY, connected_at INTEGER NOT NULL,
+  engine_version TEXT NOT NULL, version_at INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS signin_history (
   id INTEGER PRIMARY KEY, at INTEGER NOT NULL, method TEXT NOT NULL, entry TEXT NOT NULL, result TEXT NOT NULL,
   locked_until INTEGER, UNIQUE(method,locked_until)
@@ -110,19 +114,19 @@ func (c *Console) RecordActivity(ctx context.Context) {
 	if c.Activity == nil {
 		return
 	}
-	c.Activity.Record(ctx, func(poll context.Context, engine int64, cursor int) (int64, int, []syncthing.FileEvent, error) {
+	c.Activity.Record(ctx, func(poll context.Context, engine int64, cursor int) (int64, int, syncthing.ActivityBatch, error) {
 		select {
 		case c.Gate <- struct{}{}:
-			read := c.Manager.CaptureFileEvents()
+			read := c.Manager.CaptureActivity()
 			<-c.Gate
 			return read(poll, engine, cursor)
 		case <-poll.Done():
-			return 0, 0, nil, poll.Err()
+			return engine, cursor, syncthing.ActivityBatch{}, poll.Err()
 		}
 	})
 }
 
-func (a *Activity) Record(ctx context.Context, read syncthing.FileEventReader) {
+func (a *Activity) Record(ctx context.Context, read syncthing.ActivityReader) {
 	timer := time.NewTicker(3 * time.Second)
 	defer timer.Stop()
 	var engine int64
@@ -134,7 +138,7 @@ func (a *Activity) Record(ctx context.Context, read syncthing.FileEventReader) {
 			func() {
 				poll, cancel := context.WithTimeout(ctx, 2*time.Second)
 				defer cancel()
-				generation, next, rows, err := read(poll, engine, cursor)
+				generation, next, batch, err := read(poll, engine, cursor)
 				if err != nil {
 					return
 				}
@@ -143,12 +147,17 @@ func (a *Activity) Record(ctx context.Context, read syncthing.FileEventReader) {
 					return
 				}
 				defer tx.Rollback()
-				for _, row := range rows {
+				for _, row := range batch.Files {
 					if _, err := relativePath(row.Path, false); err != nil || len(row.Path) > 1024 {
 						continue
 					}
 					if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO activity(engine,event,at,space,path,action) VALUES(?,?,?,?,?,?)`,
 						generation, row.ID, row.At.UnixMilli(), row.Space, row.Path, row.Action); err != nil {
+						return
+					}
+				}
+				for _, connection := range batch.Connections {
+					if saveDeviceConnection(ctx, tx, connection) != nil {
 						return
 					}
 				}

@@ -48,8 +48,10 @@
 .peer-rows li { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; padding: 8px 0; min-width: 0; }
 .peer-rows li + li { border-top: 1px solid var(--border); }
 .peer-name { flex: 1 1 126px; display: grid; gap: 3px; min-width: 0; }
-.peer-name strong, .peer-name .sp-copy { max-width: 100%; width: fit-content; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.peer-name strong, .peer-name .sp-copy, .peer-name .peer-details-link { max-width: 100%; width: fit-content; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .peer-name strong { font-size: 13px; }
+.peer-name .peer-details-link { font-size: 13px; font-weight: 600; text-align: left; }
+.peer-details-facts > :first-child { flex-basis: 100%; }
 .peer-name .sp-copy { font-size: 11px; }
 .peer-path { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .device-peer-workspace { position: relative; min-width: 0; }

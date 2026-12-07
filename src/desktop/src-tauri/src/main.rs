@@ -176,6 +176,7 @@ async fn add_space(window: WebviewWindow, backend: State<'_, Backend>) -> Comman
 enum PeerRequest {
     AddDevice { device_id: String, label: String },
     ConfirmDevice { device_id: String, label: String },
+    RenameDevice { device_id: String, label: String },
     OpenPairing,
     ClosePairing,
     RemoveDevice { device_id: String },

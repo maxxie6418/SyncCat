@@ -366,6 +366,11 @@ func (m *Manager) Action(ctx context.Context, req Request) (any, error) {
 			m.pairingUntil = time.Now().Add(pairingDuration)
 		}
 		return m.Snapshot(ctx), nil
+	case "rename_device":
+		if err := m.renameDevice(ctx, req); err != nil {
+			return nil, err
+		}
+		return m.Snapshot(ctx), nil
 	case "add_device", "confirm_device", "remove_device", "set_device_paused", "share_space", "stop_sharing", "accept_space", "reject_space":
 		return m.peerAction(ctx, req)
 	}

@@ -154,6 +154,7 @@ export function useWorkspace(web = false) {
     add: (directory?: string) => run(web ? '正在新建空间' : '选择本地目录', () => commands.add(directory), result => result.created ? '已新建同步空间。' : '已定位到此目录的现有同步空间。', web),
     addDevice: (deviceId: string, label: string) => run('正在登记设备', () => commands.peer({ action: 'add_device', deviceId, label }), '已登记设备，连接状态以实际观测为准。', true),
     confirmDevice: (deviceId: string, label: string) => run('正在确认配对', () => commands.peer({ action: 'confirm_device', deviceId, label }), '已确认设备。', true),
+    renameDevice: (deviceId: string, label: string) => run('正在修改设备名称', () => commands.peer({ action: 'rename_device', deviceId, label }), '设备名称已更新。', true),
     setPairingOpen: (open: boolean) => run(
       open ? '正在开放配对' : '正在关闭配对',
       () => commands.peer({ action: open ? 'open_pairing' : 'close_pairing' }),

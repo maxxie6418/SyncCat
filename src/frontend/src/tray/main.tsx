@@ -12,7 +12,7 @@ import './tray.css';
 
 interface Transfer { space: string; path: string; at: string }
 interface QueueTask { space: string; path?: string; state: string }
-interface TrayState extends Snapshot { residentMemoryBytes?: number; queue?: QueueTask[]; recent: Transfer[] | null }
+interface TrayState extends Snapshot { serviceMemoryBytes?: number; queue?: QueueTask[]; recent: Transfer[] | null }
 type Action = { action: 'dismiss' } | { action: 'open'; space?: string } | { action: 'pause'; paused: boolean };
 
 const period = 5_000;
@@ -23,7 +23,7 @@ const trayAction = (action: Action) => invoke<void>('tray_action', { action });
 const colors = {
   incoming: { label: '下载', symbol: '↓ ', dash: undefined },
   outgoing: { label: '上传', symbol: '↑ ', dash: '6 3' },
-  memory: { label: '托盘常驻', symbol: '', dash: '1 3' },
+  memory: { label: '服务消耗', symbol: '', dash: '1 3' },
 };
 type Metric = keyof typeof colors;
 
@@ -39,7 +39,7 @@ function Trend({ samples, rates }: { samples: ReturnType<typeof useTrafficHistor
   };
   return <section className="tray-trend" id="tray-trend" aria-label="运行趋势">
     <header><strong>运行趋势</strong><small>近 60 秒 · 每 5 秒</small></header>
-    {rates.length ? <svg viewBox="0 0 280 70" role="img" aria-label="下载、上传速率与常驻工作集趋势，速率与内存分别标尺">
+    {rates.length ? <svg viewBox="0 0 280 70" role="img" aria-label="下载、上传速率与服务消耗趋势，速率与私有驻留内存分别标尺">
       <path className="trend-grid" d="M0 16h280M0 36h280M0 56h280" />
       {Object.keys(series).map(key => {
         const metric = key as Metric;
@@ -82,7 +82,8 @@ function TrayMenu() {
   const cancelButton = useRef<HTMLButtonElement>(null);
   const restartButton = useRef<HTMLButtonElement>(null);
 
-  const samples = useTrafficHistory(snapshot, snapshot?.residentMemoryBytes);
+  const serviceMemory = snapshot?.serviceMemoryBytes;
+  const samples = useTrafficHistory(snapshot, serviceMemory);
   const rates = trafficRates(snapshot, samples, undefined, range);
   const latest = rates.at(-1);
   const ready = snapshot?.engineState === 'ready' && !readError;
@@ -159,7 +160,7 @@ function TrayMenu() {
   const readings: Record<Metric, string> = {
     incoming: latest ? formatBytes(latest.incoming) + '/s' : '—',
     outgoing: latest ? formatBytes(latest.outgoing) + '/s' : '—',
-    memory: ready && snapshot.residentMemoryBytes != null ? formatBytes(snapshot.residentMemoryBytes) : '—',
+    memory: ready && serviceMemory != null ? formatBytes(serviceMemory) : '—',
   };
 
   function row(space: Space, { path, at, status = spaceStatus(space) }: { path?: string; at?: string; status?: Status } = {}) {
@@ -243,7 +244,7 @@ function TrayMenu() {
         </div> : <>
           <div className="tray-metrics">
             {Object.entries(colors).map(([key, metric]) => <button key={key} className={`metric-${key}`} aria-expanded={trend}
-              aria-controls={trend ? 'tray-trend' : undefined} title={key === 'memory' ? '桌面宿主、Go 后台和引擎的工作集之和' : `${metric.label} · ${trend ? '收起' : '查看'}运行趋势`}
+              aria-controls={trend ? 'tray-trend' : undefined} title={key === 'memory' ? 'Go 管理服务与 Syncthing 引擎的私有驻留内存之和' : `${metric.label} · ${trend ? '收起' : '查看'}运行趋势`}
               onClick={() => setTrend(current => !current)}><small>{metric.label}</small><b>{metric.symbol}{readings[key as Metric]}</b></button>)}
           </div>
           <div className="tray-actions">

@@ -1,7 +1,8 @@
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicU64, Ordering},
     Mutex,
 };
+use std::time::Duration;
 
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -22,6 +23,8 @@ const HEIGHT: f64 = 455.0;
 pub struct Tray {
     opening: Mutex<()>,
     destination: Mutex<Option<String>>,
+    click_generation: AtomicU64,
+    skip_left_release: AtomicBool,
 }
 
 pub fn install(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
@@ -53,34 +56,93 @@ pub fn install(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
                 }
             });
         })
-        .on_tray_icon_event(|tray, event| {
-            if let TrayIconEvent::Click {
-                button: MouseButton::Left,
-                button_state: MouseButtonState::Up,
-                position,
-                rect,
-                ..
-            } = event
-            {
-                let app = tray.app_handle().clone();
-                // WebView2 creation must be outside the native tray callback.
-                tauri::async_runtime::spawn_blocking(move || {
-                    let tray = app.state::<Tray>();
-                    let _opening = tray.opening.lock().unwrap_or_else(|err| err.into_inner());
-                    if let Err(error) = toggle(&app, position, rect) {
-                        eprintln!("无法打开托盘菜单：{error}");
-                        reopen_window(&app);
-                    }
-                });
-            }
-        })
+        .on_tray_icon_event(|tray, event| on_icon_event(tray.app_handle(), event))
         .build(app)?;
     Ok(())
 }
 
+fn on_icon_event(app: &AppHandle, event: TrayIconEvent) {
+    let tray = app.state::<Tray>();
+    match event {
+        TrayIconEvent::Click {
+            button: MouseButton::Left,
+            button_state: MouseButtonState::Down,
+            ..
+        } => tray.skip_left_release.store(false, Ordering::Relaxed),
+        TrayIconEvent::Click {
+            button: MouseButton::Left,
+            button_state: MouseButtonState::Up,
+            position,
+            rect,
+            ..
+        } => {
+            if tray.skip_left_release.swap(false, Ordering::Relaxed) {
+                return;
+            }
+            let generation = tray.click_generation.fetch_add(1, Ordering::Relaxed) + 1;
+            let app = app.clone();
+            // Windows reports the first release before it can report a double-click.
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(double_click_interval()).await;
+                // Build and destroy WebViews outside the native tray callback.
+                tauri::async_runtime::spawn_blocking(move || {
+                    let tray = app.state::<Tray>();
+                    let _opening = tray.opening.lock().unwrap_or_else(|err| err.into_inner());
+                    if tray.click_generation.load(Ordering::Relaxed) == generation {
+                        if let Err(error) = toggle(&app, position, rect) {
+                            eprintln!("无法打开托盘菜单：{error}");
+                            reopen_window(&app);
+                        }
+                    }
+                });
+            });
+        }
+        TrayIconEvent::DoubleClick {
+            button: MouseButton::Left,
+            ..
+        } => {
+            tray.skip_left_release.store(true, Ordering::Relaxed);
+            open_main_from_tray(app);
+        }
+        TrayIconEvent::Click {
+            button: MouseButton::Right,
+            button_state: MouseButtonState::Down,
+            ..
+        } => {
+            tray.click_generation.fetch_add(1, Ordering::Relaxed);
+        }
+        _ => {}
+    }
+}
+
+fn double_click_interval() -> Duration {
+    #[cfg(windows)]
+    return Duration::from_millis(u64::from(unsafe {
+        windows_sys::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime()
+    }));
+
+    #[cfg(not(windows))]
+    Duration::ZERO
+}
+
+fn open_main_from_tray(app: &AppHandle) {
+    app.state::<Tray>()
+        .click_generation
+        .fetch_add(1, Ordering::Relaxed);
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let tray = app.state::<Tray>();
+        let _opening = tray.opening.lock().unwrap_or_else(|err| err.into_inner());
+        if let Some(popup) = app.get_webview_window(LABEL) {
+            let _ = popup.destroy();
+        }
+        reopen_window(&app);
+    });
+}
+
 async fn run_menu_action(app: &AppHandle, action: &str) -> CommandResult {
     match action {
-        "open" => reopen_window(app),
+        "open" => open_main_from_tray(app),
         "pause" => return set_transfer_paused(true, app.state()).await,
         "resume" => return set_transfer_paused(false, app.state()).await,
         "restart" => {

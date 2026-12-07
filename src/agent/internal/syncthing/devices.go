@@ -6,19 +6,23 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 )
 
 type Device struct {
-	ID            string             `json:"id"`
-	Name          string             `json:"name"`
-	Paused        bool               `json:"paused"`
-	Connected     *bool              `json:"connected,omitempty"`
-	Path          string             `json:"path,omitempty"`
-	Paths         []string           `json:"paths,omitempty"`
-	Address       string             `json:"address,omitempty"`
-	Connections   []DeviceConnection `json:"connections,omitempty"`
-	SelectedRoute string             `json:"selectedRoute,omitempty"`
+	ID              string             `json:"id"`
+	Name            string             `json:"name"`
+	Paused          bool               `json:"paused"`
+	Connected       *bool              `json:"connected,omitempty"`
+	Path            string             `json:"path,omitempty"`
+	Paths           []string           `json:"paths,omitempty"`
+	Address         string             `json:"address,omitempty"`
+	Connections     []DeviceConnection `json:"connections,omitempty"`
+	SelectedRoute   string             `json:"selectedRoute,omitempty"`
+	LastConnectedAt *time.Time         `json:"lastConnectedAt,omitempty"`
+	EngineVersion   string             `json:"engineVersion,omitempty"`
+	EngineVersionAt *time.Time         `json:"engineVersionAt,omitempty"`
 }
 
 type deviceConfig struct {
@@ -122,6 +126,30 @@ func (m *Manager) deviceConfig(ctx context.Context, id string) (deviceConfig, er
 	return deviceConfig{}, errDeviceAbsent
 }
 
+func validDeviceName(value string) (string, error) {
+	name := strings.TrimSpace(value)
+	if len([]rune(name)) > 80 || strings.IndexFunc(name, unicode.IsControl) >= 0 {
+		return "", errors.New("请输入有效的单行设备名称，最多 80 个字符。")
+	}
+	return name, nil
+}
+
+func (m *Manager) renameDevice(ctx context.Context, req Request) error {
+	id, err := normalizeDeviceID(req.DeviceID)
+	if err != nil {
+		return err
+	}
+	name, err := validDeviceName(req.Label)
+	if err != nil {
+		return err
+	}
+	device, err := m.deviceConfig(ctx, id)
+	if err != nil || device.Name == name {
+		return err
+	}
+	return m.rest(ctx, "PATCH", "config/devices/"+url.PathEscape(id), map[string]string{"name": name}, nil)
+}
+
 func (m *Manager) changeDevice(ctx context.Context, req Request, id string) error {
 	device, err := m.deviceConfig(ctx, id)
 	if err != nil && !errors.Is(err, errDeviceAbsent) {
@@ -131,9 +159,9 @@ func (m *Manager) changeDevice(ctx context.Context, req Request, id string) erro
 		if err == nil {
 			return nil
 		}
-		name := strings.TrimSpace(req.Label)
-		if len([]rune(name)) > 80 || strings.IndexFunc(name, unicode.IsControl) >= 0 {
-			return errors.New("请输入有效的单行设备名称。")
+		name, err := validDeviceName(req.Label)
+		if err != nil {
+			return err
 		}
 		var cfg map[string]any
 		if err := m.rest(ctx, "GET", "config/defaults/device", nil, &cfg); err != nil {

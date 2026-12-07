@@ -14,9 +14,9 @@ import (
 
 type TrayState struct {
 	Snapshot
-	ResidentMemoryBytes *uint64        `json:"residentMemoryBytes,omitempty"`
-	Queue               []TrayTask     `json:"queue"`
-	Recent              []TrayTransfer `json:"recent"`
+	ServiceMemoryBytes *uint64        `json:"serviceMemoryBytes,omitempty"`
+	Queue              []TrayTask     `json:"queue"`
+	Recent             []TrayTransfer `json:"recent"`
 }
 
 type TrayTask struct {
@@ -36,17 +36,11 @@ func (m *Manager) TrayState(ctx context.Context) (TrayState, error) {
 	if state.State != "ready" {
 		return state, nil
 	}
-	var workingSet uint64
-	for _, pid := range []int{os.Getppid(), os.Getpid(), m.cmd.Process.Pid} {
-		usage := observe.ProcessUsage(pid)
-		if usage == nil || usage.WorkingSetBytes == nil {
-			workingSet = 0
-			break
-		}
-		workingSet += *usage.WorkingSetBytes
-	}
-	if workingSet > 0 {
-		state.ResidentMemoryBytes = &workingSet
+	agent := observe.PrivateWorkingSetBytes(os.Getpid())
+	engine := observe.PrivateWorkingSetBytes(m.cmd.Process.Pid)
+	if agent != nil && engine != nil {
+		bytes := *agent + *engine
+		state.ServiceMemoryBytes = &bytes
 	}
 	state.Spaces = slices.DeleteFunc(state.Spaces, func(space Space) bool { return space.MarkerName == pendingMarker })
 	ctx, cancel := context.WithTimeout(ctx, 1200*time.Millisecond)

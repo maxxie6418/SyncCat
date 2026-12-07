@@ -136,13 +136,13 @@ func run(ctx context.Context, manager *syncthing.Manager, network *tailnet.Manag
 		stopped := make(chan struct{})
 		go func() {
 			defer close(stopped)
-			activity.Record(ctx, func(poll context.Context, engine int64, cursor int) (int64, int, []syncthing.FileEvent, error) {
-				var read syncthing.FileEventReader
+			activity.Record(ctx, func(poll context.Context, engine int64, cursor int) (int64, int, syncthing.ActivityBatch, error) {
+				var read syncthing.ActivityReader
 				if err := invites.Local(poll, func() error {
-					read = manager.CaptureFileEvents()
+					read = manager.CaptureActivity()
 					return nil
 				}); err != nil {
-					return engine, cursor, nil, err
+					return engine, cursor, syncthing.ActivityBatch{}, err
 				}
 				return read(poll, engine, cursor)
 			})
@@ -215,6 +215,7 @@ func run(ctx context.Context, manager *syncthing.Manager, network *tailnet.Manag
 							view := observation.Status(time.Now())
 							snapshot.Observation = &view
 							connectivity.Decorate(snapshot, network)
+							content.Activity.FillDeviceDetails(ctx, snapshot.Devices)
 							snapshot.ActivityAvailable = content.Activity != nil
 						}
 						switch snapshot := value.(type) {

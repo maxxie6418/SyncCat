@@ -80,9 +80,10 @@ type connectionInfo struct {
 
 type peerConnection struct {
 	connectionInfo
-	Connected bool             `json:"connected"`
-	Primary   *connectionInfo  `json:"primary"`
-	Secondary []connectionInfo `json:"secondary"`
+	ClientVersion string           `json:"clientVersion"`
+	Connected     bool             `json:"connected"`
+	Primary       *connectionInfo  `json:"primary"`
+	Secondary     []connectionInfo `json:"secondary"`
 }
 
 func (connection peerConnection) mainConnection() connectionInfo {

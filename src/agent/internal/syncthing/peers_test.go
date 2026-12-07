@@ -61,6 +61,11 @@ func TestNativePeerLifecycle(t *testing.T) {
 	}
 	a, aAddr := newPeer("agent-a")
 	b, bAddr := newPeer("agent-b")
+	readActivity := b.CaptureActivity()
+	activityGeneration, activityCursor, _, err := readActivity(ctx, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
 	action := func(m *Manager, req Request) any {
 		t.Helper()
 		result, err := m.Action(ctx, req)
@@ -105,6 +110,19 @@ func TestNativePeerLifecycle(t *testing.T) {
 		return len(snapshot.Devices) == 1 && snapshot.Devices[0].Connected != nil && *snapshot.Devices[0].Connected && snapshot.Devices[0].Path == "tcp"
 	}
 	waitForPeer(t, "native TCP pairing", connected)
+	hasVersion := func(batch ActivityBatch, id string) bool {
+		return slices.ContainsFunc(batch.Connections, func(connection DeviceConnectionEvent) bool {
+			return connection.Device == id && connection.EngineVersion == os.Getenv("SYNCCAT_TEST_ENGINE_VERSION") && !connection.At.IsZero()
+		})
+	}
+	_, _, events, err := readActivity(ctx, activityGeneration, activityCursor)
+	if err != nil || !hasVersion(events, a.device) {
+		t.Fatalf("device-connected event missed the peer version: %v, %v", events.Connections, err)
+	}
+	_, _, bootstrap, err := a.CaptureActivity()(ctx, 0, 0)
+	if err != nil || !hasVersion(bootstrap, b.device) {
+		t.Fatalf("existing connection did not seed peer version: %v, %v", bootstrap.Connections, err)
+	}
 	if runtime.GOOS == "windows" {
 		waitForPeer(t, "the native TCP connection to match a real Windows socket", func() bool {
 			result, err := a.Action(ctx, Request{Action: "inspect_exit", DeviceID: b.device})
@@ -112,6 +130,24 @@ func TestNativePeerLifecycle(t *testing.T) {
 			return err == nil && ok && evidence.Channel == "tcp" && evidence.TargetIP == "127.0.0.1" &&
 				evidence.TCP && evidence.Exit == "loopback" && evidence.PID != 0
 		})
+	}
+	localName := "办公电脑"
+	peerName := "同步节点"
+	renamed := action(b, Request{Action: "rename_device", DeviceID: b.device, Label: " " + localName + " "}).(Snapshot)
+	if renamed.Device != b.device || renamed.DeviceName != localName {
+		t.Fatalf("renaming the local device returned identity %q and name %q", renamed.Device, renamed.DeviceName)
+	}
+	renamed = action(b, Request{Action: "rename_device", DeviceID: a.device, Label: peerName}).(Snapshot)
+	checkNames := func(snapshot Snapshot) bool {
+		return snapshot.DeviceName == localName && slices.ContainsFunc(snapshot.Devices, func(device Device) bool {
+			return device.ID == a.device && device.Name == peerName
+		})
+	}
+	if !checkNames(renamed) {
+		t.Fatal("the device list did not pick up the new names")
+	}
+	if _, err := b.Action(ctx, Request{Action: "rename_device", DeviceID: a.device, Label: "bad\nname"}); err == nil {
+		t.Fatal("accepted a multiline device name")
 	}
 	newOffer := func(path string) string {
 		t.Helper()
@@ -295,6 +331,15 @@ func TestNativePeerLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitReady(t, b)
+	if !checkNames(b.Snapshot(ctx)) {
+		t.Fatal("custom device names did not persist across restart")
+	}
+	if host, err := os.Hostname(); err == nil {
+		cleared := action(b, Request{Action: "rename_device", DeviceID: b.device}).(Snapshot)
+		if cleared.DeviceName != host {
+			t.Fatalf("clearing the local name returned %q, want %q", cleared.DeviceName, host)
+		}
+	}
 	awaitOffer(receiveFolder)
 	rejoined := blank("rejoined-empty")
 	accept(receiveFolder, rejoined)

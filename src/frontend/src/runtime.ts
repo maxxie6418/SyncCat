@@ -6,7 +6,7 @@ import type { RateLimits } from './model';
 export const desktopConnected = isTauri();
 
 export type PeerRequest =
-  | { action: 'add_device' | 'confirm_device'; deviceId: string; label: string }
+  | { action: 'add_device' | 'confirm_device' | 'rename_device'; deviceId: string; label: string }
   | { action: 'open_pairing' | 'close_pairing' }
   | { action: 'remove_device'; deviceId: string }
   | { action: 'set_device_paused'; deviceId: string; paused: boolean }
