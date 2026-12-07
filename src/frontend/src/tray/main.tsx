@@ -3,20 +3,21 @@ import { createRoot } from 'react-dom/client';
 import { invoke } from '@tauri-apps/api/core';
 import logo from '../assets/synccat-logo.svg';
 import { trafficRates, useTrafficHistory } from '../EngineActivity';
-import { displayTime, engineStatus, engineUptime, formatBytes, spaceStatus } from '../model';
-import type { Snapshot, Space, TailnetStatus } from '../model';
+import { engineStatus, engineUptime, formatBytes, isQueuedSpace, spaceStatus } from '../model';
+import type { Snapshot, Space, Status, TailnetStatus } from '../model';
 import { desktop } from '../runtime';
 import { Badge, Icon } from '../ui';
 import '../tokens.css';
 import './tray.css';
 
 interface Transfer { space: string; path: string; at: string }
-interface TrayState extends Snapshot { residentMemoryBytes?: number; recent: Transfer[] }
-type Action = { action: 'dismiss' | 'quit' } | { action: 'open'; space?: string } | { action: 'pause'; paused: boolean };
-type Confirmation = 'restart' | 'quit';
+interface QueueTask { space: string; path?: string; state: string }
+interface TrayState extends Snapshot { residentMemoryBytes?: number; queue?: QueueTask[]; recent: Transfer[] | null }
+type Action = { action: 'dismiss' } | { action: 'open'; space?: string } | { action: 'pause'; paused: boolean };
 
 const period = 5_000;
 const range = 60_000;
+const completionTime = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
 const trayAction = (action: Action) => invoke<void>('tray_action', { action });
 
 const colors = {
@@ -71,14 +72,15 @@ function TrayMenu() {
   const [about, setAbout] = useState(false);
   const [tailnet, setTailnet] = useState<TailnetStatus | null>(null);
   const [trend, setTrend] = useState(false);
-  const [confirm, setConfirm] = useState<Confirmation | null>(null);
+  const [selectedTab, setSelectedTab] = useState<'queue' | 'recent' | null>(null);
+  const [confirmRestart, setConfirmRestart] = useState(false);
   const [operation, setOperation] = useState('');
   const working = useRef(false);
   const reading = useRef(false);
   const generation = useRef(0);
   const panel = useRef<HTMLElement>(null);
   const cancelButton = useRef<HTMLButtonElement>(null);
-  const confirmationTrigger = useRef<HTMLButtonElement | null>(null);
+  const restartButton = useRef<HTMLButtonElement>(null);
 
   const samples = useTrafficHistory(snapshot, snapshot?.residentMemoryBytes);
   const rates = trafficRates(snapshot, samples, undefined, range);
@@ -90,8 +92,12 @@ function TrayMenu() {
   const status = operation === '重启中' ? { label: operation, tone: 'active' as const }
     : ready && paused ? { label: canPause ? '部分传输暂停' : '传输已暂停', tone: 'warning' as const } : engineStatus(snapshot, readError, true);
   const byId = new Map(spaces.map(space => [space.id, space]));
-  const tasks = ready ? spaces.filter(space => ['active', 'warning', 'error'].includes(spaceStatus(space).tone)) : [];
-  const recent = ready ? snapshot?.recent.filter(item => byId.has(item.space)) ?? [] : [];
+  const tasks = ready ? snapshot.queue ?? [] : [];
+  const taskSpaces = new Set(tasks.map(task => task.space));
+  const otherSpaces = ready ? spaces.filter(space => !taskSpaces.has(space.id) && isQueuedSpace(space)) : [];
+  const current = [...tasks.filter(task => task.state !== 'sync-waiting'), ...tasks.filter(task => task.state === 'sync-waiting')];
+  const recent = ready ? snapshot.recent?.filter(item => byId.has(item.space)) ?? [] : [];
+  const tab = selectedTab ?? (current.length || otherSpaces.length || !recent.length ? 'queue' : 'recent');
 
   const refresh = useCallback(async () => {
     const version = generation.current;
@@ -123,11 +129,11 @@ function TrayMenu() {
   }, [refresh]);
 
   useEffect(() => { panel.current?.focus(); }, []);
-  useEffect(() => { if (confirm) cancelButton.current?.focus(); }, [confirm]);
+  useEffect(() => { if (confirmRestart) cancelButton.current?.focus(); }, [confirmRestart]);
 
   function cancelConfirmation() {
-    setConfirm(null);
-    requestAnimationFrame(() => confirmationTrigger.current?.focus());
+    setConfirmRestart(false);
+    requestAnimationFrame(() => restartButton.current?.focus());
   }
 
   async function run(label: string, execute: () => Promise<unknown>, reload = false) {
@@ -146,7 +152,7 @@ function TrayMenu() {
 
   function showAbout() {
     setAbout(!about);
-    setConfirm(null);
+    setConfirmRestart(false);
     if (!about) void desktop.tailnetStatus().then(setTailnet, () => setTailnet(null));
   }
 
@@ -156,15 +162,15 @@ function TrayMenu() {
     memory: ready && snapshot.residentMemoryBytes != null ? formatBytes(snapshot.residentMemoryBytes) : '—',
   };
 
-  function row(space: Space, item?: Transfer, key = space.id) {
-    return <li key={key} className="tray-row">
-      <button className="tray-task" disabled={Boolean(operation)} title={item?.path ?? space.label}
+  function row(space: Space, { path, at, status = spaceStatus(space) }: { path?: string; at?: string; status?: Status } = {}) {
+    return <li key={JSON.stringify([space.id, path])} className="tray-row">
+      <button className="tray-task" disabled={Boolean(operation)} title={path ?? space.label}
         onClick={() => void run('正在打开', () => trayAction({ action: 'open', space: space.id }))}>
-        <Icon name={item ? 'file' : space.paused ? 'pause' : 'refresh'} />
-        <span><strong>{item ? item.path.split(/[\\/]/).at(-1) : space.label}</strong>
-          <small>{item ? space.label : '同步空间'}</small></span>
-        <span className="tray-task-status"><Badge status={item ? { label: '已接收', tone: 'good' } : spaceStatus(space)} />
-          {item ? <small>{displayTime(item.at)}</small> : null}</span>
+        <Icon name={path ? 'file' : space.paused ? 'pause' : 'refresh'} />
+        <span><strong>{path ? path.split(/[\\/]/).at(-1) : space.label}</strong>
+          <small>{path ? space.label : '同步空间'}</small></span>
+        <span className="tray-task-status"><Badge status={status} />
+          {at ? <small><time dateTime={at}>{completionTime.format(new Date(at))}</time></small> : null}</span>
       </button>
       <button className="tray-directory" disabled={Boolean(operation)} title="打开本机目录" aria-label={`打开 ${space.label} 的本机目录`}
         onClick={() => void run('正在打开目录', () => desktop.open(space.id))}><Icon name="folder" /></button>
@@ -175,7 +181,7 @@ function TrayMenu() {
     const key = event.key;
     if (key === 'Escape') {
       event.preventDefault();
-      if (confirm) cancelConfirmation();
+      if (confirmRestart) cancelConfirmation();
       else void trayAction({ action: 'dismiss' });
       return;
     }
@@ -204,26 +210,36 @@ function TrayMenu() {
       <div><dt>组网方式</dt><dd>{tailnet?.state === 'connected' ? '原生 / Tailnet' : tailnet ? '原生同步' : '—'}</dd></div>
       <div><dt>当前设备</dt><dd>{snapshot?.deviceName || '—'}</dd></div>
     </dl></div> : <>
-      <div className="tray-queue-title"><strong>最近队列</strong><small>{ready ? `${tasks.length} 项任务 · ${recent.length} 项已接收` : ''}</small></div>
-      <section className={`tray-queue-stage${trend && !confirm ? ' has-trend' : ''}`}>
-        <ol className="tray-queue" aria-label="最近同步队列">
-          {tasks.map(space => row(space))}
-          {recent.map((item, index) => row(byId.get(item.space)!, item, `${item.space}-${index}`))}
-          {!tasks.length && !recent.length ? <li className="tray-empty">{ready ? '暂无同步任务' : '等待读取任务状态'}</li> : null}
+      <div className="tray-queue-tabs" role="group" aria-label="同步任务">
+        <button type="button" aria-pressed={tab === 'queue'} onClick={() => setSelectedTab('queue')}>当前队列</button>
+        <button type="button" aria-pressed={tab === 'recent'} onClick={() => setSelectedTab('recent')}>最近完成</button>
+      </div>
+      <section className={`tray-queue-stage${trend && !confirmRestart ? ' has-trend' : ''}`}>
+        <ol key={tab} className="tray-queue" aria-label={tab === 'queue' ? '当前队列' : '最近完成'}>
+          {!ready ? <li className="tray-empty">等待读取任务状态</li> : tab === 'queue' ? <>
+            {current.map(task => {
+              const space = byId.get(task.space);
+              return space ? row(space, { path: task.path, status: spaceStatus({ ...space, state: task.state }) }) : null;
+            })}
+            {otherSpaces.map(space => row(space))}
+            {!current.length && !otherSpaces.length ? <li className="tray-empty">暂无同步任务</li> : null}
+          </> : <>
+            {recent.map(item => row(byId.get(item.space)!, { ...item, status: { label: '已应用', tone: 'good' } }))}
+            {!recent.length ? <li className="tray-empty">{snapshot.recent === null ? '暂时无法读取完成记录' : '近 7 天暂无已应用的文件'}</li> : null}
+          </>}
         </ol>
-        {trend && !confirm ? <Trend samples={samples} rates={rates} /> : null}
+        {trend && !confirmRestart ? <Trend samples={samples} rates={rates} /> : null}
       </section>
       <footer className="tray-footer">
         {actionError || readError || snapshot?.error ? <div className="tray-error" role="alert">{actionError || readError || snapshot?.error}</div> : null}
-        {confirm ? <div className="tray-confirm" role="group" aria-label={confirm === 'restart' ? '重启服务确认' : '退出确认'}>
-          <strong>{confirm === 'restart' ? '重启同步服务？' : '退出 SyncCat？'}</strong>
-          <p>{confirm === 'restart' ? '传输会短暂停止，服务启动后重新连接设备。' : '退出后，本机后台同步会停止。重新打开 SyncCat 后继续同步。'}</p>
+        {confirmRestart ? <div className="tray-confirm" role="group" aria-label="重启服务确认">
+          <strong>重启同步服务？</strong>
+          <p>传输会短暂停止，服务启动后重新连接设备。</p>
           <div><button ref={cancelButton} onClick={cancelConfirmation}>取消</button>
             <button className="primary" onClick={() => {
-              const restarting = confirm === 'restart';
-              setConfirm(null);
-              void run(restarting ? '重启中' : '正在退出', restarting ? desktop.restart : () => trayAction({ action: 'quit' }), restarting);
-            }}>{confirm === 'restart' ? '确认重启' : '退出应用'}</button></div>
+              setConfirmRestart(false);
+              void run('重启中', desktop.restart, true);
+            }}>确认重启</button></div>
         </div> : <>
           <div className="tray-metrics">
             {Object.entries(colors).map(([key, metric]) => <button key={key} className={`metric-${key}`} aria-expanded={trend}
@@ -236,11 +252,9 @@ function TrayMenu() {
             <button disabled={Boolean(operation) || !ready || (!paused && !canPause)}
               onClick={() => void run(paused ? '正在恢复' : '正在暂停', () => trayAction({ action: 'pause', paused: !paused }), true)}>
               <Icon name={paused ? 'play' : 'pause'} />{operation === '正在恢复' || operation === '正在暂停' ? operation : paused ? '恢复传输' : '暂停传输'}</button>
-            <button disabled={Boolean(operation)} onClick={event => { confirmationTrigger.current = event.currentTarget; setConfirm('restart'); }}>
+            <button ref={restartButton} disabled={Boolean(operation)} onClick={() => setConfirmRestart(true)}>
               <Icon name="refresh" />{operation === '重启中' ? operation : '重启服务'}</button>
           </div>
-          <button className="tray-quit" disabled={Boolean(operation)} onClick={event => { confirmationTrigger.current = event.currentTarget; setConfirm('quit'); }}>
-            退出 SyncCat</button>
         </>}
       </footer>
     </>}

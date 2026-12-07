@@ -24,8 +24,10 @@ button:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
 .badge.tone-active { background: var(--brand-soft); color: var(--brand); }
 .badge.tone-warning { background: var(--amber-soft); color: var(--amber); }
 .badge.tone-error { background: var(--red-soft); color: var(--red); }
-.tray-queue-title { display: flex; justify-content: space-between; align-items: center; gap: 6px; padding: 10px 11px 5px; }
-.tray-queue-title small { color: var(--text-muted); }
+.tray-queue-tabs { display: flex; gap: 4px; padding: 6px 10px 4px; border-bottom: 1px solid var(--border); }
+.tray-queue-tabs button { padding: 4px 8px; border: 1px solid transparent; border-radius: var(--radius-sm); background: transparent; min-height: 26px; color: var(--text-secondary); }
+.tray-queue-tabs button:hover { background: var(--bg-hover); }
+.tray-queue-tabs button[aria-pressed='true'] { background: var(--brand-soft); color: var(--brand); font-weight: 600; }
 .tray-queue-stage { position: relative; flex: 1; min-height: 0; }
 .tray-queue { position: absolute; inset: 0 4px; margin: 0; padding: 0; list-style: none; overflow-y: auto; }
 .tray-queue::-webkit-scrollbar { width: 8px; }
@@ -55,18 +57,19 @@ button:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
 .metric-memory { --series: var(--purple); }
 .tray-trend polyline { stroke: var(--series); stroke-linecap: round; stroke-linejoin: round; }
 .tray-footer { padding: 8px 10px; border-top: 1px solid var(--border); background: var(--bg-sidebar); }
-.tray-metrics, .tray-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; margin-bottom: 7px; }
+.tray-metrics, .tray-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
+.tray-metrics { margin-bottom: 7px; }
 .tray-metrics button { display: grid; justify-items: start; min-width: 0; gap: 3px; padding: 3px 4px; border: 1px solid transparent; border-radius: var(--radius-sm); background: transparent; }
 .tray-metrics button:hover { background: var(--bg-hover); border-color: var(--border-strong); }
 .tray-metrics small { font-size: 10px; color: var(--text-muted); }
 .tray-metrics small::after { display: inline-block; width: 4px; height: 4px; margin: 0 0 1px 5px; border: solid currentColor; border-width: 1px 1px 0 0; transform: rotate(-45deg); content: ''; }
 .tray-metrics button[aria-expanded='true'] small::after { transform: rotate(135deg); }
 .tray-metrics b { color: var(--series); font: 600 10px var(--font-mono); white-space: nowrap; }
-.tray-actions button, .tray-quit, .tray-confirm button { display: inline-flex; align-items: center; justify-content: center; gap: 3px; min-height: 26px; padding: 3px 5px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--bg-card); font-size: 11px; white-space: nowrap; }
-.tray-actions button:hover:enabled, .tray-quit:hover:enabled, .tray-confirm button:hover { background: var(--bg-hover); }
+.tray-actions button, .tray-confirm button { display: inline-flex; align-items: center; justify-content: center; gap: 3px; min-height: 26px; padding: 3px 5px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--bg-card); font-size: 11px; white-space: nowrap; }
+.tray-actions button:hover:enabled, .tray-confirm button:hover { background: var(--bg-hover); }
 .tray-actions .primary, .tray-confirm .primary { background: var(--brand); border-color: var(--brand); color: white; }
 .tray-actions .primary:hover:enabled, .tray-confirm .primary:hover { background: color-mix(in srgb, var(--brand), black 12%); }
-.tray-confirm { min-height: 91px; display: grid; align-content: center; gap: 5px; }
+.tray-confirm { min-height: 68px; display: grid; align-content: center; gap: 5px; }
 .tray-confirm p { font-size: 11px; color: var(--text-secondary); }
 .tray-confirm div { display: flex; justify-content: end; gap: 5px; }
 .tray-error { color: var(--red); font-size: 11px; padding-bottom: 6px; overflow-wrap: anywhere; max-height: 60px; overflow-y: auto; }

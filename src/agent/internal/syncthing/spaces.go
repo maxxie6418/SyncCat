@@ -32,6 +32,7 @@ type Space struct {
 	LocalBytes *int64         `json:"localBytes,omitempty"`
 	Members    []folderMember `json:"devices,omitempty"`
 	Peers      []PeerProgress `json:"peers,omitempty"`
+	needItems  int64
 }
 
 type Request struct {
@@ -172,9 +173,11 @@ func (m *Manager) readFolderStatus(ctx context.Context, f *Space) {
 		State, Error, WatchError string
 		Errors                   int
 		LocalFiles, LocalBytes   *int64
+		NeedTotalItems           int64
 	}
 	if err := m.rest(ctx, "GET", "db/status?folder="+url.QueryEscape(f.ID), nil, &status); err == nil {
 		f.LocalFiles, f.LocalBytes = status.LocalFiles, status.LocalBytes
+		f.needItems = status.NeedTotalItems
 		if status.State != "" {
 			f.State = status.State
 		}

@@ -51,7 +51,11 @@ func execute(ctx context.Context, manager *syncthing.Manager, network *tailnet.M
 	case "activity_export":
 		return content.Activity.Export(ctx, req.Activity, req.Path)
 	case "tray_state":
-		return manager.TrayState(ctx)
+		state, err := manager.TrayState(ctx)
+		if err == nil {
+			state.Recent = content.Activity.RecentTransfers(ctx, state.Spaces)
+		}
+		return state, err
 	case "transfer_limits":
 		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()

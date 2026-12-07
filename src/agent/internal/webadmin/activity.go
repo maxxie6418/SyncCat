@@ -68,6 +68,44 @@ CREATE INDEX IF NOT EXISTS signin_by_time ON signin_history(at DESC);`)
 
 func (a *Activity) Close() error { return a.db.Close() }
 
+func (a *Activity) RecentTransfers(ctx context.Context, spaces []syncthing.Space) []syncthing.TrayTransfer {
+	recent := []syncthing.TrayTransfer{}
+	if len(spaces) == 0 {
+		return recent
+	}
+	if a == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+	defer cancel()
+	now := time.Now()
+	args := []any{now.Add(-7 * 24 * time.Hour).UnixMilli(), now.UnixMilli()}
+	for _, space := range spaces {
+		args = append(args, space.ID)
+	}
+	placeholders := strings.Repeat("?,", len(spaces)-1) + "?"
+	rows, err := a.db.QueryContext(ctx, `SELECT space, path, MAX(at) FROM activity
+ WHERE action = 'applied' AND at BETWEEN ? AND ? AND space IN (`+placeholders+`)
+ GROUP BY space, path ORDER BY MAX(at) DESC, MAX(id) DESC LIMIT 12`, args...)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var item syncthing.TrayTransfer
+		var at int64
+		if err := rows.Scan(&item.Space, &item.Path, &at); err != nil {
+			return nil
+		}
+		item.At = time.UnixMilli(at)
+		recent = append(recent, item)
+	}
+	if rows.Err() != nil {
+		return nil
+	}
+	return recent
+}
+
 func (c *Console) RecordActivity(ctx context.Context) {
 	if c.Activity == nil {
 		return

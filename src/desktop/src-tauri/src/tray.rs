@@ -4,15 +4,15 @@ use std::sync::{
 };
 
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{json, Value};
 use tauri::{
-    menu::{Menu, MenuItem},
+    menu::MenuBuilder,
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, Position, Rect, State, WebviewUrl,
     WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
 
-use crate::{reopen_window, sidecar::Backend, CommandResult};
+use crate::{reopen_window, restart_engine, set_transfer_paused, sidecar::Backend, CommandResult};
 
 const LABEL: &str = "tray";
 const WIDTH: f64 = 310.0;
@@ -25,33 +25,33 @@ pub struct Tray {
 }
 
 pub fn install(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
-    let show = MenuItem::with_id(app, "open", "打开主窗口", true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, "exit", "退出 SyncCat", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&show, &quit])?;
+    let menu = MenuBuilder::new(app)
+        .text("open", "打开主窗口")
+        .separator()
+        .text("pause", "暂停传输")
+        .text("resume", "恢复传输")
+        .text("restart", "重启服务")
+        .separator()
+        .text("exit", "退出 SyncCat")
+        .build()?;
     TrayIconBuilder::with_id("synccat")
         .icon(app.default_window_icon().ok_or("缺少应用图标")?.clone())
         .tooltip(&app.package_info().name)
         .menu(&menu)
         .show_menu_on_left_click(false)
-        .on_menu_event(|app, event| match event.id.as_ref() {
-            "open" => reopen_window(app),
-            "exit" => {
-                let app = app.clone();
-                tauri::async_runtime::spawn(async move {
-                    let result = rfd::AsyncMessageDialog::new()
-                        .set_title("退出 SyncCat")
-                        .set_description(
-                            "退出后，本机后台同步会停止。重新打开 SyncCat 后继续同步。",
-                        )
-                        .set_buttons(rfd::MessageButtons::YesNo)
+        .show_menu_on_right_click(true)
+        .on_menu_event(|app, event| {
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                if let Err(error) = run_menu_action(&app, event.id.as_ref()).await {
+                    rfd::AsyncMessageDialog::new()
+                        .set_title("SyncCat 托盘操作失败")
+                        .set_description(error)
+                        .set_level(rfd::MessageLevel::Error)
                         .show()
                         .await;
-                    if result == rfd::MessageDialogResult::Yes {
-                        app.exit(0);
-                    }
-                });
-            }
-            _ => {}
+                }
+            });
         })
         .on_tray_icon_event(|tray, event| {
             if let TrayIconEvent::Click {
@@ -76,6 +76,42 @@ pub fn install(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         })
         .build(app)?;
     Ok(())
+}
+
+async fn run_menu_action(app: &AppHandle, action: &str) -> CommandResult {
+    match action {
+        "open" => reopen_window(app),
+        "pause" => return set_transfer_paused(true, app.state()).await,
+        "resume" => return set_transfer_paused(false, app.state()).await,
+        "restart" => {
+            if confirm("重启同步服务？", "传输会短暂停止，服务启动后重新连接设备。").await
+            {
+                return restart_engine(app.state()).await;
+            }
+        }
+        "exit" => {
+            if confirm(
+                "退出 SyncCat",
+                "退出后，本机后台同步会停止。重新打开 SyncCat 后继续同步。",
+            )
+            .await
+            {
+                app.exit(0);
+            }
+        }
+        _ => {}
+    }
+    Ok(Value::Null)
+}
+
+async fn confirm(title: &str, description: &str) -> bool {
+    rfd::AsyncMessageDialog::new()
+        .set_title(title)
+        .set_description(description)
+        .set_buttons(rfd::MessageButtons::YesNo)
+        .show()
+        .await
+        == rfd::MessageDialogResult::Yes
 }
 
 fn toggle(app: &AppHandle, click: PhysicalPosition<f64>, rect: Rect) -> tauri::Result<()> {
@@ -157,7 +193,6 @@ pub enum TrayAction {
     Dismiss,
     Open { space: Option<String> },
     Pause { paused: bool },
-    Quit,
 }
 
 #[tauri::command]
@@ -182,14 +217,10 @@ pub async fn tray_action(
             reopen_window(&app);
         }
         TrayAction::Pause { paused } => {
-            return app
-                .state::<Backend>()
-                .request(json!({"action":"set_transfer_paused","paused":paused}))
-                .await;
+            return set_transfer_paused(paused, app.state()).await;
         }
-        TrayAction::Quit => app.exit(0),
     }
-    Ok(serde_json::Value::Null)
+    Ok(Value::Null)
 }
 
 #[tauri::command]

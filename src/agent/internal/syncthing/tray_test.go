@@ -2,10 +2,34 @@ package syncthing
 
 import (
 	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 )
+
+func TestTrayFilesSeparateActiveFromWaiting(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/rest/db/need" || r.URL.Query().Get("folder") != "local+space" || r.URL.Query().Get("perpage") != "12" {
+			t.Errorf("unexpected tray queue request: %s", r.URL)
+		}
+		fmt.Fprint(w, `{"progress":[{"name":"active.bin"}],"queued":[{"name":"active.bin"},{"name":"next.txt"}],"rest":[{"name":"../outside.txt"},{"name":"later.txt"}]}`)
+	}))
+	defer server.Close()
+	manager := Manager{engineAPI: engineAPI{client: server.Client(), address: strings.TrimPrefix(server.URL, "https://")}}
+	want := []TrayTask{
+		{Space: "local+space", Path: "active.bin", State: "syncing"},
+		{Space: "local+space", Path: "next.txt", State: "sync-waiting"},
+		{Space: "local+space", Path: "later.txt", State: "sync-waiting"},
+	}
+	if got := manager.trayFiles(context.Background(), "local+space"); !slices.Equal(got, want) {
+		t.Fatalf("tray queue = %+v, want %+v", got, want)
+	}
+}
 
 func TestTransferPauseOnlyResumesOwnedSpaces(t *testing.T) {
 	binary := os.Getenv("SYNCCAT_TEST_ENGINE")
