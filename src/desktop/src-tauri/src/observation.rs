@@ -66,7 +66,8 @@ async fn write_records(
             writeln!(output, "{record}").map_err(|_| "无法写入导出文件。")?;
         }
         count += records.len();
-        gap |= page["gap"].as_bool().unwrap_or(false);
+        gap |= page["gap"].as_bool().unwrap_or(false)
+            || page["writeGap"].as_bool().unwrap_or(false);
         let Some(next) = page.get("next").filter(|value| !value.is_null()) else {
             break;
         };

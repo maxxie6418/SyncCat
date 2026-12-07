@@ -1,3 +1,5 @@
+import type { SpaceStorage } from './model';
+
 export interface LinkInviteInfo {
   folderId: string;
   label: string;
@@ -15,7 +17,7 @@ export type LinkInviteRequest =
   | { action: 'create'; folderId: string; mode: LinkInviteInfo['mode']; password: string }
   | { action: 'revoke'; folderId: string }
   | { action: 'inspect'; link: string; password?: string }
-  | { action: 'join'; link: string; password: string; directory?: string };
+  | { action: 'join'; link: string; password: string; directory?: string; storage?: SpaceStorage };
 
 export function appInviteLink(code: string) {
   return 'synccat://join/' + code;

@@ -1,4 +1,4 @@
-import type { AddSpaceResult, DeviceNetwork, ObservationPage, ObservationQuery, ObservationStatus, Snapshot, TailnetStatus } from '../model';
+import type { AddSpaceResult, DeviceNetwork, ObservationPage, ObservationQuery, ObservationStatus, Snapshot, SpaceStorage, TailnetStatus } from '../model';
 import type { DeviceNetworkRequest, PeerRequest } from '../runtime';
 import type { LinkInviteRequest } from '../linkInvite';
 
@@ -63,8 +63,8 @@ export function downloadFile(blob: Blob, name: string) {
 
 export const webCommands = {
   snapshot: () => api<Snapshot>('/api/console/workspace'),
-  add: (directory?: string) => action<AddSpaceResult>('add_space', { directory }),
-  accept: (id: string, deviceId: string, mode: string, directory?: string) => action('accept_space', { id, deviceId, mode, directory }),
+  add: (directory?: string, storage?: SpaceStorage, label?: string) => action<AddSpaceResult>('add_space', { directory, storage, label }),
+  accept: (id: string, deviceId: string, mode: string, directory?: string, storage?: SpaceStorage) => action('accept_space', { id, deviceId, mode, directory, storage }),
   peer: ({ action: name, ...params }: PeerRequest) => action(name, params),
   linkInvite: <T>(body: LinkInviteRequest) => api<T>('/api/console/invites', body),
   setSpaceMode: (id: string, mode: string) => action('set_space_mode', { id, mode }),
@@ -72,6 +72,7 @@ export const webCommands = {
   rename: (id: string, label: string) => action('rename_space', { id, label }),
   remove: (id: string) => action('remove_space', { id }),
   scan: (id: string) => action('scan', { id }),
+  setScanOptions: (id: string, fsWatcherEnabled: boolean, rescanIntervalS: number) => action('set_scan_options', { id, fsWatcherEnabled, rescanIntervalS }),
   restart: () => action('restart_engine'),
   pauseSpaces: (paused: boolean) => action('set_transfer_paused', { paused }),
   observationQuery: (query: ObservationQuery) => api<ObservationPage>('/api/console/diagnostics/query', query),
@@ -79,8 +80,12 @@ export const webCommands = {
   observationExport: async (query: ObservationQuery) => {
     const res = await request('/api/console/diagnostics/query', postJSON({ ...query, export: true }));
     const blob = await res.blob();
-    const count = (await blob.text()).trimEnd().split('\n').filter(Boolean).length;
-    if (!count) return 0;
+    const lines = (await blob.text()).trimEnd().split('\n').filter(Boolean);
+    const count = lines.filter(line => {
+      const { kind } = JSON.parse(line) as { kind?: string };
+      return kind !== 'metadata' && kind !== 'export_warning';
+    }).length;
+    if (!lines.length) return 0;
     downloadFile(blob, 'synccat-diagnostics.jsonl');
     return count;
   },

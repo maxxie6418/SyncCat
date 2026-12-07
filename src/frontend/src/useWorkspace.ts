@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { Snapshot, Space, SyncMode } from './model';
+import type { Snapshot, Space, SpaceStorage, SyncMode } from './model';
 import { desktop, desktopConnected } from './runtime';
 import type { PeerRequest } from './runtime';
 import { webCommands } from './web/requests';
@@ -151,7 +151,9 @@ export function useWorkspace(web = false) {
   return {
     snapshot, readError, problem, notices: notices.slice(-capacity), pending, refresh, desktopConnected, connected, web, commands, copyValue,
     copyDeviceId: () => copyValue(snapshot?.deviceId ?? '', '本机 Device ID'), reportError,
-    add: (directory?: string) => run(web ? '正在新建空间' : '选择本地目录', () => commands.add(directory), result => result.created ? '已新建同步空间。' : '已定位到此目录的现有同步空间。', web),
+    add: (directory?: string, storage?: SpaceStorage, label?: string) => run(web ? '正在新建空间' : '选择本地目录',
+      () => web ? webCommands.add(directory, storage, label) : desktop.add(label),
+      result => result.created ? '已新建同步空间。' : '已定位到此目录的现有同步空间。', web),
     addDevice: (deviceId: string, label: string) => run('正在登记设备', () => commands.peer({ action: 'add_device', deviceId, label }), '已登记设备，连接状态以实际观测为准。', true),
     confirmDevice: (deviceId: string, label: string) => run('正在确认配对', () => commands.peer({ action: 'confirm_device', deviceId, label }), '已确认设备。', true),
     renameDevice: (deviceId: string, label: string) => run('正在修改设备名称', () => commands.peer({ action: 'rename_device', deviceId, label }), '设备名称已更新。', true),
@@ -166,13 +168,14 @@ export function useWorkspace(web = false) {
       const label = { share_space: '已登记分享邀请。', stop_sharing: '已在本机停止向此设备分享。', reject_space: '已拒绝此邀请。' }[action];
       return run('正在更新分享', () => commands.peer({ action, id, deviceId }), label, action === 'stop_sharing');
     },
-    accept: (id: string, deviceId: string, mode: SyncMode, directory?: string) => run(web ? '正在接收空间' : '选择接收目录',
-      () => web ? webCommands.accept(id, deviceId, mode, directory) : desktop.accept(id, deviceId, mode), '已接受空间分享。', true),
+    accept: (id: string, deviceId: string, mode: SyncMode, directory?: string, storage?: SpaceStorage) => run(web ? '正在接收空间' : '选择接收目录',
+      () => web ? webCommands.accept(id, deviceId, mode, directory, storage) : desktop.accept(id, deviceId, mode), '已接受空间分享。', true),
     setSpaceMode: (id: string, mode: SyncMode) => run('正在更新同步模式', () => commands.setSpaceMode(id, mode), '同步模式已更新。', true),
     restart: () => run('正在启动引擎', commands.restart, '已重新读取引擎状态。'),
     pauseSpaces: (paused: boolean) => run('正在更新空间状态', () => commands.pauseSpaces(paused), paused ? '已暂停传输。' : '已恢复本次统一暂停的空间。'),
     open: (id: string) => run('正在打开目录', () => desktop.open(id), '已打开本地目录。'),
     scan: (id: string) => run('正在请求扫描', () => commands.scan(id), '已提交扫描请求。'),
+    setScanOptions: (id: string, watcher: boolean, interval: number) => run('正在保存扫描设置', () => commands.setScanOptions(id, watcher, interval), '扫描设置已更新。', true),
     rename: (id: string, label: string) => run('正在修改空间名称', () => commands.rename(id, label), '空间名称已更新。', true),
     remove: (id: string) => run('正在解除同步', () => commands.remove(id), '已解除同步，本地文件已保留。', true),
     togglePause: (space: Space) => run(space.paused ? '正在恢复' : '正在暂停',

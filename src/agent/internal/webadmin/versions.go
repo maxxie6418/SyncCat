@@ -45,7 +45,7 @@ func (c *Console) archiveRoot() (*os.Root, error) {
 	return os.OpenRoot(dir)
 }
 
-func (c *Console) archive(space, name, reason string, file *os.File, info fs.FileInfo) error {
+func (c *Console) archive(ctx context.Context, space, name, reason string, file *os.File, info fs.FileInfo) error {
 	root, err := c.archiveRoot()
 	if err != nil {
 		return err
@@ -73,6 +73,7 @@ func (c *Console) archive(space, name, reason string, file *os.File, info fs.Fil
 		_ = root.Remove(id + ".json")
 		return err
 	}
+	c.logFileAction(ctx, space, name, "archived")
 	return nil
 }
 
@@ -261,7 +262,7 @@ func (c *Console) restoreFile(ctx context.Context, w http.ResponseWriter, dest *
 		}
 	}
 	_, err := dest.Lstat(name)
-	if err := c.replaceFile(dest, space, name, file, "", errors.Is(err, fs.ErrNotExist), "restore"); err != nil {
+	if err := c.replaceFile(ctx, dest, space, name, file, "", errors.Is(err, fs.ErrNotExist), "restore"); err != nil {
 		consoleError(w, http.StatusConflict, err)
 		return
 	}
@@ -300,7 +301,7 @@ func (c *Console) resolveConflict(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defer file.Close()
-		if err := c.archive(space, original, "conflict", file, info); err != nil {
+		if err := c.archive(ctx, space, original, "conflict", file, info); err != nil {
 			consoleError(w, http.StatusConflict, errors.New("无法归档冲突版本。"))
 			return
 		}
@@ -310,7 +311,7 @@ func (c *Console) resolveConflict(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			_, err := dir.Lstat(path.Base(original))
-			if err := c.replaceFile(root, space, original, file, "", errors.Is(err, fs.ErrNotExist), "conflict"); err != nil {
+			if err := c.replaceFile(ctx, root, space, original, file, "", errors.Is(err, fs.ErrNotExist), "conflict"); err != nil {
 				consoleError(w, http.StatusConflict, err)
 				return
 			}

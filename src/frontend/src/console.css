@@ -15,11 +15,27 @@
 .file-preview-text, .file-editor { max-height: 57vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 10px;
   background: var(--bg-shell); border: 1px solid var(--border); border-radius: var(--radius-sm); margin: 8px 0; color: var(--text-primary); }
 .file-editor { width: 100%; min-height: 200px; font: 13px var(--font-mono); resize: vertical; }
+.file-markdown-preview { white-space: normal; }
+.file-markdown-preview > * + * { margin-top: .75em; }
+.file-markdown-preview pre { white-space: pre-wrap; }
+.file-markdown-preview blockquote { border-inline-start: 3px solid var(--border); padding-inline-start: 10px; }
 .file-upload-button { position: relative; cursor: pointer; }
 .file-upload-button:focus-within { outline: 2px solid var(--brand); outline-offset: 2px; }
 .file-upload-button input { position: absolute; opacity: 0; inset: 0; width: 100%; cursor: pointer; }
 .console-event { display: grid; align-items: center; grid-template-columns: minmax(80px, .5fr) minmax(56px, .4fr) minmax(0, 2fr) minmax(50px, .6fr) auto; gap: 8px; padding: 8px; }
 .console-event span { overflow-wrap: anywhere; }
+.activity-event { grid-template-columns: minmax(96px, .7fr) minmax(56px, .45fr) minmax(0, 2fr) minmax(65px, .65fr) minmax(60px, .7fr) auto; }
+.activity-history--list .activity-event { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.activity-history--list .activity-path { grid-column: 1 / -1; }
+.activity-path, .activity-path button { overflow-wrap: anywhere; text-align: left; }
+.activity-path .text-btn { display: inline-block; max-width: 100%; white-space: normal; }
+.activity-table-heading { color: var(--text-muted); border-bottom: 1px solid var(--border); }
+.activity-result { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.activity-view .btn[aria-pressed="true"] { border-color: var(--brand); color: var(--brand); }
+.activity-queue-file { display: grid; gap: 4px; padding: 8px; min-width: 0; }
+.activity-queue-file > div:first-child { display: flex; flex-wrap: wrap; gap: 8px; }
+.activity-queue-file .console-row { justify-content: flex-start; padding: 0; }
+.activity-queue-file progress { accent-color: var(--brand); }
 .console-batch summary { padding: 8px; cursor: pointer; }
 .console-backup-task { padding: 8px 0; }
 .signin-table { border-collapse: collapse; width: 100%; }
@@ -29,4 +45,9 @@
 
 @media (max-width: 1000px) {
   .console-two-columns { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 780px) {
+  .activity-event { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .activity-event .activity-path { grid-column: 1 / -1; }
+  .activity-table-heading { display: none; }
 }

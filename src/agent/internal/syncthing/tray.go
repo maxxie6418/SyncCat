@@ -2,10 +2,7 @@ package syncthing
 
 import (
 	"context"
-	"io/fs"
-	"net/url"
 	"os"
-	"path/filepath"
 	"slices"
 	"time"
 
@@ -77,24 +74,13 @@ func (m *Manager) TrayState(ctx context.Context) (TrayState, error) {
 }
 
 func (m *Manager) trayFiles(ctx context.Context, space string) []TrayTask {
-	type file struct{ Name string }
-	var need struct{ Progress, Queued, Rest []file }
-	if err := m.rest(ctx, "GET", "db/need?perpage=12&folder="+url.QueryEscape(space), nil, &need); err != nil {
+	need, err := m.need(ctx, space)
+	if err != nil {
 		return nil
 	}
 	var tasks []TrayTask
-	seen := make(map[string]bool)
-	for i, files := range [][]file{need.Progress, need.Queued, need.Rest} {
-		status := "sync-waiting"
-		if i == 0 {
-			status = "syncing"
-		}
-		for _, file := range files {
-			if file.Name != "." && fs.ValidPath(file.Name) && filepath.IsLocal(filepath.FromSlash(file.Name)) && !seen[file.Name] {
-				seen[file.Name] = true
-				tasks = append(tasks, TrayTask{Space: space, Path: file.Name, State: status})
-			}
-		}
+	for _, file := range need.tasks(space, false) {
+		tasks = append(tasks, TrayTask{Space: file.Space, Path: file.Path, State: file.State})
 	}
 	return tasks
 }

@@ -3,10 +3,13 @@ import { listen } from '@tauri-apps/api/event';
 import type { ReactNode } from 'react';
 import { WindowChrome } from './WindowChrome';
 import type { Page } from './layout';
+import type { ExitObservation } from './model';
 import { useTrafficHistory } from './EngineActivity';
 import { Overview } from './Overview';
 import { DevicesView } from './DevicesView';
 import { DeveloperTools } from './DeveloperTools';
+import { GlobalSearch } from './GlobalSearch';
+import { FirstRunGuide } from './FirstRunGuide';
 import { Sidebar } from './Sidebar';
 import { SpacesView } from './SpacesView';
 import { NetworkView } from './NetworkView';
@@ -25,8 +28,20 @@ export function App({ web = false, toolbar, initialInvite }: { web?: boolean; to
   const [invite, setInvite] = useState<string | null>(initialInvite ?? null);
   const [inviteRevision, setInviteRevision] = useState(0);
   const [selected, setSelected] = useState<string | null>(null);
+  const [searching, setSearching] = useState(false);
+  const [guideOpen, setGuideOpen] = useState<boolean | undefined>(() => {
+    try { return localStorage.getItem('synccat.firstRunDismissed') ? false : undefined; }
+    catch { return undefined; }
+  });
+  const [exitRecords, setExitRecords] = useState<Record<string, ExitObservation | undefined>>({});
   const [trayNavigation, setTrayNavigation] = useState(0);
-  const [destination, setDestination] = useState<{ invites?: boolean; create?: boolean; pairing?: boolean; exitDevice?: string; queue?: boolean; activitySpace?: string }>({});
+  const [destination, setDestination] = useState<{
+    invites?: boolean; create?: boolean; pairing?: boolean; exitDevice?: string; queue?: boolean; activitySpace?: string; file?: string;
+    recoveryView?: 'conflicts' | 'versions';
+    recoveryPath?: string;
+    deviceDetails?: string;
+    activityPath?: string;
+  }>({});
   const [theme, setTheme] = useState<Theme>(() => {
     try {
       const stored = localStorage.getItem('synccat.theme');
@@ -38,6 +53,22 @@ export function App({ web = false, toolbar, initialInvite }: { web?: boolean; to
   const { snapshot, pending, desktopConnected } = data;
   const samples = useTrafficHistory(snapshot);
   const unavailable = snapshot?.engineState === 'unavailable';
+  const showGuide = !web && desktopConnected && (guideOpen ?? (snapshot?.engineState === 'ready' && !snapshot.spaces.length && snapshot.devices?.length === 0));
+
+  useEffect(() => {
+    if (showGuide && guideOpen === undefined) setGuideOpen(true);
+  }, [showGuide, guideOpen]);
+
+  useEffect(() => {
+    function openSearch(event: KeyboardEvent) {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k' && !event.shiftKey && !event.altKey) {
+        event.preventDefault();
+        if (!document.querySelector('dialog[open], [aria-modal="true"]')) setSearching(true);
+      }
+    }
+    window.addEventListener('keydown', openSearch);
+    return () => window.removeEventListener('keydown', openSearch);
+  }, []);
 
   useEffect(() => {
     if (web || !desktopConnected) return;
@@ -108,26 +139,53 @@ export function App({ web = false, toolbar, initialInvite }: { web?: boolean; to
     setPage('devices');
   }
 
+  function startSpace() { setDestination({ create: true }); setPage('spaces'); }
+  function showRecovery(id: string, recoveryView: 'conflicts' | 'versions', recoveryPath?: string) {
+    setSelected(id);
+    setDestination({ recoveryView, recoveryPath });
+    setPage('recovery');
+  }
+  function dismissGuide() {
+    setGuideOpen(false);
+    try { localStorage.setItem('synccat.firstRunDismissed', '1'); } catch { /* Keep the current window preference. */ }
+  }
+
   const views = {
-    overview: <Overview ws={data} open={showSpaces} createSpace={() => { setDestination({ create: true }); setPage('spaces'); }}
+    overview: <Overview ws={data} open={showSpaces} createSpace={startSpace}
       showPairing={() => showDevices({ pairing: true })} samples={samples}
-      showQueue={() => { setDestination({ queue: true }); setPage('activity'); }} />,
+      guide={showGuide ? <FirstRunGuide ws={data} create={startSpace} pair={() => showDevices({ pairing: true })}
+        network={() => showDevices({})} share={showSpaces} dismiss={dismissGuide} /> : undefined}
+      showActivity={() => navigate('activity')}
+      showConflict={notice => {
+        if (web) showRecovery(notice.space, 'conflicts', notice.path);
+        else { setSelected(notice.space); setDestination({ file: notice.path }); setPage('browser'); }
+      }}
+      showQueue={activitySpace => { setDestination({ queue: true, activitySpace }); setPage('activity'); }} />,
     spaces: <SpacesView key={trayNavigation} ws={data} selectedId={selected} onSelect={setSelected} focusInvitations={destination.invites} startCreating={destination.create}
       onJoinLink={() => { setInvite(''); setInviteRevision(current => current + 1); }}
       openBrowser={id => { setSelected(id); navigate('browser'); }}
       openActivity={id => { setDestination({ activitySpace: id }); setPage('activity'); }} />,
-    network: <NetworkView ws={data} samples={samples} openExit={id => showDevices({ exitDevice: id })} />,
-    browser: <BrowserView ws={data} selectedId={selected} />,
-    devices: <DevicesView ws={data} showPairing={destination.pairing} exitDevice={destination.exitDevice} />,
+    network: <NetworkView ws={data} samples={samples} exitRecords={exitRecords} openExit={id => showDevices({ exitDevice: id })} />,
+    browser: <BrowserView ws={data} selectedId={selected} initialPath={destination.file} showRecovery={showRecovery} />,
+    devices: <DevicesView key={destination.deviceDetails} ws={data} samples={samples} showPairing={destination.pairing}
+      exitDevice={destination.exitDevice} initialDevice={destination.deviceDetails}
+      exitRecords={exitRecords} saveExitRecord={(id, record) => setExitRecords(current => ({ ...current, [id]: record }))} />,
     diagnostics: <DeveloperTools ws={data} />,
-    activity: <ActivityPage ws={data} queue={destination.queue} initialSpace={destination.activitySpace} openSpace={showSpaces} recover={id => { setSelected(id); navigate('recovery'); }} />,
-    recovery: <RecoveryPage ws={data} target={selected} />,
+    activity: <ActivityPage key={JSON.stringify([destination.activitySpace, destination.activityPath, destination.queue])}
+      ws={data} queue={destination.queue} initialSpace={destination.activitySpace} initialPath={destination.activityPath} openSpace={showSpaces}
+      recover={showRecovery}
+      openFile={(id, file) => { setSelected(id); setDestination({ file }); setPage('browser'); }} />,
+    recovery: <RecoveryPage ws={data} target={selected} initialView={destination.recoveryView} initialPath={destination.recoveryPath} />,
     backup: <BackupPage ws={data} />,
     extensions: <ExtensionsPage ws={data} navigate={navigate} />,
-    settings: <SettingsView ws={data} theme={theme} setTheme={setTheme} openDiagnostics={() => navigate('diagnostics')} />,
+    settings: <SettingsView ws={data} theme={theme} setTheme={setTheme} openDiagnostics={() => navigate('diagnostics')}
+      showGuide={() => { setGuideOpen(true); navigate('overview'); }} />,
   };
 
   return <div className={web ? 'app-shell home-lab' : 'app-shell'}>
+    {searching ? <GlobalSearch ws={data} close={() => setSearching(false)} openPage={navigate} openSpace={showSpaces}
+      openDevice={deviceDetails => showDevices({ deviceDetails })}
+      openActivity={(activitySpace, activityPath) => { setDestination({ activitySpace, activityPath }); setPage('activity'); }} /> : null}
     <WindowChrome desktop={desktopConnected} web={web} appVersion={snapshot?.appVersion} engineVersion={snapshot?.expectedEngineVersion} reportError={data.reportError} toolbar={toolbar} />
     <div className="app-body">
       <Sidebar ws={data} page={page} navigate={navigate} />

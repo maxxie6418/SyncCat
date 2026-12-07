@@ -108,7 +108,7 @@ export function ObservationHistory({ mode, deviceId, available, commands = deskt
       {mode === 'diagnostic' ? <button className="btn" type="button" disabled={!current?.page || exporting}
         onClick={() => void exportRecords()}>{exporting ? '正在导出' : '导出脱敏 JSONL'}</button> : null}
     </div>
-    {mode === 'diagnostic' ? <small className="muted">导出包含活动时间、设备代号和网络路径类型。分享前请检查内容。</small> : null}
+    {mode === 'diagnostic' ? <small className="muted">导出包含组件版本、活动时间、设备代号和网络路径类型。存储缺口会写入导出摘要。</small> : null}
     {feedback ? <p role="status" className="muted">{feedback}</p> : null}
     {current?.page?.gap ? <p role="status" className="muted">部分存储记录存在缺口。</p> : null}
     <div className="network-table-scroll"><table className="network-table">

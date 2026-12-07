@@ -29,10 +29,11 @@ type Manager struct {
 	lock                              *os.File
 	started                           time.Time
 	engineMemoryBytes                 *int64
+	dataPorts                         []string
 	verified                          bool
 	nativeSync, networkPrepared       bool
 	nativePort                        uint16
-	spaceRoot                         string
+	spaceRoot, nasSpaceRoot           string
 	markerReviews                     map[string]markerReview
 	peerProgress                      map[folderPeerKey]PeerProgress
 	pairingUntil                      time.Time
@@ -49,28 +50,34 @@ type engineAPI struct {
 	client       *http.Client
 }
 type Snapshot struct {
-	AppVersion        string          `json:"appVersion"`
-	Expected          string          `json:"expectedEngineVersion"`
-	EngineVersion     string          `json:"engineVersion"`
-	State             string          `json:"engineState"`
-	Device            string          `json:"deviceId"`
-	DeviceName        string          `json:"deviceName,omitempty"`
-	EngineStartedAt   string          `json:"engineStartedAt,omitempty"`
-	EngineMemoryBytes *int64          `json:"engineMemoryBytes,omitempty"`
-	EngineUsage       *observe.Usage  `json:"engineUsage,omitempty"`
-	OnlineDeviceCount *int            `json:"onlineDeviceCount,omitempty"`
-	Traffic           *TransferTotals `json:"traffic,omitempty"`
-	ObservedAt        string          `json:"observedAt"`
-	Error             string          `json:"error"`
-	Spaces            []Space         `json:"spaces"`
-	TransferPaused    bool            `json:"transferPaused,omitempty"`
-	Devices           []Device        `json:"devices"`
-	PendingDevices    []pendingDevice `json:"pendingDevices"`
-	PairingClosesAt   int64           `json:"pairingClosesAt,omitempty"`
-	Invitations       []Invitation    `json:"invitations"`
-	Observation       *observe.Status `json:"observation,omitempty"`
-	TailnetVersion    string          `json:"tailnetVersion,omitempty"`
-	ActivityAvailable bool            `json:"activityAvailable,omitempty"`
+	AppVersion        string                  `json:"appVersion"`
+	Expected          string                  `json:"expectedEngineVersion"`
+	EngineVersion     string                  `json:"engineVersion"`
+	State             string                  `json:"engineState"`
+	Device            string                  `json:"deviceId"`
+	DeviceName        string                  `json:"deviceName,omitempty"`
+	LocalInterfaces   []networkInterface      `json:"localInterfaces,omitempty"`
+	DataPorts         []string                `json:"dataPorts,omitempty"`
+	EngineStartedAt   string                  `json:"engineStartedAt,omitempty"`
+	EngineMemoryBytes *int64                  `json:"engineMemoryBytes,omitempty"`
+	EngineUsage       *observe.Usage          `json:"engineUsage,omitempty"`
+	OnlineDeviceCount *int                    `json:"onlineDeviceCount,omitempty"`
+	Traffic           *TransferTotals         `json:"traffic,omitempty"`
+	ObservedAt        string                  `json:"observedAt"`
+	Error             string                  `json:"error"`
+	Spaces            []Space                 `json:"spaces"`
+	NASStorage        bool                    `json:"nasStorage,omitempty"`
+	TransferPaused    bool                    `json:"transferPaused,omitempty"`
+	Devices           []Device                `json:"devices"`
+	PendingDevices    []pendingDevice         `json:"pendingDevices"`
+	PairingClosesAt   int64                   `json:"pairingClosesAt,omitempty"`
+	Invitations       []Invitation            `json:"invitations"`
+	Observation       *observe.Status         `json:"observation,omitempty"`
+	TailnetVersion    string                  `json:"tailnetVersion,omitempty"`
+	ActivityAvailable bool                    `json:"activityAvailable,omitempty"`
+	ActivityRetention *observe.RetentionLimit `json:"activityRetention,omitempty"`
+	ConfigDirectory   string                  `json:"configDirectory,omitempty"`
+	DataDirectory     string                  `json:"dataDirectory,omitempty"`
 }
 
 type TransferTotals struct {
@@ -264,8 +271,9 @@ func (m *Manager) status(ctx context.Context) (state, reason string) {
 	statusCtx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
 	defer cancel()
 	var status struct {
-		MyID  string
-		Alloc *int64
+		MyID                    string
+		Alloc                   *int64
+		ConnectionServiceStatus map[string]dataListener
 	}
 	if err := m.rest(statusCtx, "GET", "system/status", nil, &status); err != nil {
 		if !m.verified && time.Since(m.started) < 20*time.Second {
@@ -286,6 +294,7 @@ func (m *Manager) status(ctx context.Context) (state, reason string) {
 		m.verified = true
 	}
 	m.engineMemoryBytes = status.Alloc
+	m.dataPorts = listeningDataPorts(status.ConnectionServiceStatus)
 	return "ready", ""
 }
 func (m *Manager) Snapshot(ctx context.Context) Snapshot {
@@ -298,6 +307,7 @@ func (m *Manager) Snapshot(ctx context.Context) Snapshot {
 		}
 	}
 	result := Snapshot{AppVersion: m.app, Expected: m.expected, EngineVersion: m.version, State: state, Error: reason, Spaces: []Space{}, ObservedAt: time.Now().UTC().Format(time.RFC3339Nano)}
+	result.NASStorage = m.nasSpaceRoot != ""
 	result.DeviceName, _ = os.Hostname()
 	if m.pairingOpen() {
 		result.PairingClosesAt = m.pairingUntil.UnixMilli()
@@ -308,6 +318,8 @@ func (m *Manager) Snapshot(ctx context.Context) Snapshot {
 	if state == "ready" {
 		result.Device = m.device
 		result.EngineStartedAt = m.started.UTC().Format(time.RFC3339Nano)
+		result.LocalInterfaces = localInterfaces()
+		result.DataPorts = m.dataPorts
 		spaces, err := m.spaces(ctx, true)
 		if err != nil {
 			result.State = "unavailable"
@@ -321,6 +333,12 @@ func (m *Manager) Snapshot(ctx context.Context) Snapshot {
 	}
 	return result
 }
+
+func (m *Manager) ComponentVersions() (app, engine string) {
+	return m.app, m.expected
+}
+
+func (m *Manager) LocalDirectories() (config, data string) { return m.home, m.root }
 func (m *Manager) stop() {
 	m.pairingUntil = time.Time{}
 	if m.cancelScans != nil {

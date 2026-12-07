@@ -8,11 +8,14 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"synccat/agent/internal/observe"
 	"synccat/agent/internal/syncthing"
 
 	_ "modernc.org/sqlite"
@@ -21,14 +24,19 @@ import (
 const activityDays = 30
 const activityRows = 25000
 
-type Activity struct{ db *sql.DB }
+type Activity struct {
+	db        *sql.DB
+	retention observe.RetentionLimit
+}
 
 type activityEntry struct {
-	ID     int64  `json:"id"`
-	At     int64  `json:"at"`
-	Space  string `json:"space"`
-	Path   string `json:"path"`
-	Action string `json:"action"`
+	ID         int64  `json:"id"`
+	At         int64  `json:"at"`
+	Space      string `json:"space"`
+	Path       string `json:"path"`
+	Action     string `json:"action"`
+	Device     string `json:"device,omitempty"`
+	BatchTotal int    `json:"batchTotal,omitempty"`
 }
 
 func OpenActivity(state string) (*Activity, error) {
@@ -49,7 +57,7 @@ func OpenActivity(state string) (*Activity, error) {
 PRAGMA max_page_count = 12000;
 CREATE TABLE IF NOT EXISTS activity (
   id INTEGER PRIMARY KEY, engine INTEGER, event INTEGER, at INTEGER NOT NULL,
-  space TEXT NOT NULL, path TEXT NOT NULL, action TEXT NOT NULL,
+  space TEXT NOT NULL, path TEXT NOT NULL, action TEXT NOT NULL, device TEXT NOT NULL DEFAULT '',
   UNIQUE(engine,event)
 );
 CREATE INDEX IF NOT EXISTS activity_by_time ON activity(at DESC);
@@ -63,14 +71,32 @@ CREATE TABLE IF NOT EXISTS signin_history (
   locked_until INTEGER, UNIQUE(method,locked_until)
 );
 CREATE INDEX IF NOT EXISTS signin_by_time ON signin_history(at DESC);`)
+	if err == nil {
+		var hasDevice bool
+		err = db.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('activity') WHERE name = 'device')`).Scan(&hasDevice)
+		if err == nil && !hasDevice {
+			_, err = db.Exec(`ALTER TABLE activity ADD COLUMN device TEXT NOT NULL DEFAULT ''`)
+		}
+	}
 	if err != nil {
 		db.Close()
 		return nil, err
 	}
-	return &Activity{db}, nil
+	var pageSize, maxPages int64
+	_ = db.QueryRow(`PRAGMA page_size`).Scan(&pageSize)
+	_ = db.QueryRow(`PRAGMA max_page_count`).Scan(&maxPages)
+	return &Activity{db: db, retention: observe.RetentionLimit{Days: activityDays, Bytes: pageSize * maxPages}}, nil
 }
 
 func (a *Activity) Close() error { return a.db.Close() }
+
+func (a *Activity) Retention() *observe.RetentionLimit {
+	if a == nil {
+		return nil
+	}
+	result := a.retention
+	return &result
+}
 
 func (a *Activity) RecentTransfers(ctx context.Context, spaces []syncthing.Space) []syncthing.TrayTransfer {
 	recent := []syncthing.TrayTransfer{}
@@ -151,8 +177,12 @@ func (a *Activity) Record(ctx context.Context, read syncthing.ActivityReader) {
 					if _, err := relativePath(row.Path, false); err != nil || len(row.Path) > 1024 {
 						continue
 					}
-					if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO activity(engine,event,at,space,path,action) VALUES(?,?,?,?,?,?)`,
-						generation, row.ID, row.At.UnixMilli(), row.Space, row.Path, row.Action); err != nil {
+					action := row.Action
+					if (action == "added" || action == "modified") && conflictPattern.MatchString(path.Base(row.Path)) {
+						action = "conflict-detected"
+					}
+					if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO activity(engine,event,at,space,path,action,device) VALUES(?,?,?,?,?,?,?)`,
+						generation, row.ID, row.At.UnixMilli(), row.Space, row.Path, action, row.Device); err != nil {
 						return
 					}
 				}
@@ -185,9 +215,11 @@ type ActivityQuery struct {
 	Term   string `json:"q"`
 	Space  string `json:"space"`
 	Action string `json:"action"`
+	Device string `json:"device"`
 	From   int64  `json:"from"`
 	To     int64  `json:"to"`
 	Offset int    `json:"offset"`
+	Group  bool   `json:"group"`
 }
 
 type ActivityPage struct {
@@ -204,22 +236,31 @@ func (a *Activity) Query(ctx context.Context, query ActivityQuery, export bool) 
 	if query.To <= 0 {
 		query.To = time.Now().UnixMilli()
 	}
-	limit := 201
-	if export {
-		limit, query.Offset = activityRows, 0
+	limit, offset := 201, query.Offset
+	if export || query.Group {
+		limit, offset = activityRows, 0
 	}
-	rows, err := a.db.QueryContext(ctx, `SELECT id,at,space,path,action FROM activity
+	rows, err := a.db.QueryContext(ctx, `SELECT id,at,space,path,action,device FROM activity
  WHERE at >= ? AND at <= ? AND (? = '' OR space = ?) AND (? = '' OR action = ?) AND instr(lower(path), lower(?)) > 0
+ AND (? = '' OR device = ? OR (? = 'unknown' AND device = ''))
  AND NOT EXISTS (SELECT 1 FROM space_access WHERE space_access.space = activity.space AND mode = 'hidden')
-ORDER BY at DESC, id DESC LIMIT ? OFFSET ?`, query.From, query.To, query.Space, query.Space, query.Action, query.Action, query.Term, limit, query.Offset)
+ORDER BY at DESC, id DESC LIMIT ? OFFSET ?`, query.From, query.To, query.Space, query.Space, query.Action, query.Action, query.Term,
+		query.Device, query.Device, query.Device, limit, offset)
 	if err != nil {
 		return ActivityPage{}, errors.New("无法读取文件活动。")
 	}
 	defer rows.Close()
+	if query.Group && !export {
+		page, err := groupedActivity(rows, query.Offset)
+		if err != nil {
+			return ActivityPage{}, errors.New("无法读取文件活动。")
+		}
+		return page, nil
+	}
 	page := ActivityPage{Items: []activityEntry{}}
 	for rows.Next() {
 		var item activityEntry
-		if err := rows.Scan(&item.ID, &item.At, &item.Space, &item.Path, &item.Action); err != nil {
+		if err := rows.Scan(&item.ID, &item.At, &item.Space, &item.Path, &item.Action, &item.Device); err != nil {
 			return ActivityPage{}, errors.New("无法读取文件活动。")
 		}
 		page.Items = append(page.Items, item)
@@ -234,11 +275,67 @@ ORDER BY at DESC, id DESC LIMIT ? OFFSET ?`, query.From, query.To, query.Space, 
 	return page, nil
 }
 
+// Page by groups so a short burst is never split by the raw event limit.
+// Keep the visible sample bounded. Export still contains every matching event.
+func groupedActivity(rows *sql.Rows, offset int) (ActivityPage, error) {
+	const pageSize, detailLimit, batchWindow = 200, 24, 10000
+	type groupKey struct{ space, directory, action, device string }
+	type group struct {
+		at    int64
+		count int
+		rows  []activityEntry
+		keep  bool
+	}
+	active := make(map[groupKey]*group)
+	selected := make([]*group, 0, pageSize)
+	result := ActivityPage{Items: []activityEntry{}}
+	index := 0
+	var lastIncluded int64
+	for rows.Next() {
+		var item activityEntry
+		if err := rows.Scan(&item.ID, &item.At, &item.Space, &item.Path, &item.Action, &item.Device); err != nil {
+			return ActivityPage{}, err
+		}
+		if result.Next != 0 && item.At < lastIncluded-batchWindow {
+			break
+		}
+		key := groupKey{item.Space, path.Dir(item.Path), item.Action, item.Device}
+		current := active[key]
+		if current == nil || current.at-item.At > batchWindow {
+			current = &group{at: item.At, keep: index >= offset && index < offset+pageSize}
+			active[key] = current
+			if current.keep {
+				selected = append(selected, current)
+				lastIncluded = item.At
+			} else if index == offset+pageSize {
+				result.Next = index
+			}
+			index++
+		}
+		if current.keep {
+			current.count++
+			if len(current.rows) < detailLimit {
+				current.rows = append(current.rows, item)
+			}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return ActivityPage{}, err
+	}
+	for _, group := range selected {
+		if group.count > 20 {
+			group.rows[0].BatchTotal = group.count
+		}
+		result.Items = append(result.Items, group.rows...)
+	}
+	return result, nil
+}
+
 func (p ActivityPage) WriteCSV(destination io.Writer) error {
 	writer := csv.NewWriter(destination)
-	_ = writer.Write([]string{"时间", "空间", "路径", "操作"})
+	_ = writer.Write([]string{"时间", "空间", "路径", "操作", "关联设备"})
 	for _, row := range p.Items {
-		_ = writer.Write([]string{time.UnixMilli(row.At).Format(time.RFC3339), csvCell(row.Space), csvCell(row.Path), row.Action})
+		_ = writer.Write([]string{time.UnixMilli(row.At).Format(time.RFC3339), csvCell(row.Space), csvCell(row.Path), row.Action, csvCell(row.Device)})
 	}
 	writer.Flush()
 	return writer.Error()
@@ -270,7 +367,10 @@ func (c *Console) activityList(w http.ResponseWriter, r *http.Request) {
 	to, _ := strconv.ParseInt(params.Get("to"), 10, 64)
 	offset, _ := strconv.Atoi(params.Get("offset"))
 	export := params.Get("export") == "csv"
-	page, err := c.Activity.Query(r.Context(), ActivityQuery{Term: params.Get("q"), Space: params.Get("space"), Action: params.Get("action"), From: from, To: to, Offset: offset}, export)
+	page, err := c.Activity.Query(r.Context(), ActivityQuery{
+		Term: params.Get("q"), Space: params.Get("space"), Action: params.Get("action"), Device: params.Get("device"),
+		From: from, To: to, Offset: offset, Group: params.Get("group") == "1",
+	}, export)
 	if err != nil {
 		consoleError(w, http.StatusServiceUnavailable, err)
 		return
@@ -282,6 +382,28 @@ func (c *Console) activityList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, page)
+}
+
+func (c *Console) activityQueue(w http.ResponseWriter, r *http.Request) {
+	c.withManager(w, r, func(ctx context.Context) {
+		queue, err := c.Manager.ActivityQueue(ctx, func(ctx context.Context, space syncthing.Space) (bool, error) {
+			if c.Manager.ServiceStorageRoot(space.Path) == "" {
+				return false, nil
+			}
+			mode, err := c.accessMode(ctx, space.ID)
+			return mode == "read" || mode == "write", err
+		})
+		if err != nil {
+			consoleError(w, http.StatusServiceUnavailable, err)
+			return
+		}
+		queue.Items = slices.DeleteFunc(queue.Items, func(file syncthing.QueueFile) bool {
+			_, err := relativePath(file.Path, false)
+			return err != nil
+		})
+		queue.Recent = c.Activity.RecentTransfers(ctx, queue.Spaces)
+		writeJSON(w, http.StatusOK, queue)
+	})
 }
 
 func csvCell(value string) string {

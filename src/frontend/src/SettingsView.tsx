@@ -5,6 +5,8 @@ import { UpdateControls } from './UpdateControls';
 import { DesktopRateLimits } from './RateLimits';
 import { Card, DisabledAction, Tabs, Tip } from './ui';
 import type { Workspace } from './useWorkspace';
+import { formatBytes } from './model';
+import type { RetentionLimit } from './model';
 import { AdministratorSettings, TransferSettings } from './web/ServerSettings';
 import './settings.css';
 
@@ -18,6 +20,11 @@ function Setting({ name, description, children }: { name: string; description?: 
 
 function PendingSwitch({ name }: { name: string }) {
   return <input type="checkbox" role="switch" className="setting-switch" aria-label={name + '（暂未接入）'} title="暂未接入" disabled />;
+}
+
+function retentionText(limit?: RetentionLimit) {
+  if (!limit) return '等待读取';
+  return `${limit.days} 天${limit.bytes > 0 ? ` · ${formatBytes(limit.bytes)}` : ''}`;
 }
 
 function AutostartSetting() {
@@ -55,8 +62,33 @@ function AutostartSetting() {
   </Setting>;
 }
 
-export function SettingsView({ ws, theme, setTheme, openDiagnostics }: {
-  ws: Workspace; theme: Theme; setTheme: (theme: Theme) => void; openDiagnostics: () => void;
+function UninstallSetting() {
+  const [available, setAvailable] = useState<boolean>();
+  const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  useEffect(() => { void invoke<boolean>('uninstall_available').then(setAvailable, () => setAvailable(false)); }, []);
+  return <Card title="卸载"><Setting name="卸载 SyncCat" description={available === false ? '当前安装没有 Windows 卸载向导。' : undefined}>
+    <button className="btn" type="button" disabled={!available} onClick={() => setConfirming(true)}>卸载选项</button>
+  </Setting>
+    {confirming && <Modal title="卸载 SyncCat" busy={busy} onCancel={() => setConfirming(false)} onSubmit={event => {
+      event.preventDefault();
+      if (busy || !available) return;
+      setBusy(true);
+      setError('');
+      void invoke('open_uninstaller').catch(reason => { setError(String(reason)); setBusy(false); });
+    }} actions={<>
+      <button type="button" className="btn" data-dialog-focus disabled={busy} onClick={() => setConfirming(false)}>取消</button>
+      <button type="submit" className="btn primary" disabled={busy}>打开卸载向导</button>
+    </>}>
+      <p>卸载向导打开后，SyncCat 会退出后台同步。向导内可选择保留或清除应用配置与引擎数据，已同步到本机的文件会保留。</p>
+      {error && <p role="alert" className="app-modal-problem">{error}</p>}
+    </Modal>}
+  </Card>;
+}
+
+export function SettingsView({ ws, theme, setTheme, openDiagnostics, showGuide }: {
+  ws: Workspace; theme: Theme; setTheme: (theme: Theme) => void; openDiagnostics: () => void; showGuide: () => void;
 }) {
   const [restarting, setRestarting] = useState(false);
   const desktop = ws.desktopConnected;
@@ -68,7 +100,7 @@ export function SettingsView({ ws, theme, setTheme, openDiagnostics }: {
     { label: '锁定引擎版本', value: snapshot?.expectedEngineVersion },
     { label: 'Tailscale（tsnet）', value: snapshot?.tailnetVersion },
     { label: '运行环境', value: ws.web ? 'Docker 服务节点' : desktop ? '桌面客户端' : '网页预览' },
-    ...(!ws.web ? [{ label: '配置目录' }, { label: '数据目录' }] : []),
+    ...(desktop ? [{ label: '引擎配置目录', value: snapshot?.configDirectory }, { label: '应用数据目录', value: snapshot?.dataDirectory }] : []),
   ];
 
   return <div className="settings-view">
@@ -83,6 +115,7 @@ export function SettingsView({ ws, theme, setTheme, openDiagnostics }: {
         {desktop && <Card title="启动与托盘">
           <AutostartSetting />
           <Setting name="关窗后继续同步" description="关闭窗口后后台继续同步，从托盘打开时重建窗口。" />
+          <Setting name="首次使用"><button className="btn" type="button" onClick={showGuide}>打开引导</button></Setting>
         </Card>}
       </> },
       { id: 'sync', label: '同步与体验', content: <>
@@ -97,7 +130,9 @@ export function SettingsView({ ws, theme, setTheme, openDiagnostics }: {
       { id: 'security', label: '安全与日志', content: <>
         {ws.web ? <AdministratorSettings /> : <Card title="安全口令"><Setting name="冻结与解冻验证"><DisabledAction>修改口令</DisabledAction></Setting></Card>}
         <Card title="日志保留上限">
-          <Setting name="文件活动记录"><span className="muted">{snapshot?.activityAvailable ? '30 天 · SQLite 有界存储' : '暂不可用'}</span></Setting>
+          <Setting name="文件活动记录"><span className="muted">{snapshot?.activityAvailable ? retentionText(snapshot.activityRetention) : '暂不可用'}</span></Setting>
+          <Setting name="常规网络记录"><span className="muted">{snapshot?.observation?.disabled ? '已关闭' : retentionText(snapshot?.observation?.retention?.regular)}</span></Setting>
+          <Setting name="诊断会话记录"><span className="muted">{snapshot?.observation?.disabled ? '已关闭' : retentionText(snapshot?.observation?.retention?.diagnostic)}</span></Setting>
           {ws.connected ? <Setting name="网络诊断（JSONL）">
             <button className="text-btn" type="button" onClick={openDiagnostics}>打开网络诊断</button>
           </Setting> : null}
@@ -114,7 +149,7 @@ export function SettingsView({ ws, theme, setTheme, openDiagnostics }: {
               <button type="button" className="btn" disabled={!ws.connected || busy} onClick={() => setRestarting(true)}>重启引擎</button>
             </Setting>
           </Card>
-          {desktop && <Card title="卸载"><Setting name="卸载 SyncCat"><DisabledAction>卸载选项</DisabledAction></Setting></Card>}
+          {desktop && <UninstallSetting />}
         </div>
       </> },
     ]} />

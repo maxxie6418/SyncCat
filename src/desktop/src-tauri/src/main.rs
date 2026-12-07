@@ -105,8 +105,58 @@ async fn local_file(request: Value, backend: State<'_, Backend>) -> CommandResul
 }
 
 #[tauri::command]
+async fn space_ignores(id: String, previous: Option<Vec<String>>, rules: Option<Vec<String>>, backend: State<'_, Backend>) -> CommandResult {
+    backend.request(json!({"action":"space_ignores","id": id,"previousIgnore":previous,"ignore":rules})).await
+}
+
+#[tauri::command]
+async fn space_version_settings(id: String, settings: Option<Value>, backend: State<'_, Backend>) -> CommandResult {
+    backend.request(json!({"action":"space_version_settings","id":id,"versionSettings":settings})).await
+}
+
+#[tauri::command]
+async fn open_location(space: String, path: String, directory: bool, backend: State<'_, Backend>) -> CommandResult {
+    let action = if directory { "open_directory" } else { "open_file" };
+    let result = backend.request(json!({"action":"local_file","file":{"action":action,"space":space,"path":path}})).await?;
+    let target = PathBuf::from(result.as_str().ok_or("本机路径格式有误")?);
+    if !target.is_absolute() || (directory && !target.is_dir()) || (!directory && !target.is_file()) {
+        return Err("本机路径当前不可用".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || open::that_detached(target))
+        .await.map_err(|err| err.to_string())?
+        .map_err(|err| format!("无法在系统中打开：{err}"))?;
+    Ok(Value::Null)
+}
+
+#[tauri::command]
+async fn export_local_file(space: String, path: String, window: WebviewWindow, backend: State<'_, Backend>) -> Result<bool, String> {
+    let name = path.rsplit('/').next().ok_or("文件名无效")?;
+    let Some(target) = rfd::AsyncFileDialog::new()
+        .set_parent(&window)
+        .set_title("导出所选文件")
+        .set_file_name(name)
+        .save_file()
+        .await
+    else {
+        return Ok(false);
+    };
+    backend.request(json!({"action":"local_file","file":{"action":"export","space":space,"path":path,"target":target.path()}})).await?;
+    Ok(true)
+}
+
+#[tauri::command]
 async fn activity_query(query: Value, backend: State<'_, Backend>) -> CommandResult {
     backend.request(json!({"action":"activity_query","activity":query})).await
+}
+
+#[tauri::command]
+async fn activity_queue(backend: State<'_, Backend>) -> CommandResult {
+    backend.request(json!({"action":"activity_queue"})).await
+}
+
+#[tauri::command]
+async fn activity_conflicts(backend: State<'_, Backend>) -> CommandResult {
+    backend.request(json!({"action":"activity_conflicts"})).await
 }
 
 #[tauri::command]
@@ -152,7 +202,7 @@ async fn authorize_tailnet(backend: State<'_, Backend>) -> Result<bool, String> 
 }
 
 #[tauri::command]
-async fn add_space(window: WebviewWindow, backend: State<'_, Backend>) -> CommandResult {
+async fn add_space(window: WebviewWindow, backend: State<'_, Backend>, label: Option<String>) -> CommandResult {
     let picked = rfd::AsyncFileDialog::new()
         .set_parent(&window)
         .set_title("选择同步空间的本机目录")
@@ -163,7 +213,7 @@ async fn add_space(window: WebviewWindow, backend: State<'_, Backend>) -> Comman
     };
     let path = folder.path().to_str().ok_or("目录路径无法表示为 UTF-8")?;
     backend
-        .request(json!({"action":"add_space","path":path}))
+        .request(json!({"action":"add_space","path":path,"label":label}))
         .await
 }
 
@@ -287,6 +337,19 @@ async fn set_space_mode(id: String, mode: String, backend: State<'_, Backend>) -
 }
 
 #[tauri::command]
+async fn set_scan_options(
+    id: String,
+    fs_watcher_enabled: bool,
+    rescan_interval_s: i32,
+    backend: State<'_, Backend>,
+) -> CommandResult {
+    backend.request(json!({
+        "action": "set_scan_options", "id": id,
+        "fsWatcherEnabled": fs_watcher_enabled, "rescanIntervalS": rescan_interval_s,
+    })).await
+}
+
+#[tauri::command]
 async fn rename_space(id: String, label: String, backend: State<'_, Backend>) -> CommandResult {
     backend
         .request(json!({"action":"rename_space","id":id,"label":label}))
@@ -381,7 +444,13 @@ fn main() {
             tailnet_change,
             tailnet_logout,
             local_file,
+            space_ignores,
+            space_version_settings,
+            open_location,
+            export_local_file,
             activity_query,
+            activity_queue,
+            activity_conflicts,
             activity_export,
             authorize_tailnet,
             add_space,
@@ -394,6 +463,7 @@ fn main() {
             accept_space,
             set_space_mode,
             rename_space,
+            set_scan_options,
             remove_space,
             set_paused,
             scan,
@@ -404,6 +474,8 @@ fn main() {
             tray::take_tray_destination,
             autostart_status,
             set_autostart,
+            uninstall_available,
+            open_uninstaller,
             update::update_status,
             update::update_start,
             update::update_credential_status,
@@ -450,4 +522,63 @@ fn main() {
             RunEvent::Reopen { .. } => reopen_window(app),
             _ => {}
         });
+}
+#[cfg(windows)]
+fn installed_uninstaller() -> Option<PathBuf> {
+    if std::env::var_os("SYNCCAT_DATA_DIR").is_some() {
+        return None;
+    }
+    let executable = std::env::current_exe().ok()?;
+    let folder = executable.parent()?;
+    let target = folder.join("uninstall.exe");
+    let marker = std::fs::read_to_string(folder.join(".synccat-installed")).ok()?;
+    (marker.trim() == "nsis" && target.symlink_metadata().ok()?.file_type().is_file()).then_some(target)
+}
+
+#[tauri::command]
+fn uninstall_available() -> bool {
+    #[cfg(windows)]
+    return installed_uninstaller().is_some();
+    #[cfg(not(windows))]
+    false
+}
+
+#[tauri::command]
+async fn open_uninstaller(app: AppHandle, backend: State<'_, Backend>) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        let target = installed_uninstaller().ok_or("当前运行环境没有可用的安装程序。")?;
+        let configured = backend.request(json!({"action":"snapshot"})).await?;
+        if configured["engineState"] != "ready" {
+            return Err("请连接同步引擎以核对空间目录后重试。".into());
+        }
+        let normalized = |path: PathBuf| {
+            let canonical = path.canonicalize().unwrap_or(path);
+            let value = canonical.to_string_lossy();
+            let value = if let Some(unc) = value.strip_prefix(r"\\?\UNC\") {
+                format!(r"\\{unc}")
+            } else {
+                value.strip_prefix(r"\\?\").unwrap_or(&value).to_owned()
+            };
+            PathBuf::from(value.to_lowercase())
+        };
+        let roots = [app.path().app_data_dir(), app.path().app_local_data_dir()]
+            .into_iter().map(|path| path.map(&normalized)).collect::<Result<Vec<_>, _>>()
+            .map_err(|_| "无法核对应用配置目录。")?;
+        let spaces = configured["spaces"].as_array().ok_or("无法核对同步空间目录。")?;
+        for space in spaces {
+            let path = PathBuf::from(space["path"].as_str().ok_or("无法核对同步空间目录。")?);
+            if !path.is_absolute() || roots.iter().any(|root| normalized(path.clone()).starts_with(root)) {
+                return Err("有同步空间位于应用配置目录内，请先检查该空间的位置。".into());
+            }
+        }
+        std::process::Command::new(target).spawn().map_err(|err| format!("无法打开卸载向导：{err}"))?;
+        app.exit(0);
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (app, backend);
+        Err("当前平台没有 Windows 卸载向导。".into())
+    }
 }

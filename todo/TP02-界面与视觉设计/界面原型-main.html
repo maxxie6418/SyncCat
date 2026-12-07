@@ -97,6 +97,7 @@
               <button type="button" class="nav-item" data-main-view="devices" onclick="switchMainView('devices')">设备管理</button>
               <button type="button" class="nav-item" data-main-view="activity" onclick="switchMainView('activity')">活动日志</button>
               <button type="button" class="nav-item" data-main-view="recovery" onclick="switchMainView('recovery')"><span>恢复管理</span><span class="badge badge-red mono" id="recoveryNavCount" hidden></span></button>
+              <button type="button" class="nav-item" data-main-view="developer" onclick="switchMainView('developer')">网络诊断</button>
             </div>
           </div>
           <div class="nav-group">
@@ -105,7 +106,6 @@
               <button type="button" class="nav-item" data-main-view="backup" onclick="switchMainView('backup')">备份管理</button>
               <button type="button" class="nav-item" data-main-view="extensions" onclick="switchMainView('extensions')">功能拓展</button>
               <button type="button" class="nav-item" data-main-view="settings" onclick="switchMainView('settings')">系统设置</button>
-              <button type="button" class="nav-item" data-main-view="developer" onclick="switchMainView('developer')">开发者工具</button>
             </div>
           </div>
           <div class="nav-todo-hint">其余菜单随页面确认逐步加入</div>
@@ -547,8 +547,6 @@
         activePlatform = btn.dataset.platform;
         tray.close();
         trayButton.classList.toggle('hidden', isWeb || backgroundStopped);
-        document.querySelector('[data-main-view="developer"]').classList.toggle('hidden', isWeb);
-        if (isWeb && currentView === 'developer') switchMainView('overview');
         document.getElementById('modeLabel').hidden = !isWeb;
         document.getElementById('winControls').classList.toggle('hidden', isWeb);
         const profile = devicesPage.setPlatform(activePlatform);

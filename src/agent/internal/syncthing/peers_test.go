@@ -2,6 +2,7 @@ package syncthing
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"net/http"
 	"net/url"
@@ -101,9 +102,10 @@ func TestNativePeerLifecycle(t *testing.T) {
 		}
 	}
 	register(a, b, bAddr)
-	if snapshot := a.Snapshot(ctx); len(snapshot.Devices) != 1 || snapshot.Devices[0].Connected == nil || *snapshot.Devices[0].Connected {
-		t.Fatal("one-sided registration must not show a connection")
-	}
+	waitForPeer(t, "one-sided registration settles without an authenticated connection", func() bool {
+		snapshot := a.Snapshot(ctx)
+		return len(snapshot.Devices) == 1 && snapshot.Devices[0].Connected != nil && !*snapshot.Devices[0].Connected
+	})
 	register(b, a, aAddr)
 	connected := func() bool {
 		snapshot := a.Snapshot(ctx)
@@ -168,6 +170,25 @@ func TestNativePeerLifecycle(t *testing.T) {
 	aPath, bPath := blank("a-files"), blank("b-files")
 	copyFile(aPath, "a.txt", "from A")
 	shared := newOffer(aPath)
+	configured := action(a, Request{Action: "set_scan_options", ID: shared, Watcher: new(false), ScanEvery: new(127)}).(Snapshot)
+	if !slices.ContainsFunc(configured.Spaces, func(space Space) bool {
+		return space.ID == shared && space.Watcher != nil && !*space.Watcher && space.ScanEvery != nil && *space.ScanEvery == 127
+	}) {
+		t.Fatal("scan options did not read back from the engine")
+	}
+	action(a, Request{Action: "set_scan_options", ID: shared, Watcher: new(true), ScanEvery: new(3600)})
+	previous := action(a, Request{Action: "space_ignores", ID: shared}).([]string)
+	updated := action(a, Request{Action: "space_ignores", ID: shared, Previous: previous, Ignore: []string{"*.m4-test"}}).([]string)
+	if !slices.Equal(updated, []string{markerIgnore, "*.m4-test"}) {
+		t.Fatalf("ignore changes did not preserve the application marker: %v", updated)
+	}
+	if _, err := a.Action(ctx, Request{Action: "space_ignores", ID: shared, Previous: updated, Ignore: []string{"["}}); err == nil {
+		t.Fatal("accepted a malformed ignore pattern")
+	}
+	readBack := action(a, Request{Action: "space_ignores", ID: shared}).([]string)
+	if !slices.Equal(readBack, updated) {
+		t.Fatalf("invalid input changed the previous rules: %v", readBack)
+	}
 	busyDir := blank("nonempty")
 	copyFile(busyDir, "own.txt", "existing")
 	if _, err := b.Action(ctx, Request{Action: "accept_space", ID: shared, Path: busyDir, DeviceID: a.device}); err == nil {
@@ -220,6 +241,50 @@ func TestNativePeerLifecycle(t *testing.T) {
 	copyFile(bPath, "b.txt", "from B")
 	action(b, Request{Action: "scan", ID: shared})
 	waitForPeer(t, "B to A transfer", func() bool { return fileIs(aPath, "b.txt", "from B") })
+
+	if err := a.rest(ctx, "PATCH", "config/options", map[string]any{
+		"maxSendKbps": 128, "limitBandwidthInLan": true,
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.rest(ctx, "PATCH", "config/options", map[string]int{"progressUpdateIntervalS": 1}, nil); err != nil {
+		t.Fatal(err)
+	}
+	queued := make([]byte, 2<<20)
+	if _, err := rand.Read(queued); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(aPath, "queue.bin"), queued, 0600); err != nil {
+		t.Fatal(err)
+	}
+	action(a, Request{Action: "scan", ID: shared})
+	waitForPeer(t, "file queue observes both transfer directions", func() bool {
+		receiving, receiveErr := b.ActivityQueue(ctx, nil)
+		sending, sendErr := a.ActivityQueue(ctx, nil)
+		return receiveErr == nil && sendErr == nil &&
+			slices.ContainsFunc(receiving.Items, func(item QueueFile) bool {
+				return item.Space == shared && item.Path == "queue.bin" && item.Direction == "receive" &&
+					item.Size != nil && *item.Size == int64(len(queued))
+			}) &&
+			slices.ContainsFunc(sending.Items, func(item QueueFile) bool {
+				return item.Space == shared && item.Path == "queue.bin" && item.Direction == "send" && item.Device == b.device
+			})
+	})
+	waitForPeer(t, "receiving file shows progress and an observed transfer rate", func() bool {
+		queue, err := b.ActivityQueue(ctx, nil)
+		return err == nil && slices.ContainsFunc(queue.Items, func(item QueueFile) bool {
+			return item.Space == shared && item.Path == "queue.bin" && item.Direction == "receive" &&
+				item.Done != nil && *item.Done > 0 && item.Rate != nil && *item.Rate > 0
+		})
+	})
+	hidden, err := b.ActivityQueue(ctx, func(_ context.Context, space Space) (bool, error) { return space.ID != shared, nil })
+	if err != nil || slices.ContainsFunc(hidden.Items, func(item QueueFile) bool { return item.Space == shared }) {
+		t.Fatalf("excluded space appeared in queue: %v, %v", hidden, err)
+	}
+	if err := a.rest(ctx, "PATCH", "config/options", map[string]int{"maxSendKbps": 0}, nil); err != nil {
+		t.Fatal(err)
+	}
+	waitForPeer(t, "queued file completed", func() bool { return fileIs(bPath, "queue.bin", string(queued)) })
 
 	rejected := newOffer(blank("rejected"))
 	action(b, Request{Action: "reject_space", ID: rejected, DeviceID: a.device})

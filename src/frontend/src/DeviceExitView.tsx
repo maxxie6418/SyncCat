@@ -1,30 +1,28 @@
 import { useState } from 'react';
-import { displayTime, nativePathLabel } from './model';
+import { displayTime, exitObservationLabels, isCurrentExitObservation, nativePathLabel, observedTailnetTransport } from './model';
 import type { Device, ExitObservation } from './model';
 import { desktop } from './runtime';
 import { Badge, Blank, Card, Icon } from './ui';
 import type { Workspace } from './useWorkspace';
 
-const exitLabels = { unknown: '出口未知', 'explicit-proxy': '已连接显式代理', loopback: '本机环回' };
 const tailnetLabels = { direct: 'Tailnet 直连', 'peer-relay': 'Tailnet Peer Relay', derp: 'Tailnet DERP' };
 
-function ExitDetails({ ws, device }: { ws: Workspace; device: Device }) {
-  const [record, setRecord] = useState<ExitObservation | null>(null);
+function ExitDetails({ ws, device, record, saveRecord }: {
+  ws: Workspace; device: Device; record?: ExitObservation; saveRecord: (deviceId: string, value?: ExitObservation) => void;
+}) {
   const [checking, setChecking] = useState(false);
   const [guide, setGuide] = useState(false);
   const [error, setError] = useState('');
-  const primary = device.connections?.[0];
-  const active = record && (record.channel || undefined) === device.path &&
-    (!primary || record.connectionStarted === primary.startedAt) &&
-    (record.channel === 'tailnet' || record.target === (device.address ?? '')) ? record : null;
+  const observation = ws.snapshot?.observation;
+  const active = isCurrentExitObservation(record, device, observation) ? record : undefined;
 
   async function inspect() {
     setChecking(true);
-    setRecord(null);
+    saveRecord(device.id);
     setError('');
     setGuide(false);
     try {
-      setRecord(await desktop.inspectExit(device.id));
+      saveRecord(device.id, await desktop.inspectExit(device.id));
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure));
     } finally {
@@ -32,11 +30,12 @@ function ExitDetails({ ws, device }: { ws: Workspace; device: Device }) {
     }
   }
 
-  const channel = active?.tailnetTransport ? tailnetLabels[active.tailnetTransport] : nativePathLabel(active?.channel || device.path);
+  const tailnet = device.path === 'tailnet' ? active?.tailnetTransport ?? observedTailnetTransport(device.id, observation) : undefined;
+  const channel = tailnet ? tailnetLabels[tailnet] : nativePathLabel(active?.channel || device.path);
   return <section className="device-exit-details" aria-label="所选连接的线路与操作">
     <div className="device-exit-actions">
       <div><small>{device.name || device.id.split('-')[0]} · {channel}</small>
-        <h3>{active ? exitLabels[active.exit] : '出口待读取'}</h3></div>
+        <h3>{active ? exitObservationLabels[active.exit] : '出口待读取'}</h3></div>
       <button className="btn" disabled={checking || !!ws.pending} onClick={() => void inspect()}>{checking ? '正在核对…' : '核对当前连接'}</button>
     </div>
     <dl className="device-route-diagram">
@@ -44,7 +43,7 @@ function ExitDetails({ ws, device }: { ws: Workspace; device: Device }) {
       <Icon name="next" />
       <div><dt>同步通道</dt><dd>{channel}</dd></div>
       <Icon name="next" />
-      <div><dt>本机出口</dt><dd>{active ? exitLabels[active.exit] : '待读取'}</dd></div>
+      <div><dt>本机出口</dt><dd>{active ? exitObservationLabels[active.exit] : '待读取'}</dd></div>
     </dl>
     {error ? <p className="app-modal-problem" role="alert">{error}</p> : null}
     {record && !active ? <p role="status">连接已有变化，请重新核对。</p> : null}
@@ -73,7 +72,10 @@ function ExitDetails({ ws, device }: { ws: Workspace; device: Device }) {
   </section>;
 }
 
-export function DeviceExitView({ ws, initialDevice }: { ws: Workspace; initialDevice?: string }) {
+export function DeviceExitView({ ws, initialDevice, records, saveRecord }: {
+  ws: Workspace; initialDevice?: string; records: Record<string, ExitObservation | undefined>;
+  saveRecord: (deviceId: string, value?: ExitObservation) => void;
+}) {
   const [selected, setSelected] = useState(initialDevice ?? '');
   const connected = (ws.snapshot?.devices ?? []).filter(device => device.connected);
   const device = connected.find(node => node.id === selected) ?? connected[0];
@@ -85,7 +87,7 @@ export function DeviceExitView({ ws, initialDevice }: { ws: Workspace; initialDe
           <strong>{node.name || node.id.split('-')[0]}</strong><Badge status={{ label: nativePathLabel(node.path), tone: 'neutral' }} />
         </button>)}
       </div>
-      <ExitDetails key={device.id} ws={ws} device={device} />
+      <ExitDetails key={device.id} ws={ws} device={device} record={records[device.id]} saveRecord={saveRecord} />
     </div> : <Blank title="暂无已连接设备" />}
   </Card>;
 }

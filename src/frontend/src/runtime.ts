@@ -18,16 +18,23 @@ export type DeviceNetworkRequest =
   | { action: 'device_route'; deviceId: string; route: DeviceNetwork['route'] };
 
 type LocalFileRequest =
-  | { action: 'list'; space: string; path: string; offset: number }
-  | { action: 'preview'; space: string; path: string }
+  | { action: 'list'; space: string; path: string; offset: number; q?: string }
+  | { action: 'preview' | 'info'; space: string; path: string }
   | { action: 'save'; space: string; path: string; text: string; tag: string };
 
-export type ActivityQuery = { q: string; space: string; action: string; from?: number; offset?: number };
+export type ActivityQuery = { q: string; space: string; action: string; device?: string; from?: number; to?: number; offset?: number; group?: boolean };
+export type VersionSettings = { count: number; days: number; editable: boolean };
 
 // This boundary owns the desktop transport. Shared views only consume product data.
 export const desktop = {
   localFile: <T>(request: LocalFileRequest) => invoke<T>('local_file', { request }),
+  spaceIgnores: (id: string, previous?: string[], rules?: string[]) => invoke<string[]>('space_ignores', { id, previous, rules }),
+  spaceVersionSettings: (id: string, settings?: Omit<VersionSettings, 'editable'>) => invoke<VersionSettings>('space_version_settings', { id, settings }),
+  openLocation: (space: string, path: string, directory: boolean) => invoke<null>('open_location', { space, path, directory }),
+  exportLocalFile: (space: string, path: string) => invoke<boolean>('export_local_file', { space, path }),
   activity: <T>(query: ActivityQuery) => invoke<T>('activity_query', { query }),
+  activityQueue: <T>() => invoke<T>('activity_queue'),
+  activityConflicts: <T>() => invoke<T>('activity_conflicts'),
   exportActivity: (query: ActivityQuery) => invoke<number | null>('activity_export', { query }),
   snapshot: () => invoke<Snapshot>('snapshot'),
   pauseSpaces: (paused: boolean) => invoke<Snapshot>('set_transfer_paused', { paused }),
@@ -36,7 +43,7 @@ export const desktop = {
   setTailnetEnabled: (enabled: boolean) => invoke<TailnetStatus>('tailnet_change', { enabled }),
   logoutTailnet: () => invoke<TailnetStatus>('tailnet_logout'),
   authorizeTailnet: () => invoke<boolean>('authorize_tailnet'),
-  add: async () => (await invoke<AddSpaceResult | null>('add_space')) ?? 'cancelled' as const,
+  add: async (label?: string) => (await invoke<AddSpaceResult | null>('add_space', { label })) ?? 'cancelled' as const,
   peer: (request: PeerRequest) => invoke<Snapshot>('peer_action', { request }),
   linkInvite: <T>(request: LinkInviteRequest) => invoke<T>('link_invite', { request }),
   takeInviteLink: () => invoke<string | null>('take_invite_link'),
@@ -52,6 +59,7 @@ export const desktop = {
   rename: (id: string, label: string) => invoke<Snapshot>('rename_space', { id, label }),
   remove: (id: string) => invoke<Snapshot>('remove_space', { id }),
   scan: (id: string) => invoke<Snapshot>('scan', { id }),
+  setScanOptions: (id: string, fsWatcherEnabled: boolean, rescanIntervalS: number) => invoke<Snapshot>('set_scan_options', { id, fsWatcherEnabled, rescanIntervalS }),
   open: (id: string) => invoke<null>('open_space', { id }),
   restart: () => invoke<Snapshot>('restart_engine'),
 };

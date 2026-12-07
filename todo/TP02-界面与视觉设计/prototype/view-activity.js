@@ -5,7 +5,7 @@
     add: ['新增', 'blue'], modify: ['修改', 'blue'], delete: ['删除', 'gray'],
     transfer: ['完成', 'green'], conflict: ['冲突', 'red'], archive: ['归档', 'purple'], restore: ['恢复', 'purple']
   };
-  const directions = { upload: '发出', download: '接收' };
+  const directions = { upload: '发送', download: '接收' };
   const queueStates = {
     running: ['传输中', 'blue', ''],
     pending: ['排队中', 'gray', '等待传输槽位'],
@@ -115,7 +115,8 @@
         <td><span class="records-space">${ui.esc(entry.space)}</span>${itemPath}</td>
         <td class="records-device">${ui.esc(entry.device)}</td>
         <td><div class="records-row-action">${entry.summary || resolved ? `<span class="kpi-sub">${ui.esc(entry.summary || '已处理')}</span>` : ''}
-          ${entry.delivery ? `<button type="button" class="btn btn-sm" data-delivery-record="${preview.events.indexOf(entry)}">送达证据</button>` : ''}${action}</div></td>
+          ${entry.delivery ? `<button type="button" class="btn btn-sm" data-delivery-record="${preview.events.indexOf(entry)}">送达证据</button>`
+            : ['add', 'modify', 'delete', 'transfer'].includes(entry.type) ? '<span class="kpi-sub">送达：未知</span>' : ''}${action}</div></td>
       </tr>`;
     }
 

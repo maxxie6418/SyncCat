@@ -18,16 +18,18 @@ type folderMember struct {
 }
 
 type Invitation struct {
-	FolderID  string `json:"folderId"`
-	DeviceID  string `json:"deviceId"`
-	Label     string `json:"label"`
-	Encrypted bool   `json:"encrypted,omitempty"`
+	FolderID   string `json:"folderId"`
+	DeviceID   string `json:"deviceId"`
+	Label      string `json:"label"`
+	Encrypted  bool   `json:"encrypted,omitempty"`
+	ReceivedAt string `json:"receivedAt,omitempty"`
 }
 
 func (m *Manager) invitations(ctx context.Context) ([]Invitation, error) {
 	var raw map[string]struct {
 		OfferedBy map[string]struct {
 			Label            string
+			Time             time.Time
 			ReceiveEncrypted bool
 			RemoteEncrypted  bool
 		}
@@ -42,7 +44,11 @@ func (m *Manager) invitations(ctx context.Context) ([]Invitation, error) {
 			if label == "" {
 				label = id
 			}
-			result = append(result, Invitation{FolderID: id, DeviceID: device, Label: label, Encrypted: offer.ReceiveEncrypted || offer.RemoteEncrypted})
+			invite := Invitation{FolderID: id, DeviceID: device, Label: label, Encrypted: offer.ReceiveEncrypted || offer.RemoteEncrypted}
+			if !offer.Time.IsZero() {
+				invite.ReceivedAt = offer.Time.UTC().Format(time.RFC3339Nano)
+			}
+			result = append(result, invite)
 		}
 	}
 	sort.Slice(result, func(i, j int) bool {

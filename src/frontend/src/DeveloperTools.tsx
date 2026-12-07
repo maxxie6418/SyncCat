@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
+import { displayTime } from './model';
 import { ObservationHistory } from './ObservationHistory';
 import { peerName } from './Topology';
-import { Card } from './ui';
+import { Badge, Card } from './ui';
 import type { Workspace } from './useWorkspace';
 
 function RemainingTime({ expiresAt }: { expiresAt: number }) {
@@ -22,6 +23,11 @@ export function DeveloperTools({ ws }: { ws: Workspace }) {
   const [busy, setBusy] = useState(false);
   const activeDevice = devices.find(device => device.id === session?.deviceId);
   const picked = devices.find(device => device.id === selected);
+  const lastEnd = observation?.lastEnd;
+  const sessionStatus = session ? { label: '采集中', tone: 'active' as const }
+    : lastEnd?.reason === 'expired' ? { label: '已到期', tone: 'warning' as const }
+      : { label: lastEnd ? '已结束' : '未运行', tone: 'neutral' as const };
+  const version = ws.snapshot;
 
   async function change(device: string | null) {
     setBusy(true);
@@ -39,6 +45,16 @@ export function DeveloperTools({ ws }: { ws: Workspace }) {
     </header>
     <Card title="深度网络诊断" action={session ? <RemainingTime key={session.expiresAt} expiresAt={session.expiresAt} /> : null}>
       <p className="muted">选择一台对端，采集连接、切换及本机进程资源数据。诊断最多运行 15 分钟，采样期间会增加后台开销。</p>
+      <div className="console-row">
+        <Badge status={sessionStatus} />
+        {observation?.at ? <span className="muted">最近采样 {displayTime(new Date(observation.at).toISOString())}</span> : null}
+        {!session && lastEnd ? <span className="muted">结束于 {displayTime(new Date(lastEnd.at).toISOString())}</span> : null}
+      </div>
+      {version ? <dl className="device-facts">
+        <div><dt>SyncCat</dt><dd>{version.appVersion}</dd></div>
+        <div><dt>Syncthing</dt><dd>{version.engineVersion || '未知'}</dd></div>
+        {version.tailnetVersion ? <div><dt>tsnet</dt><dd>{version.tailnetVersion}</dd></div> : null}
+      </dl> : null}
       <div className="observation-actions">
         <select className="setting-select" aria-label="诊断对端" value={session?.deviceId ?? picked?.id ?? ''}
           disabled={Boolean(session) || busy} onChange={event => setSelected(event.target.value)}>

@@ -32,17 +32,24 @@ type Space struct {
 	LocalBytes *int64         `json:"localBytes,omitempty"`
 	Members    []folderMember `json:"devices,omitempty"`
 	Peers      []PeerProgress `json:"peers,omitempty"`
+	Watcher    *bool          `json:"fsWatcherEnabled,omitempty"`
+	ScanEvery  *int           `json:"rescanIntervalS,omitempty"`
 	needItems  int64
 }
 
 type Request struct {
-	Action   string `json:"action"`
-	ID       string `json:"id"`
-	Path     string `json:"path"`
-	Label    string `json:"label"`
-	Paused   *bool  `json:"paused"`
-	DeviceID string `json:"deviceId"`
-	Mode     string `json:"mode"`
+	Action          string           `json:"action"`
+	ID              string           `json:"id"`
+	Path            string           `json:"path"`
+	Label           string           `json:"label"`
+	Paused          *bool            `json:"paused"`
+	DeviceID        string           `json:"deviceId"`
+	Mode            string           `json:"mode"`
+	Watcher         *bool            `json:"fsWatcherEnabled"`
+	ScanEvery       *int             `json:"rescanIntervalS"`
+	Ignore          []string         `json:"ignore"`
+	Previous        []string         `json:"previousIgnore"`
+	VersionSettings *VersionSettings `json:"versionSettings"`
 }
 
 type AddSpaceResult struct {
@@ -250,7 +257,7 @@ func (m *Manager) allowedDir(input string) (string, error) {
 	if filepath.Dir(p) == p || overlap(m.root, p) {
 		return "", errors.New("无法选择磁盘根目录、应用数据目录或其上级目录。")
 	}
-	if m.spaceRoot != "" && filepath.Dir(p) != m.spaceRoot {
+	if m.spaceRoot != "" && filepath.Dir(p) != m.ServiceStorageRoot(p) {
 		return "", errors.New("服务节点只能选择空间数据目录下的直属目录。")
 	}
 	return p, nil
@@ -279,7 +286,11 @@ func spaceDirectory(space Space) string {
 	return space.Path
 }
 
-func (m *Manager) addSpace(ctx context.Context, path string) (string, bool, error) {
+func (m *Manager) addSpace(ctx context.Context, path, label string) (string, bool, error) {
+	label = strings.TrimSpace(label)
+	if strings.IndexFunc(label, unicode.IsControl) >= 0 {
+		return "", false, errors.New("请输入有效的单行空间名称。")
+	}
 	p, err := m.allowedDir(path)
 	if err != nil {
 		return "", false, err
@@ -306,7 +317,10 @@ func (m *Manager) addSpace(ctx context.Context, path string) (string, bool, erro
 	if err != nil {
 		return "", false, err
 	}
-	if err = m.registerFolder(ctx, id, p, filepath.Base(p), modeTwoWay, []folderMember{{DeviceID: m.device}}); err != nil {
+	if label == "" {
+		label = filepath.Base(p)
+	}
+	if err = m.registerFolder(ctx, id, p, label, modeTwoWay, []folderMember{{DeviceID: m.device}}); err != nil {
 		return "", false, err
 	}
 	return id, true, nil
@@ -375,7 +389,7 @@ func (m *Manager) Action(ctx context.Context, req Request) (any, error) {
 		return m.peerAction(ctx, req)
 	}
 	if action == "add_space" {
-		spaceID, created, err := m.addSpace(ctx, req.Path)
+		spaceID, created, err := m.addSpace(ctx, req.Path, req.Label)
 		if err != nil {
 			return nil, err
 		}
@@ -414,6 +428,23 @@ func (m *Manager) Action(ctx context.Context, req Request) (any, error) {
 		}
 	case "set_space_mode":
 		err = m.setSpaceMode(ctx, space, req.Mode)
+	case "space_ignores":
+		return m.spaceIgnores(ctx, space, req.Previous, req.Ignore)
+	case "space_version_settings":
+		if space.MarkerName == pendingMarker {
+			return nil, errMarkerPending
+		}
+		return m.SpaceVersionSettings(ctx, id, req.VersionSettings)
+	case "set_scan_options":
+		if req.Watcher == nil || req.ScanEvery == nil || *req.ScanEvery < 0 || *req.ScanEvery > 365*24*60*60 {
+			return nil, errors.New("请输入有效的文件监听状态和扫描间隔，范围为 0 到 31536000 秒。")
+		}
+		if space.MarkerName == pendingMarker {
+			return nil, errMarkerPending
+		}
+		err = m.rest(ctx, "PATCH", "config/folders/"+url.PathEscape(id), map[string]any{
+			"fsWatcherEnabled": *req.Watcher, "rescanIntervalS": *req.ScanEvery,
+		}, nil)
 	case "rename_space":
 		label := strings.TrimSpace(req.Label)
 		if label == "" || strings.IndexFunc(label, unicode.IsControl) >= 0 {

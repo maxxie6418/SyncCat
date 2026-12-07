@@ -4,7 +4,8 @@ import { Modal } from '../Modal';
 import { api } from './requests';
 
 export const consolePath = '/api/console';
-export const errorMessage = (reason: unknown) => reason instanceof Error ? reason.message : '操作失败，请重试。';
+export const errorMessage = (reason: unknown) => reason instanceof Error ? reason.message
+  : typeof reason === 'string' && reason ? reason : '操作失败，请重试。';
 
 export function consoleURL(action: string, params: Record<string, string | number | undefined> = {}) {
   const search = new URLSearchParams();

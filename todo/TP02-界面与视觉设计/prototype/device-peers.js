@@ -4,9 +4,11 @@
   const peers = [
     { id: 'office-a', name: 'Office-PC-A', role: 'SyncCat 桌面端', type: 'desktop', status: '在线' },
     { id: 'hub', name: 'HomeLab-Hub', role: 'Docker 服务节点', type: 'server', status: '在线' },
-    { id: 'office-b', name: 'Office-PC-B', role: 'SyncCat 桌面端', type: 'desktop', status: '在线' },
+    { id: 'office-b', name: 'Office-PC-B', role: 'SyncCat 桌面端', type: 'desktop', status: '在线', version: 'v2.1.7', lastConnected: '今天 14:25',
+      deviceId: 'D7SVXN9-A2C6YZQ-SM25LJ4-6PQQKJE-57GTVCM-R6FRYFB-HYCMQA6-NHTYISN' },
     { id: 'nas', name: 'Old-NAS', role: '原生 Syncthing', type: 'native', status: '待机' },
-    { id: 'mac', name: 'Mac-mini', role: 'SyncCat 桌面端', type: 'desktop', status: '离线', paused: true }
+    { id: 'mac', name: 'Mac-mini', role: 'SyncCat 桌面端', type: 'desktop', status: '离线', paused: true, version: 'v2.1.7', lastConnected: '今天 14:20',
+      deviceId: 'RXANKVY-KAQQGZY-UTRR55Q-FA36M34-PBC2JB3-EX7IRGA-7ERBDGA-HALW3FZ' }
   ];
   const incoming = { id: 'studio', name: 'Studio-Laptop', role: 'SyncCat 桌面端', type: 'desktop', time: '14:27',
     deviceId: 'JYB2XEQ-S6BCFQR-4QXJ27G-N5P3LZ5-RFQK3D2-TQ22Y39-6GWVS3E-K7LJ44U' };
@@ -63,10 +65,12 @@
     const open = 'data-peer-action="expand" aria-controls="dpeer-editor" aria-expanded="false" aria-haspopup="dialog"';
     return `
       <tr class="dpeer-row" data-peer-id="${peer.id}">
-        <td>${peerIdentity(peer, `<button type="button" class="dpeer-name" ${open}>${peer.name}</button>`)}</td>
+        <td>${peerIdentity(peer, `<button type="button" class="dpeer-name" data-peer-action="details" aria-haspopup="dialog">${ui.esc(peer.name)}</button>`)}
+          ${peer.lastConnected ? `<span class="dpeer-sub">最近连接 · ${ui.esc(peer.lastConnected)}</span>` : ''}</td>
         <td>${ui.statusBadge(peer.status, badge)}${peer.frozen ? '<span class="dpeer-sub">同步已冻结</span>' : peer.paused ? '<span class="dpeer-sub">同步已暂停</span>' : ''}</td>
         <td><span class="dpeer-path dpeer-path-${path.tone}">${path.label}</span><span class="dpeer-sub">${path.detail}</span></td>
-        <td class="dpeer-action-cell"><button type="button" class="btn btn-sm dpeer-manage" ${open} aria-label="管理 ${peer.name} 的策略">管理策略<span class="dpeer-chevron" aria-hidden="true"></span></button></td>
+        <td class="dpeer-action-cell"><button type="button" class="btn btn-sm dpeer-manage" ${open} aria-label="管理 ${ui.esc(peer.name)} 的策略">管理策略<span class="dpeer-chevron" aria-hidden="true"></span></button>
+          <button type="button" class="btn btn-sm" data-peer-action="rename" aria-haspopup="dialog">修改名称</button></td>
       </tr>`;
   }
 
@@ -94,6 +98,7 @@
     let pairingUntil = 0;
     let pairingTimer;
     let incomingHandled = false;
+    const canPair = () => localId === 'office-a' || localId === 'hub';
     host.innerHTML = ui.panelCard({
       title: '对端设备',
       tip: '按设备查看实际路径、选择连接通道和设置限速。',
@@ -128,11 +133,11 @@
 
     function renderList() {
       const items = devices.filter(peer => peer.id !== localId);
-      table.innerHTML = (localId === 'office-a' && pairingUntil && !incomingHandled ? pendingRow() : '') + items.map(peer => peerRow(localId, peer)).join('');
+      table.innerHTML = (canPair() && pairingUntil && !incomingHandled ? pendingRow() : '') + items.map(peer => peerRow(localId, peer)).join('');
       const online = items.filter(peer => peer.status === '在线').length;
       card.querySelector('[data-peer-count]').textContent = `${online} / ${items.length} 在线`;
-      card.querySelector('[data-peer-action="pair-window"]').hidden = localId !== 'office-a';
-      if (localId !== 'office-a') card.querySelector('[data-pairing-status]').textContent = '';
+      card.querySelector('[data-peer-action="pair-window"]').hidden = !canPair();
+      if (!canPair()) card.querySelector('[data-pairing-status]').textContent = '';
     }
 
     function changePairingWindow(open, message = '配对已关闭') {
@@ -148,7 +153,7 @@
         const update = () => {
           const seconds = Math.max(0, Math.ceil((pairingUntil - Date.now()) / 1000));
           if (!seconds) { changePairingWindow(false, '配对窗口已到期'); return; }
-          if (localId === 'office-a') status.textContent = `配对剩余 ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+          if (canPair()) status.textContent = `配对剩余 ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
         };
         update();
         pairingTimer = setInterval(update, 1000);
@@ -222,7 +227,7 @@
     }
 
     function addDevice() {
-      if (localId !== 'office-a') return;
+      if (!canPair()) return;
       ui.previewDialog({
         title: '添加设备',
         actionLabel: '发送配对请求',
@@ -260,6 +265,30 @@
       }
       checkbox.addEventListener('change', updateNodes);
       updateNodes();
+    }
+
+    function openDetails(peer) {
+      ui.previewDialog({
+        title: peer.name, size: 's',
+        bodyHtml: `<dl class="records-facts">
+          <div><dt>设备 ID</dt><dd class="mono">${ui.esc(peer.deviceId || '暂无记录')}</dd></div>
+          <div><dt>同步引擎版本</dt><dd>${ui.esc(peer.version ? 'Syncthing ' + peer.version : '暂无记录')}</dd></div>
+          <div><dt>资料更新时间</dt><dd>${ui.esc(peer.versionAt || peer.lastConnected || '暂无记录')}</dd></div>
+          <div><dt>最近连接</dt><dd>${ui.esc(peer.lastConnected || '暂无记录')}</dd></div>
+        </dl>`
+      });
+    }
+
+    function renamePeer(peer) {
+      ui.previewAction({
+        title: '修改设备名称', size: 's', actionLabel: '保存',
+        bodyHtml: `<label class="preview-field"><span>设备名称</span><input name="name" required maxlength="80" value="${ui.esc(peer.name)}"></label>`
+      }, form => {
+        const name = form.elements.name.value.trim();
+        if (!name) return false;
+        peer.name = name;
+        renderList();
+      });
     }
 
     function openAction(action) {
@@ -306,7 +335,13 @@
       const button = event.target.closest('[data-peer-action]');
       if (!button) return;
       const action = button.dataset.peerAction;
-      if (action === 'expand') toggleEditor(devices.find(peer => peer.id === button.closest('tr').dataset.peerId), button);
+      if (action === 'expand' || action === 'details' || action === 'rename') {
+        const peer = devices.find(peer => peer.id === button.closest('tr')?.dataset.peerId);
+        if (!peer) return;
+        if (action === 'expand') toggleEditor(peer, button);
+        else if (action === 'details') openDetails(peer);
+        else renamePeer(peer);
+      }
       else if (action === 'close-editor') closeEditor();
       else if (action === 'pair-window') changePairingWindow(!pairingUntil);
       else if (action === 'bind') openBinding(openPeer);
@@ -347,7 +382,7 @@
         if (device?.id !== localId) table.querySelector(`[data-peer-id="${device?.id}"] .dpeer-manage`)?.click();
       },
       getPairingNotice() {
-        return localId === 'office-a' && pairingUntil && !incomingHandled ? { name: incoming.name, time: incoming.time } : null;
+        return canPair() && pairingUntil && !incomingHandled ? { name: incoming.name, time: incoming.time } : null;
       },
       focusPairingRequest() {
         const accept = table.querySelector('[data-peer-action="accept"]');
@@ -366,7 +401,7 @@
         localId = id;
         defaultRoute = label;
         renderList();
-        if (localId === 'office-a' && !pairingUntil) card.querySelector('[data-peer-action="pair-window"]').textContent = '允许配对 10 分钟';
+        if (canPair() && !pairingUntil) card.querySelector('[data-peer-action="pair-window"]').textContent = '允许配对 10 分钟';
       }
     };
   }

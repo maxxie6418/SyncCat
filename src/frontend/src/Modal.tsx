@@ -19,6 +19,7 @@ export function Modal({ title, className, size = 'small', busy, onCancel, onSubm
   useEffect(() => {
     const element = dialog.current;
     element?.showModal();
+    element?.querySelector<HTMLElement>('[data-dialog-focus]')?.focus();
     return () => element?.close();
   }, []);
 

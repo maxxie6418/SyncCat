@@ -160,6 +160,10 @@
     let activeId = SPACES_DATA[0].id;
     let platform = 'pc';
     let historyFilter = 'all';
+    const linkInvites = new Map();
+    const previewIncomingLink = 'https://synccat.example/join?invite=preview-incoming';
+    let linkIssueCount = 0;
+    let previewLinkUsed = false;
     let searchQuery = '';
     let invitationPending = true;
     const pairedDevices = [...PAIRED_DEVICES];
@@ -223,6 +227,73 @@
       ui.previewAction(options, form => {
         space.peers.push({ name: form.elements.peer.value, share: '邀请已发出', link: '—', rate: '等待对端接受', last: '—' });
         refreshDetailOnly();
+      });
+    }
+
+    function openLinkSettings() {
+      const space = getActiveSpace();
+      const dialog = ui.previewAction({
+        title: '空间邀请链接', size: 'm', actionLabel: '生成并复制',
+        bodyHtml: `<p class="preview-note">${ui.esc(space.name)} · 15 分钟内可供一台设备加入</p>
+          <label class="preview-field"><span>同步模式</span><select name="mode"><option value="sendreceive">双向同步</option><option value="receiveonly">接收端仅接收</option></select></label>
+          <label class="preview-field"><span>邀请口令（可选）</span><input type="password" name="password" inputmode="numeric" pattern="[0-9]{4,12}" maxlength="12" placeholder="4 至 12 位数字" /></label>
+          <label class="preview-field"><span>接收方 Docker 管理地址（可选）</span><input type="url" name="receiveAt" /></label>
+          <p class="kpi-sub" role="status" data-link-status></p>
+          <label class="preview-field"><span>已生成的示例链接</span><input name="issued" readonly value="${ui.esc(linkInvites.get(space.id)?.active ? linkInvites.get(space.id).url : '')}" /></label>`
+      }, form => {
+        const url = 'https://synccat.example/join?invite=' + encodeURIComponent(`preview-${space.id}-${++linkIssueCount}`);
+        linkInvites.set(space.id, { url, name: space.name, mode: form.elements.mode.value, password: form.elements.password.value, active: true });
+        form.elements.issued.value = url;
+        form.querySelector('[data-link-status]').textContent = '已生成示例邀请。';
+        ui.copyRawText(url, '已复制示例邀请链接');
+        return false;
+      });
+      const footer = dialog.querySelector('footer');
+      const revoke = Object.assign(document.createElement('button'), { type: 'button', className: 'btn', textContent: '撤销未使用链接' });
+      footer.insertBefore(revoke, footer.lastElementChild);
+      revoke.addEventListener('click', () => {
+        const entry = linkInvites.get(space.id);
+        const active = entry?.active;
+        if (entry) entry.active = false;
+        const form = dialog.querySelector('form');
+        form.elements.issued.value = '';
+        form.querySelector('[data-link-status]').textContent = active ? '已撤销未使用链接。' : '暂无未使用链接。';
+      });
+    }
+
+    function openJoinLink() {
+      ui.previewAction({
+        title: '通过链接加入', size: 'm', actionLabel: '查看邀请',
+        bodyHtml: `<label class="preview-field"><span>邀请链接</span><input type="url" required name="invite" value="${previewIncomingLink}" /></label>
+          <p class="kpi-sub" role="status" data-invite-error></p>`
+      }, (form, dialog) => {
+        const url = form.elements.invite.value.trim();
+        const entry = url === previewIncomingLink ? { name: '交接清单', mode: 'sendreceive', password: '2468', active: !previewLinkUsed }
+          : Array.from(linkInvites.values()).find(item => item.url === url);
+        if (!entry?.active) {
+          form.querySelector('[data-invite-error]').textContent = '此邀请链接不可用或已撤销。';
+          return false;
+        }
+        const directoryField = platform === 'web'
+          ? '<label class="preview-field"><span>存储位置</span><select name="storage"><option value="/spaces/">默认存储</option><option value="/nas-spaces/">NAS 存储</option></select></label>' +
+            '<label class="preview-field"><span>服务器目录名</span><input name="directory" value="交接清单" maxlength="120" required /></label>'
+          : localDirectoryField('D:\\SyncCat\\交接清单');
+        dialog.addEventListener('close', () => ui.previewAction({
+          title: '确认加入空间', size: 'm', actionLabel: '确认加入',
+          bodyHtml: `<p class="preview-note">${ui.esc(entry.name)} · ${entry.mode === 'receiveonly' ? '接收端仅接收' : '双向同步'}</p>
+            ${entry.password ? '<label class="preview-field"><span>邀请口令</span><input name="password" type="password" inputmode="numeric" required /></label>' : ''}
+            ${url === previewIncomingLink ? '<p class="kpi-sub">示例口令 2468</p>' : ''}
+            ${directoryField}<p class="kpi-sub" role="status" data-invite-error></p>`
+        }, joining => {
+          if (entry.password && joining.elements.password.value !== entry.password) {
+            joining.querySelector('[data-invite-error]').textContent = '邀请口令不正确。';
+            return false;
+          }
+          if (url === previewIncomingLink) previewLinkUsed = true;
+          else entry.active = false;
+          const directory = (joining.elements.storage?.value || '') + joining.elements.directory.value.trim();
+          addSpace('link-preview-' + Date.now(), entry.name, directory, true, entry.mode);
+        }), { once: true });
       });
     }
 
@@ -433,9 +504,9 @@
       const syncInfoCardHtml = ui.panelCard({
         title: '同步信息',
         tip: '查看共享此空间的设备连接状态与已观测的文件活动记录。同目录的短时批量变动会合并显示。',
-        rightHtml: platform === 'pc'
-          ? '<div class="header-actions"><button type="button" class="btn btn-sm" id="btnSpaceVerify">切换前核验</button><button type="button" class="btn btn-sm" id="btnSpaceInvite">邀请设备</button></div>'
-          : `<span class="kpi-sub mono">${visiblePeers.length} 台关联设备</span>`,
+        rightHtml: `<div class="header-actions">${platform === 'pc' ? '<button type="button" class="btn btn-sm" id="btnSpaceVerify">切换前核验</button>' : ''}
+          <button type="button" class="btn btn-sm" id="btnSpaceInvite">邀请设备</button>
+          <button type="button" class="btn btn-sm" id="btnSpaceLink">链接设置</button></div>`,
         bodyHtml: `
           <div class="tbl-scroll">
             <table>
@@ -581,6 +652,7 @@
       }
 
       detailEl.querySelector('#btnSpaceInvite')?.addEventListener('click', openInvite);
+      detailEl.querySelector('#btnSpaceLink')?.addEventListener('click', openLinkSettings);
       detailEl.querySelector('#btnSpaceBrowse')?.addEventListener('click', () => openBrowser?.(getActiveSpace().name));
       detailEl.querySelector('#btnSpaceVerify')?.addEventListener('click', openVerification);
       detailEl.querySelector('[data-space-activity]')?.addEventListener('click', () => openActivity?.(getActiveSpace().name));
@@ -661,6 +733,7 @@
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
                 <input type="text" class="search-input" id="spaceSearchInput" placeholder="搜索空间名称或路径..." value="${ui.esc(searchQuery)}" />
               </div>
+              <button type="button" class="btn btn-sm" id="btnSpaceJoinLink">通过链接加入</button>
             </div>
             <div class="space-list-scroll" id="spaceListScroll">
               <div class="space-list-content">
@@ -695,6 +768,7 @@
         </div>`;
 
       host.querySelector('#btnSpaceCreate').addEventListener('click', openCreate);
+      host.querySelector('#btnSpaceJoinLink').addEventListener('click', openJoinLink);
       host.querySelector('#btnSpaceAccept').addEventListener('click', () => openIncomingInvitation(true));
       host.querySelector('#btnSpaceReject').addEventListener('click', () => openIncomingInvitation(false));
       const searchInput = host.querySelector('#spaceSearchInput');

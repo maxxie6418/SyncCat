@@ -52,13 +52,25 @@ type Session struct {
 	Expires int64  `json:"expiresAt"`
 }
 
+type SessionEnd struct {
+	At     int64  `json:"at"`
+	Reason string `json:"reason"`
+}
+
 type Status struct {
-	At       int64    `json:"at,omitempty"`
-	Paths    []Path   `json:"paths"`
-	Gap      string   `json:"gap,omitempty"`
-	WriteGap bool     `json:"writeGap"`
-	Disabled bool     `json:"disabled"`
-	Session  *Session `json:"session,omitempty"`
+	At        int64                     `json:"at,omitempty"`
+	Paths     []Path                    `json:"paths"`
+	Gap       string                    `json:"gap,omitempty"`
+	WriteGap  bool                      `json:"writeGap"`
+	Disabled  bool                      `json:"disabled"`
+	Session   *Session                  `json:"session,omitempty"`
+	LastEnd   *SessionEnd               `json:"lastEnd,omitempty"`
+	Retention map[string]RetentionLimit `json:"retention,omitempty"`
+}
+
+type RetentionLimit struct {
+	Days  int   `json:"days"`
+	Bytes int64 `json:"bytes"`
 }
 
 type Tracker struct {

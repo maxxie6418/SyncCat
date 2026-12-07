@@ -50,9 +50,10 @@ type Query struct {
 }
 
 type Page struct {
-	Records []Record `json:"records"`
-	Next    *Cursor  `json:"next,omitempty"`
-	Gap     bool     `json:"gap"`
+	Records  []Record `json:"records"`
+	Next     *Cursor  `json:"next,omitempty"`
+	Gap      bool     `json:"gap"`
+	WriteGap bool     `json:"writeGap,omitempty"`
 }
 
 type segment struct {

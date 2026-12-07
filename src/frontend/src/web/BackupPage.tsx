@@ -110,16 +110,35 @@ export function BackupPage({ ws }: { ws: Workspace }) {
 
 export function ExtensionsPage({ ws, navigate }: { ws: Workspace; navigate: (page: 'backup' | 'activity' | 'diagnostics') => void }) {
   const backups = useConsoleQuery<BackupState>(consoleURL('backups'));
+  const [search, setSearch] = useState('');
+  const [category, setCategory] = useState('');
+  const [status, setStatus] = useState('');
+  const categories = { storage: '备份与存储', activity: '日志与诊断' };
+  const statuses = { available: '可用', unavailable: '当前不可用', unknown: '状态未知' };
   const entries = [
-    { id: 'backup' as const, title: 'Restic 加密冷备', enabled: backups.value?.restic, detail: '独立快照、定时计划和隔离恢复。' },
-    { id: 'backup' as const, title: 'WebDAV 仓库', enabled: backups.value?.restic && backups.value.webdav, detail: '通过 Rclone 将加密快照保存到 WebDAV。' },
-    { id: 'activity' as const, title: 'SQLite 文件活动', enabled: ws.snapshot?.engineState === 'ready', detail: '保存节点实际观测到的文件变化和同步应用记录。' },
-    { id: 'diagnostics' as const, title: '网络诊断记录', enabled: ws.snapshot?.observation && !ws.snapshot.observation.disabled, detail: '采集链路、进程及传输证据，提供脱敏 JSONL 导出。' },
-  ];
+    { id: 'backup', category: 'storage', title: 'Restic 加密冷备', enabled: backups.value?.restic, detail: '独立快照、定时计划和隔离恢复。' },
+    { id: 'backup', category: 'storage', title: 'WebDAV 仓库', enabled: backups.value && Boolean(backups.value.restic && backups.value.webdav), detail: '通过 Rclone 将加密快照保存到 WebDAV。' },
+    { id: 'activity', category: 'activity', title: 'SQLite 文件活动', enabled: ws.snapshot ? Boolean(ws.snapshot.activityAvailable) : undefined, detail: '保存节点实际观测到的文件变化和同步应用记录。' },
+    { id: 'diagnostics', category: 'activity', title: '网络诊断记录', enabled: ws.snapshot?.observation && !ws.snapshot.observation.disabled, detail: '采集链路、进程及传输证据，提供脱敏 JSONL 导出。' },
+  ] as const;
+  const term = search.trim().toLowerCase();
+  const visible = entries.map(item => ({ ...item, state: item.enabled === undefined ? 'unknown' as const
+    : item.enabled ? 'available' as const : 'unavailable' as const })).filter(item =>
+    (!term || `${item.title} ${item.detail}`.toLowerCase().includes(term)) && (!category || category === item.category) && (!status || status === item.state));
   return <section className="console-page">
     <header className="page-header"><h1>功能拓展</h1></header>
-    <div className="console-two-columns">{entries.map(item => <Card key={item.title} title={item.title} action={
-      <Badge status={item.enabled ? { tone: 'good', label: '可用' } : { tone: 'neutral', label: '当前不可用' }} />
+    <div className="console-actions">
+      <input className="setting-select" type="search" aria-label="搜索功能拓展" placeholder="搜索拓展" value={search} onChange={event => setSearch(event.target.value)} />
+      <select className="setting-select" aria-label="拓展分类" value={category} onChange={event => setCategory(event.target.value)}>
+        <option value="">全部分类</option>{Object.entries(categories).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+      </select>
+      <select className="setting-select" aria-label="拓展状态" value={status} onChange={event => setStatus(event.target.value)}>
+        <option value="">全部状态</option>{Object.entries(statuses).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+      </select>
+    </div>
+    {!visible.length && <Blank title="没有符合筛选条件的拓展" />}
+    <div className="console-two-columns">{visible.map(item => <Card key={item.title} title={item.title} action={
+      <Badge status={{ tone: item.state === 'available' ? 'good' : 'neutral', label: statuses[item.state] }} />
     }><p className="muted">{item.detail}</p><div className="console-actions"><button className="btn" onClick={() => navigate(item.id)}>查看管理</button></div></Card>)}</div>
   </section>;
 }

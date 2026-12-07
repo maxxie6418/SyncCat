@@ -1,0 +1,254 @@
+package syncthing
+
+import (
+	"context"
+	"encoding/json"
+	"io/fs"
+	"net/url"
+	"path/filepath"
+	"slices"
+	"time"
+)
+
+const queuePageSize = 12
+
+type QueueFile struct {
+	Space     string `json:"space"`
+	Path      string `json:"path"`
+	Direction string `json:"direction"`
+	State     string `json:"state"`
+	Device    string `json:"device,omitempty"`
+	Size      *int64 `json:"size,omitempty"`
+	Done      *int64 `json:"done,omitempty"`
+	Rate      *int64 `json:"rate,omitempty"`
+	Reason    string `json:"reason,omitempty"`
+	blocks    int64
+}
+
+type FileQueue struct {
+	Items   []QueueFile    `json:"items"`
+	Partial bool           `json:"partial"`
+	Recent  []TrayTransfer `json:"recent,omitempty"`
+	Spaces  []Space        `json:"-"`
+}
+
+type neededFile struct {
+	Name      string
+	Size      *int64
+	NumBlocks int64
+	Type      json.RawMessage
+	Deleted   bool
+	Ignored   bool
+	Invalid   bool
+}
+
+type neededFiles struct {
+	Progress, Queued, Rest []neededFile
+}
+
+func (api engineAPI) need(ctx context.Context, space string) (neededFiles, error) {
+	var need neededFiles
+	query := url.Values{"folder": {space}, "perpage": {"12"}}
+	err := api.rest(ctx, "GET", "db/need?"+query.Encode(), nil, &need)
+	return need, err
+}
+
+func eligiblePath(name string) bool {
+	return name != "." && fs.ValidPath(name) && filepath.IsLocal(filepath.FromSlash(name))
+}
+
+func (need neededFiles) tasks(space string, filesOnly bool) []QueueFile {
+	var tasks []QueueFile
+	seen := make(map[string]struct{})
+	for i, files := range [][]neededFile{need.Progress, need.Queued, need.Rest} {
+		for _, file := range files {
+			name := filepath.ToSlash(file.Name)
+			if !eligiblePath(name) || filesOnly && !file.isTransfer() {
+				continue
+			}
+			if _, duplicate := seen[name]; duplicate {
+				continue
+			}
+			seen[name] = struct{}{}
+			task := QueueFile{Space: space, Path: name, Direction: "receive", State: "sync-waiting", Size: file.Size, blocks: file.NumBlocks}
+			switch i {
+			case 0:
+				task.State = "syncing"
+			case 1:
+				task.Reason = "queued"
+			case 2:
+				task.Reason = "pending"
+			}
+			tasks = append(tasks, task)
+		}
+	}
+	return tasks
+}
+
+func (file neededFile) isTransfer() bool {
+	if file.Deleted || file.Invalid || file.Ignored {
+		return false
+	}
+	switch string(file.Type) {
+	case "", `"FILE_INFO_TYPE_FILE"`, `"FILE"`, `"file"`, "0":
+		return true
+	default:
+		return false
+	}
+}
+
+// ActivityQueue is called under the same manager lock as a workspace snapshot.
+// The file-level engine endpoints are bounded separately from routine polling.
+func (m *Manager) ActivityQueue(ctx context.Context, allow func(context.Context, Space) (bool, error)) (FileQueue, error) {
+	queue := FileQueue{Items: []QueueFile{}}
+	state := m.Snapshot(ctx)
+	if state.State != "ready" {
+		return queue, errUnavailable
+	}
+	ctx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+	defer cancel()
+
+	spaces := state.Spaces
+	slices.SortStableFunc(spaces, func(a, b Space) int {
+		if (a.State == "syncing") == (b.State == "syncing") {
+			return 0
+		}
+		if a.State == "syncing" {
+			return -1
+		}
+		return 1
+	})
+	localBudget, peerBudget := 4, 4
+	for _, space := range spaces {
+		if space.MarkerName == pendingMarker {
+			continue
+		}
+		if allow != nil {
+			allowed, err := allow(ctx, space)
+			if err != nil {
+				return FileQueue{}, err
+			}
+			if !allowed {
+				continue
+			}
+		}
+		queue.Spaces = append(queue.Spaces, space)
+		if space.Paused || space.Issue != "" {
+			continue
+		}
+		if space.Mode != "sendonly" && (space.needItems > 0 || space.State == "syncing") {
+			if localBudget == 0 || ctx.Err() != nil {
+				queue.Partial = true
+			} else {
+				localBudget--
+				need, err := m.need(ctx, space.ID)
+				queue.Partial = queue.Partial || err != nil || space.needItems > queuePageSize
+				if err == nil {
+					queue.Items = append(queue.Items, need.tasks(space.ID, true)...)
+				}
+			}
+		}
+		for _, peer := range space.Peers {
+			if peer.Stale || peer.State != "valid" || peer.NeedItems == nil || *peer.NeedItems <= 0 {
+				continue
+			}
+			if peerBudget == 0 || ctx.Err() != nil {
+				queue.Partial = true
+				break
+			}
+			peerBudget--
+			items, err := m.remoteQueue(ctx, space.ID, peer.DeviceID)
+			queue.Partial = queue.Partial || err != nil || *peer.NeedItems > queuePageSize
+			if err == nil {
+				queue.Items = append(queue.Items, items...)
+			}
+		}
+	}
+	m.attachDownloadProgress(ctx, queue.Items)
+	return queue, nil
+}
+
+func (api engineAPI) remoteQueue(ctx context.Context, space, device string) ([]QueueFile, error) {
+	var page struct{ Files []neededFile }
+	query := url.Values{"folder": {space}, "device": {device}, "perpage": {"12"}}
+	if err := api.rest(ctx, "GET", "db/remoteneed?"+query.Encode(), nil, &page); err != nil {
+		return nil, err
+	}
+	var tasks []QueueFile
+	for _, file := range page.Files {
+		name := filepath.ToSlash(file.Name)
+		if eligiblePath(name) && file.isTransfer() {
+			tasks = append(tasks, QueueFile{
+				Space: space, Path: name, Direction: "send", Device: device,
+				State: "sync-waiting", Size: file.Size, Reason: "remote-need",
+			})
+		}
+	}
+	return tasks, nil
+}
+
+type downloadProgress struct {
+	Total, BytesTotal, BytesDone, Pulled                                   int64
+	CopiedFromOrigin, CopiedFromOriginShifted, CopiedFromElsewhere, Reused int64
+}
+
+func (sample downloadProgress) matches(size, blocks int64) bool {
+	if sample.BytesTotal <= 0 || sample.BytesDone < 0 || sample.BytesDone > sample.BytesTotal {
+		return false
+	}
+	if blocks > 0 && sample.Total != blocks {
+		return false
+	}
+	// The engine estimates bytes from blocks. For an exact block multiple
+	// its estimate can be one final block smaller than the indexed size.
+	return sample.BytesTotal == size || blocks > 0 && size%blocks == 0 && sample.BytesTotal == size-size/blocks
+}
+
+func (api engineAPI) attachDownloadProgress(ctx context.Context, tasks []QueueFile) {
+	if !slices.ContainsFunc(tasks, func(task QueueFile) bool { return task.State == "syncing" }) {
+		return
+	}
+	var events []struct {
+		Time time.Time
+		Data map[string]map[string]downloadProgress
+	}
+	if api.rest(ctx, "GET", "events?events=DownloadProgress&limit=2&timeout=1", nil, &events) != nil || len(events) == 0 {
+		return
+	}
+	latest := events[len(events)-1]
+	if age := time.Since(latest.Time); age < 0 || age > 12*time.Second {
+		return
+	}
+	var previous map[string]map[string]downloadProgress
+	var seconds float64
+	if len(events) > 1 {
+		previous = events[len(events)-2].Data
+		seconds = latest.Time.Sub(events[len(events)-2].Time).Seconds()
+	}
+	for i := range tasks {
+		task := &tasks[i]
+		if task.State != "syncing" || task.Size == nil {
+			continue
+		}
+		name := task.Path
+		sample, found := latest.Data[task.Space][name]
+		if !found {
+			name = filepath.FromSlash(name)
+			sample, found = latest.Data[task.Space][name]
+		}
+		if !found || !sample.matches(*task.Size, task.blocks) {
+			continue
+		}
+		done := int64(float64(sample.BytesDone) / float64(sample.BytesTotal) * float64(*task.Size))
+		task.Done = &done
+		before, found := previous[task.Space][name]
+		if found && seconds > 0 && seconds <= 12 && before.matches(*task.Size, task.blocks) && before.BytesTotal == sample.BytesTotal &&
+			sample.Pulled > before.Pulled && sample.BytesDone > before.BytesDone &&
+			sample.Reused == before.Reused && sample.CopiedFromOrigin == before.CopiedFromOrigin &&
+			sample.CopiedFromOriginShifted == before.CopiedFromOriginShifted &&
+			sample.CopiedFromElsewhere == before.CopiedFromElsewhere {
+			rate := int64(float64(sample.BytesDone-before.BytesDone) / seconds)
+			task.Rate = &rate
+		}
+	}
+}

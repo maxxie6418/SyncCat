@@ -3,6 +3,8 @@ import type { FormEvent } from 'react';
 import { Modal } from './Modal';
 import { dockerInviteLink } from './linkInvite';
 import type { CreatedLinkInvite, LinkInviteInfo } from './linkInvite';
+import type { SpaceStorage } from './model';
+import { SpaceStorageSelect } from './SpaceStorageSelect';
 import type { Workspace } from './useWorkspace';
 
 function message(error: unknown) {
@@ -94,6 +96,7 @@ export function JoinLinkInvite({ initial, ws, onClose, onJoined }: {
   const [password, setPassword] = useState('');
   const [passwordAccepted, setPasswordAccepted] = useState(false);
   const [directory, setDirectory] = useState('');
+  const [storage, setStorage] = useState<SpaceStorage>('default');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(Boolean(initial));
   const { commands, web } = ws;
@@ -120,7 +123,7 @@ export function JoinLinkInvite({ initial, ws, onClose, onJoined }: {
         if (password) setPasswordAccepted(true);
         setInfo(confirmed);
       } else {
-        const folderId = await commands.linkInvite<string | null>({ action: 'join', link, password, directory });
+        const folderId = await commands.linkInvite<string | null>({ action: 'join', link, password, directory, storage: web ? storage : undefined });
         if (folderId) onJoined(folderId);
       }
     } catch (reason) {
@@ -144,9 +147,12 @@ export function JoinLinkInvite({ initial, ws, onClose, onJoined }: {
     {needPassword ? <label className="app-modal-field">邀请口令
       <input value={password} onChange={event => setPassword(event.target.value)} type="password" inputMode="numeric" maxLength={12} autoComplete="off" autoFocus disabled={busy} />
     </label> : null}
-    {ready && web ? <label className="app-modal-field">服务器目录名
-      <input value={directory} onChange={event => setDirectory(event.target.value)} maxLength={120} placeholder="选择空目录或输入新目录名" autoFocus disabled={busy} />
-    </label> : null}
+    {ready && web ? <>
+      <SpaceStorageSelect value={storage} onChange={setStorage} available={ws.snapshot?.nasStorage} disabled={busy} />
+      <label className="app-modal-field">服务器目录名
+        <input value={directory} onChange={event => setDirectory(event.target.value)} maxLength={120} placeholder="选择空目录或输入新目录名" autoFocus disabled={busy} />
+      </label>
+    </> : null}
     {ready && !web ? <small>请选择已有空文件夹或新建文件夹。</small> : null}
     {busy ? <small role="status">正在处理邀请…</small> : null}
     {error ? <p className="app-modal-problem" role="alert">{error}</p> : null}

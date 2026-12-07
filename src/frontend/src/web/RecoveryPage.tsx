@@ -28,12 +28,13 @@ function VersionDetail({ space, item, refresh }: { space: string; item: Version;
   </Card>;
 }
 
-function Versions({ space, items, refresh }: { space: string; items: Version[]; refresh: () => void }) {
+function Versions({ space, items, refresh, initialPath }: { space: string; items: Version[]; refresh: () => void; initialPath?: string }) {
   const [layout, setLayout] = useState('files');
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState(initialPath ?? '');
   const [selected, setSelected] = useState('');
   const [reason, setReason] = useState('');
-  const rows = items.filter(item => (!reason || reason === item.reason) && item.path.toLowerCase().includes(query.trim().toLowerCase()));
+  const rows = items.filter(item => (!reason || reason === item.reason) && (query === initialPath
+    ? item.path === query : item.path.toLowerCase().includes(query.trim().toLowerCase())));
   if (layout === 'directories') rows.sort((a, b) => a.path.localeCompare(b.path) || b.archivedAt - a.archivedAt);
   const picked = rows.find(item => item.id === selected) ?? rows[0];
   return <div className="console-two-columns"><Card title="归档文件">
@@ -77,20 +78,25 @@ function ConflictDetail({ space, item, refresh }: { space: string; item: Conflic
   </Card>;
 }
 
-function Conflicts({ space, items, refresh }: { space: string; items: Conflict[]; refresh: () => void }) {
-  const [selected, setSelected] = useState('');
-  const item = items.find(value => value.path === selected) ?? items[0];
+function Conflicts({ space, items, refresh, initialPath }: { space: string; items: Conflict[]; refresh: () => void; initialPath?: string }) {
+  const [selected, setSelected] = useState(initialPath ?? '');
+  const item = items.find(value => value.path === selected) ?? (initialPath && selected === initialPath
+    ? items.find(value => value.original === initialPath) : items[0]);
   return <div className="console-two-columns"><Card title="待处理冲突">
     {!items.length && <Blank title="暂无待处理冲突" />}
+    {initialPath && !item && <p className="muted" role="status">列表中没有此文件的冲突</p>}
     <ul className="console-list">{items.map(value => <li key={value.path}><button className="console-list-button" aria-current={item?.path === value.path ? 'true' : undefined}
       onClick={() => setSelected(value.path)}>{value.original}</button></li>)}</ul>
   </Card>{item && <ConflictDetail key={item.path} space={space} item={item} refresh={refresh} />}</div>;
 }
 
-export function RecoveryPage({ ws, target }: { ws: Workspace; target: string | null }) {
+export function RecoveryPage({ ws, target, initialView, initialPath }: {
+  ws: Workspace; target: string | null; initialView?: 'conflicts' | 'versions'; initialPath?: string;
+}) {
   const [chosen, setChosen] = useState(target);
   const spaces = ws.snapshot?.spaces ?? [];
   const space = spaces.find(item => item.id === chosen)?.id ?? spaces[0]?.id;
+  const path = space === target ? initialPath : undefined;
   const records = useConsoleQuery<Repository>(space ? consoleURL('versions', { space }) : null);
   const [policy, setPolicy] = useState<number>();
   return <section className="console-page">
@@ -104,9 +110,9 @@ export function RecoveryPage({ ws, target }: { ws: Workspace; target: string | n
     <ResultNotice error={records.error} pending={!!space && !records.value} />
     {records.value?.engineError && <p className="muted" role="status">当前无法读取 Syncthing 同步归档。</p>}
     {!space && <Card title="同步空间"><Blank title="暂无可查询空间" /></Card>}
-    {space && records.value && <Tabs key={space} label="恢复管理分类" initial={target ? 'versions' : 'conflicts'} items={[
-      { id: 'conflicts', label: '待处理冲突', content: <Conflicts space={space} items={records.value.conflicts} refresh={records.refresh} /> },
-      { id: 'versions', label: '历史版本', content: <Versions space={space} items={records.value.versions} refresh={records.refresh} /> },
+    {space && records.value && <Tabs key={space} label="恢复管理分类" initial={initialView ?? (target ? 'versions' : 'conflicts')} items={[
+      { id: 'conflicts', label: '待处理冲突', content: <Conflicts space={space} items={records.value.conflicts} refresh={records.refresh} initialPath={path} /> },
+      { id: 'versions', label: '历史版本', content: <Versions space={space} items={records.value.versions} refresh={records.refresh} initialPath={path} /> },
     ]} />}
     {space && policy !== undefined && <VerifyDialog title="设置同步版本保留" close={() => setPolicy(undefined)} run={async () => {
       if (!Number.isInteger(policy) || policy < 0 || policy > 1000) throw new Error('请输入 0 到 1000 之间的整数。');

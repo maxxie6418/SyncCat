@@ -52,7 +52,11 @@ type Service struct {
 }
 
 func New(root string, disabled bool) *Service {
-	return &Service{disk: store{root: filepath.Join(root, "network-observation")}, view: Status{Disabled: disabled, Paths: []Path{}}}
+	limits := make(map[string]RetentionLimit, len(retentionByMode))
+	for mode, limit := range retentionByMode {
+		limits[mode] = RetentionLimit{Days: int(limit.age.Hours()) / 24, Bytes: limit.bytes}
+	}
+	return &Service{disk: store{root: filepath.Join(root, "network-observation")}, view: Status{Disabled: disabled, Paths: []Path{}, Retention: limits}}
 }
 
 func (s *Service) Status(now time.Time) Status {
@@ -97,6 +101,7 @@ func (s *Service) finish(now time.Time, reason string) {
 	if session := s.view.Session; session != nil {
 		s.enqueue(Record{At: now.UnixMilli(), Kind: "diagnostic_ended", Device: session.Device, Reason: reason})
 		s.view.Session = nil
+		s.view.LastEnd = &SessionEnd{At: now.UnixMilli(), Reason: reason}
 	}
 }
 
@@ -298,7 +303,11 @@ func (s *Service) persist(now time.Time, regular, deep []Record) {
 }
 
 func (s *Service) Query(query Query) (Page, error) {
-	return s.disk.query(query, time.Now())
+	page, err := s.disk.query(query, time.Now())
+	s.mu.Lock()
+	page.WriteGap = s.view.WriteGap
+	s.mu.Unlock()
+	return page, err
 }
 
 func (s *Service) Close() {

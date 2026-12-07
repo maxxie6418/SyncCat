@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"os"
 	"path/filepath"
 	"time"
 
@@ -26,7 +27,6 @@ type Console struct {
 	Observation  *observe.Service
 	Activity     *Activity
 	Backups      *Backups
-	Spaces       string
 	State        string
 	Gate         chan struct{}
 }
@@ -42,6 +42,10 @@ func (a *webAdmin) consoleHandler(c *Console) http.Handler {
 	mux.HandleFunc("GET /api/console/files", c.listFiles)
 	mux.HandleFunc("GET /api/console/files/access", c.fileAccess)
 	mux.HandleFunc("POST /api/console/files/access", a.requireVerification(c.fileAccess))
+	mux.HandleFunc("GET /api/console/space/ignores", c.spaceIgnores)
+	mux.HandleFunc("POST /api/console/space/ignores", a.requireVerification(c.spaceIgnores))
+	mux.HandleFunc("GET /api/console/space/version-settings", c.spaceVersionSettings)
+	mux.HandleFunc("POST /api/console/space/version-settings", a.requireVerification(c.spaceVersionSettings))
 	mux.HandleFunc("GET /api/console/file", c.getFile)
 	mux.HandleFunc("PUT /api/console/file", a.requireVerification(c.putFile))
 	mux.HandleFunc("GET /api/console/versions", c.listVersions)
@@ -50,6 +54,8 @@ func (a *webAdmin) consoleHandler(c *Console) http.Handler {
 	mux.HandleFunc("POST /api/console/versions/policy", a.requireVerification(c.versionsPolicy))
 	mux.HandleFunc("POST /api/console/conflict", a.requireVerification(c.resolveConflict))
 	mux.HandleFunc("GET /api/console/activity", c.activityList)
+	mux.HandleFunc("GET /api/console/activity/conflicts", c.conflictNotices)
+	mux.HandleFunc("GET /api/console/activity/queue", c.activityQueue)
 	mux.HandleFunc("GET /api/console/activity/signins", c.signinList)
 	mux.HandleFunc("GET /api/console/backups", c.backupsList)
 	mux.HandleFunc("POST /api/console/backups", a.requireVerification(c.backupsSave))
@@ -205,6 +211,7 @@ func (c *Console) decorate(ctx context.Context, snapshot syncthing.Snapshot) syn
 	connectivity.Decorate(&snapshot, c.Tailnet)
 	c.Activity.FillDeviceDetails(ctx, snapshot.Devices)
 	snapshot.ActivityAvailable = c.Activity != nil
+	snapshot.ActivityRetention = c.Activity.Retention()
 	if c.Observation != nil {
 		status := c.Observation.Status(time.Now())
 		snapshot.Observation = &status
@@ -215,6 +222,58 @@ func (c *Console) decorate(ctx context.Context, snapshot syncthing.Snapshot) syn
 
 func (c *Console) workspace(w http.ResponseWriter, r *http.Request) {
 	c.withManager(w, r, func(ctx context.Context) { writeJSON(w, http.StatusOK, c.snapshot(ctx)) })
+}
+
+func (c *Console) spaceIgnores(w http.ResponseWriter, r *http.Request) {
+	var input syncthing.Request
+	if r.Method == http.MethodPost {
+		if !readJSON(w, r, &input) {
+			return
+		}
+		if input.Ignore == nil {
+			consoleError(w, http.StatusBadRequest, errors.New("请提供忽略规则。"))
+			return
+		}
+	}
+	c.withSpace(w, r, func(ctx context.Context, space string, _ *os.Root) {
+		mode, err := c.accessMode(ctx, space)
+		if r.Method == http.MethodPost && (mode != "write" || err != nil) {
+			consoleError(w, http.StatusForbidden, errors.New("此空间未开放网页写入。"))
+			return
+		}
+		result, err := c.Manager.Action(ctx, syncthing.Request{Action: "space_ignores", ID: space, Ignore: input.Ignore, Previous: input.Previous})
+		if err != nil {
+			consoleError(w, http.StatusBadRequest, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, result)
+	})
+}
+
+func (c *Console) spaceVersionSettings(w http.ResponseWriter, r *http.Request) {
+	var update *syncthing.VersionSettings
+	if r.Method == http.MethodPost {
+		var input struct{ Count, Days *int }
+		if !readJSON(w, r, &input) {
+			return
+		}
+		if input.Count == nil || input.Days == nil {
+			consoleError(w, http.StatusBadRequest, errors.New("请提供版本数量和保留天数。"))
+			return
+		}
+		update = &syncthing.VersionSettings{Count: *input.Count, Days: *input.Days}
+	}
+	c.withSpace(w, r, func(ctx context.Context, space string, _ *os.Root) {
+		if update != nil && !c.mayWrite(ctx, w, space) {
+			return
+		}
+		result, err := c.Manager.Action(ctx, syncthing.Request{Action: "space_version_settings", ID: space, VersionSettings: update})
+		if err != nil {
+			consoleError(w, http.StatusBadRequest, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, result)
+	})
 }
 
 func (c *Console) linkInvite(w http.ResponseWriter, r *http.Request) {
@@ -240,6 +299,7 @@ func (c *Console) workspaceAction(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		syncthing.Request
 		Directory string `json:"directory"`
+		Storage   string `json:"storage"`
 	}
 	if !readJSON(w, r, &input) {
 		return
@@ -251,7 +311,7 @@ func (c *Console) workspaceAction(w http.ResponseWriter, r *http.Request) {
 	c.withManager(w, r, func(ctx context.Context) {
 		switch input.Action {
 		case "add_space", "accept_space":
-			path, err := syncthing.PrepareServiceDirectory(c.Spaces, input.Directory)
+			path, err := c.Manager.PrepareServiceSpace(input.Storage, input.Directory)
 			if err != nil {
 				consoleError(w, http.StatusBadRequest, err)
 				return
@@ -277,7 +337,7 @@ func (c *Console) workspaceAction(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusOK, c.snapshot(ctx))
 			return
 		case "open_pairing", "close_pairing", "add_device", "confirm_device", "rename_device", "remove_device", "set_device_paused",
-			"share_space", "stop_sharing", "reject_space", "set_space_mode", "set_paused", "set_transfer_paused", "rename_space", "scan", "remove_space", "restart_engine":
+			"share_space", "stop_sharing", "reject_space", "set_space_mode", "set_scan_options", "set_paused", "set_transfer_paused", "rename_space", "scan", "remove_space", "restart_engine":
 		default:
 			consoleError(w, http.StatusBadRequest, errors.New("该操作在 Web 管理端不可用。"))
 			return
@@ -311,6 +371,9 @@ func (c *Console) observationQuery(w http.ResponseWriter, r *http.Request) {
 		consoleError(w, http.StatusServiceUnavailable, errors.New("诊断记录当前不可用。"))
 		return
 	}
+	if query.Export {
+		query.Cursor = nil
+	}
 	page, err := c.Observation.Query(query.Query)
 	if err != nil {
 		consoleError(w, http.StatusBadRequest, errors.New("无法查询此时间范围的诊断记录。"))
@@ -323,20 +386,45 @@ func (c *Console) observationQuery(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/x-ndjson")
 	w.Header().Set("Content-Disposition", "attachment; filename=synccat-diagnostics.jsonl")
 	encoder := json.NewEncoder(w)
+	app, engine := c.Manager.ComponentVersions()
+	versions := map[string]string{"synccat": app, "syncthing": engine}
+	if connectivity.Version != "" {
+		versions["tsnet"] = connectivity.Version
+	}
+	now := time.Now()
+	if err := encoder.Encode(map[string]any{
+		"kind": "metadata", "formatVersion": 1, "at": now.UnixMilli(),
+		"from": query.From, "to": query.To, "versions": versions,
+	}); err != nil {
+		return
+	}
+	gap := false
 	for {
 		for _, record := range page.Records {
 			if err := encoder.Encode(record); err != nil {
 				return
 			}
 		}
-		if page.Next == nil || r.Context().Err() != nil {
+		gap = gap || page.Gap || page.WriteGap
+		if r.Context().Err() != nil {
 			return
+		}
+		if page.Next == nil {
+			break
+		}
+		if query.Cursor != nil && *query.Cursor == *page.Next {
+			gap = true
+			break
 		}
 		query.Cursor = page.Next
 		page, err = c.Observation.Query(query.Query)
 		if err != nil {
-			return
+			gap = true
+			break
 		}
+	}
+	if gap {
+		_ = encoder.Encode(map[string]string{"kind": "export_warning", "reason": "history_gap"})
 	}
 }
 

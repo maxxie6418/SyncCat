@@ -1,16 +1,21 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Modal } from './Modal';
 import { displayTime, formatBytes, spaceStatus } from './model';
-import type { Space } from './model';
+import type { Space, SpaceStorage } from './model';
 import { Badge, Blank, Card, DisabledAction, Icon, Placeholder, Tip } from './ui';
 import type { Workspace } from './useWorkspace';
 import { SpaceInvitations, SpaceSharing } from './SpaceSharing';
+import { SpaceStorageSelect } from './SpaceStorageSelect';
 import { SyncModeSettings } from './SyncModeSettings';
+import { desktop } from './runtime';
+import type { VersionSettings } from './runtime';
+import { api } from './web/requests';
+import { consoleURL, ResultNotice, useResourceQuery, VerifyDialog } from './web/consoleState';
 import './spaces.css';
 
 type Props = { ws: Workspace; selectedId: string | null; onSelect: (id: string | null) => void; focusInvitations?: boolean; startCreating?: boolean; openBrowser: (id: string) => void; openActivity: (id: string) => void };
-type Change = { kind: 'rename' | 'remove'; space: Space };
+type Change = { kind: 'rename' | 'remove' | 'pause' | 'scan' | 'ignore' | 'versions'; space: Space };
 
 function indexedSize(space: Space) {
   return [
@@ -24,18 +29,19 @@ function ChangeDialog({ change, ws, dismiss }: { change: Change; ws: Workspace; 
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const removing = change.kind === 'remove';
+  const pausing = change.kind === 'pause';
+  const renaming = change.kind === 'rename';
   const ready = ws.snapshot?.engineState === 'ready';
   const live = ws.snapshot?.spaces.find(item => item.id === change.space.id);
-  const changed = ready && (!live || live.path !== change.space.path || live.label !== change.space.label);
+  const changed = ready && (!live || live.path !== change.space.path || live.label !== change.space.label || (pausing && live.paused));
   const nameValue = name.trim();
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (!ready || changed || submitting || (!removing && !nameValue)) return;
+    if (!ready || changed || submitting || (renaming && !nameValue)) return;
     setError('');
     setSubmitting(true);
-    const result = removing
-      ? await ws.remove(change.space.id)
-      : await ws.rename(change.space.id, nameValue);
+    const result = removing ? await ws.remove(change.space.id)
+      : pausing ? await ws.togglePause(change.space) : await ws.rename(change.space.id, nameValue);
     if (result.ok) {
       dismiss();
     } else {
@@ -44,11 +50,11 @@ function ChangeDialog({ change, ws, dismiss }: { change: Change; ws: Workspace; 
     }
   }
 
-  return <Modal title={removing ? '解除同步空间' : '重命名空间'} busy={submitting} onCancel={dismiss} onSubmit={submit} actions={<>
-    <button type="button" className="btn" autoFocus={removing} disabled={submitting} onClick={dismiss}>取消</button>
+  return <Modal title={removing ? '解除同步空间' : pausing ? '暂停此空间' : '重命名空间'} busy={submitting} onCancel={dismiss} onSubmit={submit} actions={<>
+    <button type="button" className="btn" data-dialog-focus={renaming ? undefined : ''} disabled={submitting} onClick={dismiss}>取消</button>
     <button className={removing ? 'btn confirm-danger' : 'btn primary'} type="submit"
-      disabled={!ready || changed || !!ws.pending || submitting || (!removing && (!nameValue || nameValue === change.space.label))}>
-      {submitting ? '正在提交…' : removing ? '确认解除同步' : '保存名称'}
+      disabled={!ready || changed || !!ws.pending || submitting || (renaming && (!nameValue || nameValue === change.space.label))}>
+      {submitting ? '正在提交…' : removing ? '确认解除同步' : pausing ? '暂停同步' : '保存名称'}
     </button>
   </>}>
     {removing ? <>
@@ -57,10 +63,10 @@ function ChangeDialog({ change, ws, dismiss }: { change: Change; ws: Workspace; 
         <p>解除后，本机将停止同步此目录。目录及其中的原始文件会保留在本地。</p>
       </div>
       <div className="sp-confirm-path"><small>本地目录</small><code>{change.space.path}</code></div>
-    </> : <>
+    </> : pausing ? <p>「{change.space.label || change.space.id}」将停止同步，恢复后继续。</p> : <>
       <label className="app-modal-field">
         空间名称
-        <input autoFocus value={name} onChange={e => setName(e.currentTarget.value)} disabled={submitting} required />
+        <input data-dialog-focus value={name} onChange={e => setName(e.currentTarget.value)} disabled={submitting} required />
       </label>
       <small>仅更改空间显示名称，本地目录路径保持不变。</small>
     </>}
@@ -69,6 +75,77 @@ function ChangeDialog({ change, ws, dismiss }: { change: Change; ws: Workspace; 
     {!ready && <div className="sp-reconnect"><small>需要读取最新空间配置才能继续。</small>
       <button type="button" className="text-btn" disabled={!!ws.pending} onClick={() => void ws.refresh()}>刷新状态</button></div>}
   </Modal>;
+}
+
+function ScanSettings({ space, ws, dismiss }: { space: Space; ws: Workspace; dismiss: () => void }) {
+  const [watcher, setWatcher] = useState(space.fsWatcherEnabled ?? false);
+  const [interval, setInterval] = useState(String(space.rescanIntervalS ?? ''));
+  const [error, setError] = useState('');
+  const current = ws.snapshot?.spaces.find(item => item.id === space.id);
+  const changed = !current || current.fsWatcherEnabled !== space.fsWatcherEnabled || current.rescanIntervalS !== space.rescanIntervalS;
+  const pending = Boolean(ws.pending);
+  const value = Number(interval);
+  const valid = interval !== '' && Number.isInteger(value) && value >= 0 && value <= 31536000;
+  return <Modal title="文件监听与扫描" busy={pending} onCancel={dismiss} onSubmit={event => {
+    event.preventDefault();
+    if (!valid || changed || pending) return;
+    setError('');
+    void ws.setScanOptions(space.id, watcher, value).then(result => result.ok ? dismiss() : setError(result.error));
+  }} actions={<>
+    <button type="button" className="btn" disabled={pending} onClick={dismiss}>取消</button>
+    <button type="submit" className="btn primary" disabled={!valid || changed || pending}>保存</button>
+  </>}>
+    <label><input type="checkbox" checked={watcher} disabled={pending} onChange={event => setWatcher(event.target.checked)} /> 监听文件变化</label>
+    <label className="app-modal-field">定期扫描间隔（秒）<input data-dialog-focus type="number" required min={0} max={31536000} step={1}
+      value={interval} disabled={pending} onChange={event => setInterval(event.target.value)} /></label>
+    <small>设为 0 关闭定期扫描，仍可手动扫描。{!watcher && value === 0 ? '当前也关闭了文件监听。' : ''}</small>
+    {changed && <p role="alert" className="app-modal-problem">扫描设置已变更，请重新打开。</p>}
+    {error && <p role="alert" className="app-modal-problem">{error}</p>}
+  </Modal>;
+}
+
+function IgnoreSettings({ space, web, dismiss }: { space: Space; web: boolean; dismiss: () => void }) {
+  const url = consoleURL('space/ignores', { space: space.id });
+  const read = useCallback((signal: AbortSignal) => web ? api<string[]>(url, undefined, signal) : desktop.spaceIgnores(space.id), [space.id, url, web]);
+  const current = useResourceQuery(read);
+  const [draft, setDraft] = useState<string>();
+  const save = async () => {
+    if (!current.value) throw new Error('请等待读取现有规则后再保存。');
+    if (draft === undefined) return;
+    const rules = draft === '' ? [] : draft.split('\n');
+    if (web) await api<string[]>(url, { previousIgnore: current.value, ignore: rules });
+    else await desktop.spaceIgnores(space.id, current.value, rules);
+  };
+  return <VerifyDialog title="编辑忽略规则" verify={web} close={dismiss} run={save}>
+    <label className="app-modal-field">每行一条规则<textarea aria-label="忽略规则" className="file-editor" maxLength={65536}
+      value={draft ?? current.value?.join('\n') ?? ''} disabled={!current.value} onChange={event => setDraft(event.target.value)} /></label>
+    <small>内置目录标记由应用维护。可在本机目录管理 #include 和 #escape 指令。</small>
+    <ResultNotice pending={!current.value} error={current.error} />
+  </VerifyDialog>;
+}
+
+function RetentionSettings({ space, web, dismiss }: { space: Space; web: boolean; dismiss: () => void }) {
+  const url = consoleURL('space/version-settings', { space: space.id });
+  const read = useCallback((signal: AbortSignal) => web ? api<VersionSettings>(url, undefined, signal) : desktop.spaceVersionSettings(space.id), [space.id, url, web]);
+  const current = useResourceQuery(read);
+  const [count, setCount] = useState<string>();
+  const [days, setDays] = useState<string>();
+  const maxCount = count ?? (current.value ? String(current.value.count) : '');
+  const maxDays = days ?? (current.value ? String(current.value.days) : '');
+  return <VerifyDialog title="同步版本保留" verify={web} close={dismiss} run={async () => {
+    if (!current.value?.editable || maxCount === '' || maxDays === '') throw new Error('请先核对现有策略并输入版本数量及天数。');
+    const settings = { count: Number(maxCount), days: Number(maxDays) };
+    if (web) await api<VersionSettings>(url, settings);
+    else await desktop.spaceVersionSettings(space.id, settings);
+  }}>
+    <label className="app-modal-field">每个文件最多保留的版本数<input type="number" min={0} max={1000} step={1} required
+      value={maxCount} disabled={!current.value?.editable} onChange={event => setCount(event.target.value)} /></label>
+    <label className="app-modal-field">版本保留天数<input type="number" min={0} max={36500} step={1} required
+      value={maxDays} disabled={!current.value?.editable} onChange={event => setDays(event.target.value)} /></label>
+    <small>数量设为 0 时停用，同时将天数设为 0。保留天数设为 0 时，仅按数量保留。缩短保留期限可能清理已有的引擎归档。</small>
+    {current.value && !current.value.editable && <p role="status" className="muted">当前使用自定义版本策略。</p>}
+    <ResultNotice pending={!current.value} error={current.error} />
+  </VerifyDialog>;
 }
 
 function Details({ space, ws, change, openBrowser, openActivity }: { space: Space; ws: Workspace; change: (value: Change) => void; openBrowser: (id: string) => void; openActivity: (id: string) => void }) {
@@ -81,7 +158,8 @@ function Details({ space, ws, change, openBrowser, openActivity }: { space: Spac
         <button className="btn sp-square" title="扫描此空间" aria-label="扫描此空间" disabled={disabled || space.paused} onClick={() => void ws.scan(space.id)}><Icon name="refresh" /></button>
         <button className="btn sp-square" title={ws.web ? '浏览空间' : '打开目录'} aria-label={ws.web ? '浏览空间' : '打开目录'} disabled={disabled}
           onClick={() => ws.web ? openBrowser(space.id) : void ws.open(space.id)}><Icon name="folder" /></button>
-        <button className="btn sp-square" title={space.paused ? '恢复同步' : '暂停同步'} aria-label={space.paused ? '恢复同步' : '暂停同步'} disabled={disabled} onClick={() => void ws.togglePause(space)}><Icon name={space.paused ? 'play' : 'pause'} /></button>
+        <button className="btn sp-square" title={space.paused ? '恢复同步' : '暂停同步'} aria-label={space.paused ? '恢复同步' : '暂停同步'}
+          disabled={disabled} onClick={() => space.paused ? void ws.togglePause(space) : change({ kind: 'pause', space })}><Icon name={space.paused ? 'play' : 'pause'} /></button>
       </div>
     </header>
     <Card title="空间详情">
@@ -102,6 +180,14 @@ function Details({ space, ws, change, openBrowser, openActivity }: { space: Spac
         <div><div><strong>空间名称</strong><small>{space.label || space.id}</small></div>
           <button className="btn" disabled={disabled} onClick={() => change({ kind: 'rename', space })}>重命名</button></div>
         <SyncModeSettings key={space.id} space={space} ws={ws} />
+        <div><div><strong>文件监听与扫描</strong><small>{space.fsWatcherEnabled == null || space.rescanIntervalS == null
+          ? '等待读取设置' : `监听${space.fsWatcherEnabled ? '开启' : '关闭'} · 定期扫描${space.rescanIntervalS ? `每 ${space.rescanIntervalS} 秒` : '关闭'}`}</small></div>
+          <button className="btn" disabled={disabled || space.fsWatcherEnabled == null || space.rescanIntervalS == null}
+            onClick={() => change({ kind: 'scan', space })}>编辑扫描设置</button></div>
+        <div><div><strong>忽略规则</strong><small>.stignore</small></div>
+          <button className="btn" disabled={disabled} onClick={() => change({ kind: 'ignore', space })}>编辑忽略规则</button></div>
+        <div><div><strong>同步版本保留</strong><small>设置引擎归档的数量和保留天数</small></div>
+          <button className="btn" disabled={disabled} onClick={() => change({ kind: 'versions', space })}>编辑保留策略</button></div>
         <div><div><strong>解除同步</strong><small>移除本机空间配置并保留本地文件。</small></div>
           <button className="btn danger" disabled={disabled} onClick={() => change({ kind: 'remove', space })}>解除同步</button></div>
       </div>
@@ -115,6 +201,8 @@ export function SpacesView({ ws, selectedId, onSelect, focusInvitations, startCr
   const [change, setChange] = useState<Change | null>(null);
   const [creating, setCreating] = useState(Boolean(startCreating));
   const [directory, setDirectory] = useState('');
+  const [label, setLabel] = useState('');
+  const [storage, setStorage] = useState<SpaceStorage>('default');
   const [creationError, setCreationError] = useState('');
   const ready = ws.snapshot?.engineState === 'ready';
   const spaces = ready ? ws.snapshot!.spaces : [];
@@ -134,10 +222,12 @@ export function SpacesView({ ws, selectedId, onSelect, focusInvitations, startCr
 
   async function addSpace() {
     setCreationError('');
-    const result = await ws.add(ws.web ? directory : undefined);
+    const result = await ws.add(ws.web ? directory : undefined, storage, label.trim());
     if (!result.ok) { setCreationError(result.error); return; }
     setCreating(false);
     setDirectory('');
+    setLabel('');
+    setStorage('default');
     setQuery('');
     const { spaceId } = result.snapshot;
     if (selected?.id === spaceId) selectedEntry.current?.scrollIntoView({ block: 'nearest' });
@@ -188,16 +278,23 @@ export function SpacesView({ ws, selectedId, onSelect, focusInvitations, startCr
         if (ready && !inactive) void addSpace();
       }} actions={<>
         <button type="button" className="btn" disabled={Boolean(ws.pending)} onClick={() => setCreating(false)}>取消</button>
-        <button type="submit" autoFocus={!ws.web} className="btn primary" disabled={!ready || inactive || ws.web && !directory}> {ws.web ? '创建空间' : '选择目录并创建'}</button>
+        <button type="submit" className="btn primary" disabled={!ready || inactive || ws.web && !directory}> {ws.web ? '创建空间' : '选择目录并创建'}</button>
       </>}>
-      {ws.web ? <label className="app-modal-field">服务器目录名<input autoFocus required maxLength={120} value={directory} onChange={event => setDirectory(event.target.value)} /></label> : <>
-        <label className="app-modal-field">空间名称<input placeholder="使用所选目录的名称" disabled /></label>
+      <label className="app-modal-field">空间名称<input autoFocus={!ws.web} placeholder="留空使用目录名称" maxLength={120}
+        value={label} disabled={inactive} onChange={event => setLabel(event.target.value)} /></label>
+      {ws.web ? <>
+        <SpaceStorageSelect value={storage} onChange={setStorage} available={ws.snapshot?.nasStorage} disabled={Boolean(ws.pending)} />
+        <label className="app-modal-field">服务器目录名<input autoFocus required maxLength={120} value={directory} onChange={event => setDirectory(event.target.value)} /></label>
+      </> : <>
         <label className="app-modal-field">本机目录<input placeholder="通过目录选择器指定" disabled /></label>
       </>}
       <label className="app-modal-field">同步模式<select disabled><option>双向同步</option></select></label>
       <small>创建后可在基础设置中重命名或修改同步模式。</small>
       {creationError && <p role="alert" className="app-modal-problem">{creationError}</p>}
     </Modal>}
-    {change && <ChangeDialog change={change} ws={ws} dismiss={() => setChange(null)} />}
+    {change?.kind === 'scan' ? <ScanSettings space={change.space} ws={ws} dismiss={() => setChange(null)} />
+      : change?.kind === 'ignore' ? <IgnoreSettings space={change.space} web={ws.web} dismiss={() => setChange(null)} />
+      : change?.kind === 'versions' ? <RetentionSettings space={change.space} web={ws.web} dismiss={() => setChange(null)} />
+      : change && <ChangeDialog change={change} ws={ws} dismiss={() => setChange(null)} />}
   </div>;
 }

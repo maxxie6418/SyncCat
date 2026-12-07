@@ -9,6 +9,8 @@ export interface Space {
   localFiles?: number;
   localBytes?: number;
   peers?: PeerProgress[];
+  fsWatcherEnabled?: boolean;
+  rescanIntervalS?: number;
 }
 
 export type SyncMode = 'sendreceive' | 'sendonly' | 'receiveonly';
@@ -52,9 +54,30 @@ export interface ExitObservation {
   exit: 'unknown' | 'explicit-proxy' | 'loopback';
 }
 
+export const exitObservationLabels = { unknown: '出口未知', 'explicit-proxy': '已连接显式代理', loopback: '本机环回' };
+
+export function observedTailnetTransport(deviceId: string, observation?: ObservationStatus) {
+  if (observation?.gap) return undefined;
+  const paths = new Set(observation?.paths.filter(link => link.deviceId === deviceId && link.channel === 'tailnet').map(link => link.path));
+  const [path] = paths;
+  return paths.size === 1 && (path === 'direct' || path === 'peer-relay' || path === 'derp') ? path : undefined;
+}
+
+export function isCurrentExitObservation(record: ExitObservation | undefined, device: Device, observation?: ObservationStatus): record is ExitObservation {
+  const primary = device.connections?.[0];
+  if (record?.channel === 'tailnet' && (observation?.at ?? 0) > Date.parse(record.observedAt)) {
+    const expected = observedTailnetTransport(device.id, observation);
+    if (expected && expected !== record.tailnetTransport) return false;
+  }
+  return !!record && device.connected === true && (record.channel || undefined) === device.path &&
+    (!primary || record.connectionStarted === primary.startedAt) &&
+    (record.channel === 'tailnet' || record.target === (device.address ?? ''));
+}
+
 export interface PendingDevice {
   id: string;
   name: string;
+  receivedAt?: string;
 }
 
 export interface Invitation {
@@ -62,6 +85,7 @@ export interface Invitation {
   deviceId: string;
   label: string;
   encrypted?: boolean;
+  receivedAt?: string;
 }
 
 export interface PeerProgress {
@@ -73,6 +97,8 @@ export interface PeerProgress {
   stale?: boolean;
 }
 
+export type SpaceStorage = 'default' | 'nas';
+
 export interface Snapshot {
   appVersion: string;
   expectedEngineVersion: string;
@@ -80,6 +106,8 @@ export interface Snapshot {
   engineState: 'starting' | 'ready' | 'unavailable';
   deviceId: string;
   deviceName?: string;
+  localInterfaces?: { name: string; addresses: string[] }[];
+  dataPorts?: string[];
   engineStartedAt?: string;
   engineMemoryBytes?: number;
   engineUsage?: ObservationUsage;
@@ -88,6 +116,7 @@ export interface Snapshot {
   observedAt: string;
   error: string;
   spaces: Space[];
+  nasStorage?: boolean;
   transferPaused?: boolean;
   devices?: Device[] | null;
   pendingDevices?: PendingDevice[] | null;
@@ -96,7 +125,12 @@ export interface Snapshot {
   observation?: ObservationStatus;
   tailnetVersion?: string;
   activityAvailable?: boolean;
+  activityRetention?: RetentionLimit;
+  configDirectory?: string;
+  dataDirectory?: string;
 }
+
+export interface RetentionLimit { days: number; bytes: number }
 
 export interface ObservationPath {
   deviceId: string;
@@ -111,6 +145,8 @@ export interface ObservationStatus {
   writeGap: boolean;
   disabled: boolean;
   session?: { deviceId: string; startedAt: number; expiresAt: number };
+  lastEnd?: { at: number; reason: string };
+  retention?: Record<'regular' | 'diagnostic', RetentionLimit>;
 }
 
 export interface ObservationUsage {

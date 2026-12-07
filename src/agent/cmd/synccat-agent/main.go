@@ -48,8 +48,16 @@ func execute(ctx context.Context, manager *syncthing.Manager, network *tailnet.M
 		return content.LocalFile(ctx, req.File)
 	case "activity_query":
 		return content.Activity.Query(ctx, req.Activity, false)
+	case "activity_conflicts":
+		return content.RecentConflicts(ctx, false)
 	case "activity_export":
 		return content.Activity.Export(ctx, req.Activity, req.Path)
+	case "activity_queue":
+		queue, err := manager.ActivityQueue(ctx, nil)
+		if err == nil {
+			queue.Recent = content.Activity.RecentTransfers(ctx, queue.Spaces)
+		}
+		return queue, err
 	case "tray_state":
 		state, err := manager.TrayState(ctx)
 		if err == nil {
@@ -214,9 +222,14 @@ func run(ctx context.Context, manager *syncthing.Manager, network *tailnet.Manag
 						decorate := func(snapshot *syncthing.Snapshot) {
 							view := observation.Status(time.Now())
 							snapshot.Observation = &view
+							if snapshot.State == "ready" {
+								snapshot.EngineUsage = observe.ProcessUsage(manager.CaptureObservation().EnginePID)
+							}
 							connectivity.Decorate(snapshot, network)
 							content.Activity.FillDeviceDetails(ctx, snapshot.Devices)
 							snapshot.ActivityAvailable = content.Activity != nil
+							snapshot.ActivityRetention = content.Activity.Retention()
+							snapshot.ConfigDirectory, snapshot.DataDirectory = manager.LocalDirectories()
 						}
 						switch snapshot := value.(type) {
 						case syncthing.Snapshot:

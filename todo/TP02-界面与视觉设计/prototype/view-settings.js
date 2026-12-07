@@ -182,7 +182,7 @@
           <option value="normal"${updateSample === 'normal' ? ' selected' : ''}>校验通过样例</option>
           <option value="failure"${updateSample === 'failure' ? ' selected' : ''}>校验失败样例</option>
         </select>
-      </div><button type="button" class="btn btn-sm" data-settings-developer>打开开发者工具</button>`;
+      </div><button type="button" class="btn btn-sm" data-settings-developer>打开网络诊断</button>`;
       if (focusKey) update.querySelector(focusKey)?.focus({ preventScroll: true });
     }
 

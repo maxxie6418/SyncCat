@@ -1,13 +1,34 @@
 import { useEffect, useState } from 'react';
 import { formatBytes } from './model';
-import type { Snapshot } from './model';
+import type { Device, Snapshot } from './model';
 import { Card } from './ui';
 
 interface Counter { received: number; sent: number }
-interface PeerCounter extends Counter { connections: string }
-interface Sample extends Counter { engine: string; time: number; peers: Record<string, PeerCounter>; cpuMillis?: number; memory?: number }
+interface PeerCounter extends Counter { connections: string; links: Record<string, Counter> }
+interface Sample extends Counter {
+  engine: string; time: number; peers: Record<string, PeerCounter>; cpuMillis?: number; memory?: number;
+  readBytes?: number; writtenBytes?: number;
+}
 interface Rate { time: number; incoming: number; outgoing: number }
 const memoryScaleBytes = 256_000_000;
+
+type DeviceLink = NonNullable<Device['connections']>[number];
+
+function linkKey(link: DeviceLink) {
+  return `${link.path ?? ''}/${link.startedAt}`;
+}
+
+function linkCounters(connections: DeviceLink[]) {
+  const counts = new Map<string, number>();
+  for (const link of connections) {
+    const key = linkKey(link);
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return Object.fromEntries(connections.flatMap(link => {
+    const key = linkKey(link);
+    return counts.get(key) === 1 ? [[key, { received: link.inBytesTotal, sent: link.outBytesTotal }]] : [];
+  }));
+}
 
 export function useTrafficHistory(snapshot: Snapshot | null, residentMemory?: number) {
   const [samples, setSamples] = useState<Sample[]>([]);
@@ -21,13 +42,14 @@ export function useTrafficHistory(snapshot: Snapshot | null, residentMemory?: nu
       const connections = device.connections;
       return device.connected && connections?.length && connections.every(link => link.startedAt) ? [[device.id, {
         connections: JSON.stringify(connections.map(link => [link.path, link.startedAt]).sort()),
+        links: linkCounters(connections),
         received: connections.reduce((total, link) => total + link.inBytesTotal, 0),
         sent: connections.reduce((total, link) => total + link.outBytesTotal, 0),
       }]] : [];
     }) ?? []);
     const sample = { engine: `${snapshot.deviceId}/${snapshot.engineStartedAt ?? ''}`, time: Date.parse(traffic.at),
       received: traffic.inBytesTotal, sent: traffic.outBytesTotal, peers, cpuMillis: snapshot.engineUsage?.cpuMillis,
-      memory: residentMemory };
+      memory: residentMemory, readBytes: snapshot.engineUsage?.readBytes, writtenBytes: snapshot.engineUsage?.writtenBytes };
     if (!Number.isFinite(sample.time)) return;
     setSamples(previous => {
       const last = previous.at(-1);
@@ -37,6 +59,33 @@ export function useTrafficHistory(snapshot: Snapshot | null, residentMemory?: nu
     });
   }, [snapshot, residentMemory]);
   return samples;
+}
+
+export function resourceRates(snapshot: Snapshot | null, samples: Sample[]) {
+  const at = snapshot?.traffic ? Date.parse(snapshot.traffic.at) : undefined;
+  const previous = samples.at(-2);
+  const latest = samples.at(-1);
+  if (!previous || !latest || snapshot?.engineState !== 'ready' || latest.time !== at ||
+    latest.time <= previous.time || latest.time - previous.time > 15_000) return {};
+  const seconds = (latest.time - previous.time) / 1000;
+  const delta = (before?: number, current?: number) =>
+    before == null || current == null || current < before ? undefined : (current - before) / seconds;
+  const cpu = delta(previous.cpuMillis, latest.cpuMillis);
+  return { cpu: cpu == null ? undefined : cpu / 10,
+    read: delta(previous.readBytes, latest.readBytes), write: delta(previous.writtenBytes, latest.writtenBytes) };
+}
+
+export function linkTrafficRate(snapshot: Snapshot | null, samples: Sample[], peerId: string, link: DeviceLink) {
+  const before = samples.at(-2);
+  const current = samples.at(-1);
+  if (!before || !current || !snapshot?.traffic || current.time !== Date.parse(snapshot.traffic.at) ||
+    current.time <= before.time || current.time - before.time > 15_000) return undefined;
+  const key = linkKey(link);
+  const previousLink = before.peers[peerId]?.links[key];
+  const currentLink = current.peers[peerId]?.links[key];
+  if (!previousLink || !currentLink || currentLink.received < previousLink.received || currentLink.sent < previousLink.sent) return undefined;
+  const seconds = (current.time - before.time) / 1000;
+  return { incoming: (currentLink.received - previousLink.received) / seconds, outgoing: (currentLink.sent - previousLink.sent) / seconds };
 }
 
 export function RateChart({ rates, windowMs }: { rates: Rate[]; windowMs?: number }) {
@@ -73,6 +122,10 @@ export function trafficRates(snapshot: Snapshot | null, samples: Sample[], peerI
         continue;
       }
       const seconds = (now.time - before.time) / 1000;
+      if (seconds <= 0 || seconds > 15) {
+        rates.length = 0;
+        continue;
+      }
       rates.push({ time: now.time, incoming: (b.received - a.received) / seconds, outgoing: (b.sent - a.sent) / seconds });
     }
   }

@@ -19,7 +19,13 @@ if [[ -f .env ]]; then
   compose+=(--env-file "$PWD/.env")
 fi
 
-code="$("${compose[@]}" config --environment | sed -n 's/^SYNCCAT_ACTIVATION_CODE=//p')"
+settings="$("${compose[@]}" config --environment | sed -n '/^SYNCCAT_ACTIVATION_CODE=/p; /^SYNCCAT_NAS_SPACE_DIR=/p')"
+code="$(sed -n 's/^SYNCCAT_ACTIVATION_CODE=//p' <<< "$settings")"
+nas_directory="$(sed -n 's/^SYNCCAT_NAS_SPACE_DIR=//p' <<< "$settings")"
+unset settings
+if [[ -n "$nas_directory" ]]; then
+  compose+=(-f "$deploy_dir/compose.nas.yaml")
+fi
 if [[ -z "$code" ]]; then
   if [[ "$compose_file" == */compose.source.yaml ]]; then
     "${compose[@]}" build synccat

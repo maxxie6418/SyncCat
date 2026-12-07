@@ -1,18 +1,23 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { EngineActivity } from './EngineActivity';
 import type { useTrafficHistory } from './EngineActivity';
 import { overviewLayout } from './layout';
-import { engineStatus, engineUptime, formatBytes, isQueuedSpace, spaceStatus } from './model';
+import { displayTime, engineStatus, engineUptime, formatBytes, isQueuedSpace, spaceStatus } from './model';
 import type { Snapshot, Space } from './model';
 import { Badge, Card, Icon, Tip } from './ui';
 import { Topology } from './Topology';
-import { Modal } from './Modal';
 import { usePairing } from './usePairing';
 import type { Workspace } from './useWorkspace';
+import { useFileQueue } from './web/ActivityPage';
+import { consoleURL, useResourceQuery } from './web/consoleState';
+import { api } from './web/requests';
+import { desktop } from './runtime';
 import './overview.css';
 
 type GoToSpace = (id?: string, invites?: boolean) => void;
+type ConflictNotice = { id: number; space: string; path: string; at: number };
+type Conflicts = { items: ConflictNotice[]; partial: boolean };
 
 function Metric({ title, badge, children, detail }: { title: string, badge?: ReactNode, children: ReactNode, detail: ReactNode }) {
   return <section className="card metric">
@@ -35,66 +40,124 @@ function IssueLink({ issues, open }: { issues: Space[], open: GoToSpace }) {
   </details>;
 }
 
-function Tasks({ spaces, open, title, showQueue }: { spaces: Space[] | null, open: GoToSpace, title: string, showQueue: () => void }) {
-  const tasks = spaces?.filter(isQueuedSpace) ?? [];
-  return <Card title={title} action={<button className="text-btn" onClick={showQueue}>查看全部<Icon name="next" /></button>}>
-    {tasks.length ? <div className="overview-tasks">{tasks.map(space => <button className="task-row" key={space.id} onClick={() => open(space.id)}>
-      <span className={`indicator tone-${spaceStatus(space).tone}`} /><strong>{space.label || space.id}</strong><Badge status={spaceStatus(space)} />
-    </button>)}</div> : <div className="activity-empty"><span>{spaces ? '暂无活动任务' : '等待读取任务状态'}</span></div>}
+function Tasks({ spaces, ws, title, showQueue }: { spaces: Space[] | null; ws: Workspace; title: string; showQueue: (space?: string) => void }) {
+  const queue = useFileQueue(ws.web, ws.connected && spaces != null);
+  const filesBySpace = new Map<string, NonNullable<typeof queue.value>['items']>();
+  for (const file of queue.value?.items ?? []) {
+    const files = filesBySpace.get(file.space);
+    if (files) files.push(file);
+    else filesBySpace.set(file.space, [file]);
+  }
+  const tasks = spaces?.filter(space => isQueuedSpace(space) || filesBySpace.has(space.id)) ?? [];
+  return <Card title={title} action={<button className="text-btn" onClick={() => showQueue()}>查看全部<Icon name="next" /></button>}>
+    {tasks.length ? <div className="overview-tasks">{tasks.map(space => {
+      const files = filesBySpace.get(space.id) ?? [];
+      const active = files.filter(file => file.state === 'syncing');
+      const progress = active.length === 1 ? active[0] : undefined;
+      const status = active.length > 0 ? { tone: 'active' as const, label: '传输中' } : spaceStatus(space);
+      return <button className="task-row" key={space.id} onClick={() => showQueue(space.id)}>
+        <span className={`indicator tone-${status.tone}`} /><strong>{space.label || space.id}</strong><Badge status={status} />
+        {files.length > 0 && <small className="muted">{files.length} 项 · {active.length} 项传输中
+          {progress?.done != null && progress.size ? ` · ${Math.floor(progress.done * 100 / progress.size)}%` : ''}
+          {progress?.rate != null ? ` · 约 ${formatBytes(progress.rate)}/s` : ''}</small>}
+      </button>;
+    })}</div> : <div className="activity-empty"><span>{queue.error || (queue.value ? '暂无活动任务' : '等待读取任务状态')}</span></div>}
+    {queue.value?.partial && <small className="muted">部分队列未读取</small>}
   </Card>;
 }
 
-function SpaceTable({ spaces, open, title, emptyText }: { spaces: Space[] | null, open: GoToSpace, title: string, emptyText: string }) {
+function SpaceTable({ spaces, open, title, emptyText, conflicts, showConflict }: { spaces: Space[] | null; open: GoToSpace; title: string;
+  emptyText: string; conflicts?: Conflicts; showConflict: (notice: ConflictNotice) => void;
+}) {
   const bytes = spaces?.every(space => space.localBytes != null)
     ? spaces.reduce((sum, space) => sum + (space.localBytes ?? 0), 0) : undefined;
   return <Card title={title} action={<button className="text-btn" onClick={() => open()}>查看全部<Icon name="next" /></button>}>
     <div className="overview-table-scroll"><table className="overview-table"><thead><tr><th>空间</th><th>本地路径</th><th>设备</th><th>状态</th></tr></thead>
-      <tbody>{spaces?.length ? spaces.map(space => <tr key={space.id}>
+      <tbody>{spaces?.length ? spaces.map(space => {
+        const items = conflicts?.items.filter(item => item.space === space.id) ?? [];
+        return <tr key={space.id}>
         <td><button className="table-link" onClick={() => open(space.id)}>{space.label || space.id}</button></td>
         <td className="mono muted" title={space.path}>{space.path}</td>
         <td className="mono muted">{space.peers == null ? '—' : `${space.peers.length + 1} 台`}</td>
-        <td><Badge status={spaceStatus(space)} /></td>
-      </tr>) : <tr><td colSpan={4} className="table-empty">{emptyText}</td></tr>}</tbody>
+        <td><Badge status={spaceStatus(space)} />{items.length ? <button type="button" className="text-btn" onClick={() => showConflict(items[0])}>{items.length} 项近期冲突</button> : null}</td>
+      </tr>;
+      }) : <tr><td colSpan={4} className="table-empty">{emptyText}</td></tr>}</tbody>
     </table></div>
     {bytes != null ? <small className="table-foot">本机索引 <span className="mono">{formatBytes(bytes)}</span></small> : null}
   </Card>;
 }
 
-function PendingNotices({ snapshot, open, showPairing }: { snapshot: Snapshot | null; open: GoToSpace; showPairing: () => void }) {
+function PendingNotices({ snapshot, open, showPairing, conflicts, showConflict, conflictError }: {
+  snapshot: Snapshot | null; open: GoToSpace; showPairing: () => void; conflicts?: Conflicts;
+  showConflict: (notice: ConflictNotice) => void; conflictError?: string;
+}) {
   const [visible, setVisible] = useState(false);
+  const id = useId();
+  const container = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
   const pairing = usePairing(snapshot);
   const ready = snapshot?.engineState === 'ready';
   const invites = ready ? snapshot.invitations ?? [] : [];
   const devices = new Map(snapshot?.devices?.map(device => [device.id, device.name]));
   const requests = ready ? pairing.requests ?? [] : [];
-  const count = invites.length + requests.length;
+  const items = conflicts?.items ?? [];
+  const count = invites.length + requests.length + items.length;
 
-  return <>
-    <button type="button" className="icon-btn overview-bell" aria-haspopup="dialog" aria-label={count ? `待处理通知，${count} 项` : '待处理通知'}
-      title="待处理通知" onClick={() => setVisible(true)}><Icon name="bell" />
+  useEffect(() => {
+    if (!visible) return;
+    function dismiss(event: PointerEvent) {
+      if (event.target instanceof Node && !container.current?.contains(event.target)) setVisible(false);
+    }
+    document.addEventListener('pointerdown', dismiss);
+    return () => document.removeEventListener('pointerdown', dismiss);
+  }, [visible]);
+
+  return <div ref={container} className="overview-notices" onBlur={event => {
+    if (!event.currentTarget.contains(event.relatedTarget)) setVisible(false);
+  }} onKeyDown={event => {
+    if (event.key === 'Escape' && visible) { event.stopPropagation(); setVisible(false); trigger.current?.focus(); }
+  }}>
+    <button ref={trigger} type="button" className="icon-btn overview-bell" aria-haspopup="dialog" aria-controls={visible ? id : undefined}
+      aria-expanded={visible} aria-label={count ? `待处理通知，${count} 项` : '待处理通知'}
+      title="待处理通知" onClick={() => setVisible(current => !current)}><Icon name="bell" />
       {count ? <span className="mono" aria-hidden="true">{count}</span> : null}
     </button>
-    {visible && <Modal title="待处理通知" className="overview-notice-dialog" busy={false} onCancel={() => setVisible(false)}
-      onSubmit={event => event.preventDefault()} actions={<button className="btn" type="button" autoFocus onClick={() => setVisible(false)}>关闭</button>}>
+    {visible && <section id={id} className="card overview-notice-panel" role="dialog" aria-label="待处理通知">
+      <div className="overview-notice-heading"><strong>待处理通知</strong>
+        <button className="text-btn" type="button" onClick={() => { setVisible(false); trigger.current?.focus(); }}>关闭</button></div>
       {count ? <ul className="overview-notice-list">
         {invites.map(invite => <li key={JSON.stringify([invite.folderId, invite.deviceId])}>
           <span className="notice-icon tone-warning"><Icon name="mail" /></span>
-          <div><strong>「{invite.label || invite.folderId}」的空间分享</strong><small>{devices.get(invite.deviceId) || invite.deviceId.split('-')[0]} 发来邀请</small></div>
+          <div><strong>「{invite.label || invite.folderId}」的空间分享</strong><small>{devices.get(invite.deviceId) || invite.deviceId.split('-')[0]} 发来邀请
+            {invite.receivedAt ? <> · <time dateTime={invite.receivedAt}>{displayTime(invite.receivedAt)}</time></> : null}</small></div>
           <button className="btn" type="button" onClick={() => { setVisible(false); open(undefined, true); }}>查看分享</button>
         </li>)}
         {requests.map(device => <li key={device.id}>
           <span className="notice-icon tone-neutral"><Icon name="monitor" /></span>
-          <div><strong>设备配对请求</strong><small>{device.name || device.id.split('-')[0]}</small></div>
+          <div><strong>设备配对请求</strong><small>{device.name || device.id.split('-')[0]}
+            {device.receivedAt ? <> · <time dateTime={device.receivedAt}>{displayTime(device.receivedAt)}</time></> : null}</small></div>
           <button className="btn" type="button" onClick={() => { setVisible(false); showPairing(); }}>查看配对</button>
         </li>)}
+        {items.map(conflict => <li key={conflict.id}>
+          <span className="notice-icon tone-warning"><Icon name="file" /></span>
+          <div><strong>{conflict.path}</strong><small>{snapshot?.spaces.find(space => space.id === conflict.space)?.label ?? conflict.space}
+            {' · '}<time dateTime={new Date(conflict.at).toISOString()}>{displayTime(new Date(conflict.at).toISOString())}</time></small></div>
+          <button className="btn" type="button" onClick={() => { setVisible(false); showConflict(conflict); }}>查看冲突</button>
+        </li>)}
       </ul> : <p className="overview-notice-empty">{!ready || !snapshot.invitations || (pairing.seconds > 0 && !pairing.requests) ? '通知状态待读取' : '暂无待处理通知'}</p>}
-    </Modal>}
-  </>;
+      {conflicts?.partial || conflictError ? <small className="muted overview-notice-empty">{conflictError ? '近期冲突读取失败' : '部分近期冲突状态暂不可读'}</small> : null}
+    </section>}
+  </div>;
 }
 
-export function Overview({ ws, open, samples, createSpace, showPairing, showQueue }: {
-  ws: Workspace; open: GoToSpace; samples: ReturnType<typeof useTrafficHistory>; createSpace: () => void; showPairing: () => void; showQueue: () => void;
+export function Overview({ ws, open, samples, createSpace, showPairing, showQueue, showActivity, showConflict, guide }: {
+  ws: Workspace; open: GoToSpace; samples: ReturnType<typeof useTrafficHistory>; createSpace: () => void;
+  showPairing: () => void; showQueue: (space?: string) => void; showActivity: () => void;
+  showConflict: (notice: ConflictNotice) => void;
+  guide?: ReactNode;
 }) {
+  const [scanning, setScanning] = useState(false);
+  const [scanFailures, setScanFailures] = useState<Space[]>([]);
   const { snapshot, pending } = ws;
   const ready = snapshot?.engineState === 'ready';
   const spaces = ready ? snapshot.spaces : null;
@@ -104,6 +167,26 @@ export function Overview({ ws, open, samples, createSpace, showPairing, showQueu
   const issues = spaces?.filter(space => spaceStatus(space).tone === 'error') ?? [];
   const emptyText = spaces ? (ws.web ? '尚无同步空间 · 点击「新建空间」' : '尚无同步空间 · 点击「新建空间」选择本地目录') : !ws.connected
     ? '打开 SyncCat 桌面应用即可读取本机空间' : ws.problem ? '无法读取同步空间' : '等待读取同步空间';
+  const scannable = spaces?.filter(space => !space.paused) ?? [];
+  const web = ws.web;
+  const readConflicts = useCallback((signal: AbortSignal) => web
+    ? api<Conflicts>(consoleURL('activity/conflicts'), undefined, signal) : desktop.activityConflicts<Conflicts>(), [web]);
+  const conflictNotices = useResourceQuery(ready && snapshot?.activityAvailable ? readConflicts : null, 30000);
+
+  async function scanAll() {
+    setScanning(true);
+    setScanFailures([]);
+    const failed: Space[] = [];
+    try {
+      for (const space of scannable) {
+        const result = await ws.scan(space.id);
+        if (!result.ok) failed.push(space);
+      }
+    } finally {
+      setScanFailures(failed);
+      setScanning(false);
+    }
+  }
 
   function renderCard({ id, title }: typeof overviewLayout[number]['cards'][number]) {
     switch (id) {
@@ -121,9 +204,9 @@ export function Overview({ ws, open, samples, createSpace, showPairing, showQueu
       case 'topology':
         return <Topology title={title} ws={ws} samples={samples} />;
       case 'tasks':
-        return <Tasks title={title} spaces={spaces} open={open} showQueue={showQueue} />;
+        return <Tasks title={title} spaces={spaces} ws={ws} showQueue={showQueue} />;
       case 'spaces':
-        return <SpaceTable title={title} spaces={spaces} open={open} emptyText={emptyText} />;
+        return <SpaceTable title={title} spaces={spaces} open={open} emptyText={emptyText} conflicts={conflictNotices.value} showConflict={showConflict} />;
       case 'application':
         return <EngineActivity title={title} snapshot={snapshot} samples={samples} />;
     }
@@ -131,15 +214,24 @@ export function Overview({ ws, open, samples, createSpace, showPairing, showQueu
   return <div className="overview">
     <header className="page-header"><div className="page-title-wrap"><h1>总概览</h1><Tip text="查看本机引擎、空间任务和最近一次读取的状态。" /></div>
       <div className="page-actions">
+        <button className="text-btn" type="button" onClick={showActivity}>最近变动</button>
+        <button className="btn" type="button" disabled={!scannable.length || scanning || Boolean(pending)} onClick={() => void scanAll()}>
+          {scanning ? '正在提交扫描' : '扫描全部'}
+        </button>
         <button className="icon-btn" aria-label="刷新" title="刷新节点状态" disabled={!ws.connected || Boolean(pending)} onClick={() => void ws.refresh()}><Icon name="refresh" /></button>
         <button className="icon-btn" type="button" title={pauseLabel} aria-label={pauseLabel}
           disabled={!ready || Boolean(pending) || (!paused && !spaces?.some(space => !space.paused))} onClick={() => void ws.pauseSpaces(!paused)}>
           <Icon name={paused ? 'play' : 'pause'} />
         </button>
         <button className="icon-btn primary" aria-label="新建空间" title="新建空间" disabled={!ready || Boolean(pending)} onClick={createSpace}><Icon name="plus" /></button>
-        <PendingNotices snapshot={snapshot} open={open} showPairing={showPairing} />
+        <PendingNotices snapshot={snapshot} open={open} showPairing={showPairing}
+          conflicts={conflictNotices.value} conflictError={conflictNotices.error} showConflict={showConflict} />
       </div>
     </header>
+    {guide && <div className="overview-guide">{guide}</div>}
+    {scanFailures.length ? <div className="console-actions" role="status">扫描请求未提交
+      {scanFailures.map(space => <button type="button" className="text-btn" key={space.id} onClick={() => open(space.id)}>{space.label || space.id}</button>)}
+    </div> : null}
     {overviewLayout.map(row => <div key={row.row} className={`overview-row row-${row.row}`}>{row.cards.map(card => <div key={card.id} className="slot">{renderCard(card)}</div>)}</div>)}
   </div>;
 }

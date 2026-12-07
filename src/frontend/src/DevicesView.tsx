@@ -3,8 +3,10 @@ import type { FormEvent } from 'react';
 import { Modal } from './Modal';
 import { DeviceExitView } from './DeviceExitView';
 import { DeviceNetworkDialog } from './DeviceNetworkDialog';
+import { resourceRates } from './EngineActivity';
+import type { useTrafficHistory } from './EngineActivity';
 import { deviceStatus, engineStatus, formatBytes, nativePathLabel } from './model';
-import type { Device, PendingDevice } from './model';
+import type { Device, ExitObservation, PendingDevice } from './model';
 import { PeerConfirm } from './PeerConfirm';
 import { TailnetCard } from './TailnetCard';
 import { Badge, Blank, Card, Icon, Tip } from './ui';
@@ -12,9 +14,11 @@ import type { Workspace } from './useWorkspace';
 import { usePairing } from './usePairing';
 import './devices.css';
 
-function DeviceSummary({ ws }: { ws: Workspace }) {
+function DeviceSummary({ ws, samples }: { ws: Workspace; samples: ReturnType<typeof useTrafficHistory> }) {
   const { snapshot } = ws;
   const memory = snapshot?.engineState === 'ready' ? snapshot.engineMemoryBytes : undefined;
+  const usage = resourceRates(snapshot, samples);
+  const rate = (value?: number) => value == null ? '未知' : formatBytes(value) + '/s';
   return <section className="card device-summary" aria-label="当前设备与资源用量">
     <div className="device-identity">
       <span className="folder-mark"><Icon name="monitor" /></span>
@@ -23,9 +27,9 @@ function DeviceSummary({ ws }: { ws: Workspace }) {
       </div>
     </div>
     <dl className="device-metrics">
-      <div><dt>CPU</dt><dd className="muted">暂未采集</dd></div>
+      <div><dt>CPU</dt><dd className="mono">{usage.cpu == null ? '未知' : usage.cpu.toFixed(1) + '%'}</dd></div>
       <div><dt>引擎内存</dt><dd className="mono">{memory == null ? '—' : formatBytes(memory)}</dd></div>
-      <div><dt>磁盘 I/O</dt><dd className="muted">暂未采集</dd></div>
+      <div><dt>{ws.web ? '磁盘 I/O' : '进程 I/O'}</dt><dd className="mono">读 {rate(usage.read)} · 写 {rate(usage.write)}</dd></div>
     </dl>
   </section>;
 }
@@ -147,13 +151,18 @@ function PeerDetails({ device, dismiss, copy }: { device: Device; dismiss: () =>
   </Modal>;
 }
 
-export function DevicesView({ ws, showPairing, exitDevice }: { ws: Workspace; showPairing?: boolean; exitDevice?: string }) {
-  const [panel, setPanel] = useState<'local' | 'remote'>(showPairing ? 'remote' : 'local');
+export function DevicesView({ ws, showPairing, exitDevice, initialDevice, samples, exitRecords, saveExitRecord }: {
+  ws: Workspace; showPairing?: boolean; exitDevice?: string; samples: ReturnType<typeof useTrafficHistory>;
+  initialDevice?: string;
+  exitRecords: Record<string, ExitObservation | undefined>; saveExitRecord: (deviceId: string, record?: ExitObservation) => void;
+}) {
+  const [panel, setPanel] = useState<'local' | 'remote'>(showPairing || initialDevice ? 'remote' : 'local');
   const [adding, setAdding] = useState<PendingDevice | 'manual' | null>(null);
   const [localTab, setLocalTab] = useState<'identity' | 'exit'>(exitDevice ? 'exit' : 'identity');
   const [removal, setRemoval] = useState<Device | null>(null);
   const [renaming, setRenaming] = useState<{ id: string; name: string; local: boolean } | null>(null);
-  const [details, setDetails] = useState<Device | null>(null);
+  const [details, setDetails] = useState<Device | null>(() =>
+    ws.snapshot?.devices?.find(device => device.id === initialDevice) ?? null);
   const [networkDevice, setNetworkDevice] = useState<string | null>(null);
   const [networkBusy, setNetworkBusy] = useState(false);
   const policyTrigger = useRef<HTMLButtonElement>(null);
@@ -162,6 +171,8 @@ export function DevicesView({ ws, showPairing, exitDevice }: { ws: Workspace; sh
   const pairingOpen = pairingSeconds > 0;
   const pairingTime = `${Math.floor(pairingSeconds / 60)}:${String(pairingSeconds % 60).padStart(2, '0')}`;
   const ready = snapshot?.engineState === 'ready';
+  const interfaces = snapshot?.localInterfaces ?? [];
+  const localIPs = Array.from(new Set(interfaces.flatMap(item => item.addresses)));
   const busy = Boolean(ws.pending) || networkBusy;
   const disabled = !ready || busy;
   const configuring = snapshot?.devices?.find(device => device.id === networkDevice);
@@ -196,9 +207,9 @@ export function DevicesView({ ws, showPairing, exitDevice }: { ws: Workspace; sh
       </div>
     </div>
     {panel === 'local' ? <>
-      <DeviceSummary ws={ws} />
+      <DeviceSummary ws={ws} samples={samples} />
       <div key={localTab} className="device-pane">
-        {localTab === 'exit' ? <DeviceExitView ws={ws} initialDevice={exitDevice} /> : <>
+        {localTab === 'exit' ? <DeviceExitView ws={ws} initialDevice={exitDevice} records={exitRecords} saveRecord={saveExitRecord} /> : <>
           <Card title="本机资料" tip="点击设备 ID 的前 7 位可复制完整值。" action={snapshot?.deviceId ?
             <button type="button" className="btn" disabled={disabled} aria-haspopup="dialog"
               onClick={() => setRenaming({ id: snapshot.deviceId, name: snapshot.deviceName ?? '', local: true })}>修改本机名称</button> : undefined}>
@@ -206,9 +217,9 @@ export function DevicesView({ ws, showPairing, exitDevice }: { ws: Workspace; sh
               <div><dt>设备 ID</dt><dd>{snapshot?.deviceId ? <LocalDeviceId id={snapshot.deviceId} copy={ws.copyDeviceId} /> : '—'}</dd></div>
               <div><dt>运行环境</dt><dd>{ws.web ? 'Docker 服务节点' : ws.desktopConnected ? '桌面客户端' : '网页预览'}</dd></div>
               <div><dt>同步引擎</dt><dd className="mono">{snapshot?.engineVersion || '—'}</dd></div>
-              <div><dt>本地 IP</dt><dd className="mono">—</dd></div>
-              <div><dt>网络接口</dt><dd>暂未采集</dd></div>
-              <div><dt>同步数据端口</dt><dd className="mono">—</dd></div>
+              <div><dt>本地 IP</dt><dd className="mono">{localIPs.join('、') || '未知'}</dd></div>
+              <div><dt>网络接口</dt><dd>{interfaces.map(item => item.name).join('、') || '未知'}</dd></div>
+              <div><dt>同步数据端口</dt><dd className="mono">{snapshot?.dataPorts?.join('、') || '未知'}</dd></div>
             </dl>
           </Card>
           {(ws.web || ws.desktopConnected) && <TailnetCard connected={ws.connected} web={ws.web} />}

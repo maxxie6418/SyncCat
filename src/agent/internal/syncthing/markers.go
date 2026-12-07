@@ -83,6 +83,80 @@ func (m *Manager) markerIgnores(ctx context.Context, endpoint string) ([]string,
 	return rules.Ignore, nil
 }
 
+func (m *Manager) spaceIgnores(ctx context.Context, space Space, previous, update []string) ([]string, error) {
+	if space.MarkerName == pendingMarker {
+		return nil, errMarkerPending
+	}
+	dir, err := m.allowedDir(space.Path)
+	if err != nil || !containsDir(dir, space.Path) || !containsDir(space.Path, dir) {
+		return nil, errors.New("空间目录位置已变化或不可访问，请核对后刷新。")
+	}
+	if f, err := os.Lstat(filepath.Join(dir, ".stignore")); err == nil && !f.Mode().IsRegular() || err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, errors.New("无法安全访问空间的 .stignore。")
+	}
+	endpoint := "db/ignores?folder=" + url.QueryEscape(space.ID)
+	rules, err := m.markerIgnores(ctx, endpoint)
+	if err != nil {
+		return nil, err
+	}
+	rules = append([]string{}, rules...)
+	if update == nil {
+		return rules, nil
+	}
+	if previous == nil || !slices.Equal(previous, rules) {
+		return nil, errors.New("忽略规则已变化，请重新打开后核对。")
+	}
+	if len(update) > 4096 || len(strings.Join(update, "\n")) > 64<<10 || slices.ContainsFunc(update, func(line string) bool {
+		return strings.ContainsAny(line, "\x00\r\n")
+	}) {
+		return nil, errors.New("忽略规则过长或包含无效字符。")
+	}
+	update = slices.Clone(update)
+	for i := range update {
+		update[i] = strings.TrimSpace(update[i])
+	}
+	directives := func(lines []string) []string {
+		return slices.DeleteFunc(slices.Clone(lines), func(line string) bool {
+			return !strings.HasPrefix(line, "#include") && !strings.HasPrefix(line, "#escape=")
+		})
+	}
+	if !slices.Equal(directives(update), directives(rules)) {
+		return nil, errors.New("请从本机目录管理 #include 和 #escape 指令。")
+	}
+	for i, line := range update {
+		if strings.HasPrefix(line, "#escape=") {
+			update = slices.Insert(slices.Delete(update, i, i+1), 0, line)
+			break
+		}
+	}
+	if space.MarkerName == spaceMarker {
+		// Syncthing's first matching pattern wins. Keep the marker protected
+		// even if the edited rules contain a negation ahead of it.
+		update = slices.DeleteFunc(update, func(line string) bool { return line == markerIgnore })
+		update = markerRules(update)
+	}
+	if slices.Equal(update, rules) {
+		return rules, nil
+	}
+	var result ignoreRules
+	if err := m.rest(ctx, "POST", endpoint, ignoreRules{Ignore: update}, &result); err == nil && result.Error == "" && slices.Equal(result.Ignore, update) {
+		return append([]string{}, result.Ignore...), nil
+	}
+	verify, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+	defer cancel()
+	result = ignoreRules{}
+	if err := m.rest(verify, "GET", endpoint, nil, &result); err == nil && slices.Equal(result.Ignore, update) {
+		if result.Error == "" {
+			return append([]string{}, result.Ignore...), nil
+		}
+		var restored ignoreRules
+		if err := m.rest(verify, "POST", endpoint, ignoreRules{Ignore: rules}, &restored); err == nil && restored.Error == "" && slices.Equal(restored.Ignore, rules) {
+			return nil, errors.New("忽略规则格式无效，原规则已恢复。")
+		}
+	}
+	return nil, errors.New("无法确认忽略规则是否已保存，请重新读取并检查 .stignore。")
+}
+
 func (m *Manager) finishMarker(ctx context.Context, space *Space) error {
 	if space.MarkerName != legacyMarker && space.MarkerName != pendingMarker {
 		return nil

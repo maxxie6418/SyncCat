@@ -5,8 +5,9 @@ import type { Device, PeerProgress, Space } from './model';
 import { PeerConfirm } from './PeerConfirm';
 import { Modal } from './Modal';
 import { SendLinkInvite } from './LinkInvites';
+import { SpaceStorageSelect } from './SpaceStorageSelect';
 import { SyncModeSelect } from './SyncModeSettings';
-import type { Invitation, SyncMode } from './model';
+import type { Invitation, SpaceStorage, SyncMode } from './model';
 import { Badge, Card, Icon } from './ui';
 import type { Workspace } from './useWorkspace';
 
@@ -110,6 +111,7 @@ export function SpaceSharing({ space, ws, openActivity }: { space: Space; ws: Wo
 function AcceptSpace({ invite, ws, dismiss, accepted }: { invite: Invitation; ws: Workspace; dismiss: () => void; accepted: () => void }) {
   const [mode, setMode] = useState<SyncMode>('sendreceive');
   const [directory, setDirectory] = useState('');
+  const [storage, setStorage] = useState<SpaceStorage>('default');
   const [error, setError] = useState('');
   const busy = Boolean(ws.pending);
   const connected = ws.snapshot?.devices?.some(device => device.id === invite.deviceId && device.connected);
@@ -117,7 +119,7 @@ function AcceptSpace({ invite, ws, dismiss, accepted }: { invite: Invitation; ws
     event.preventDefault();
     if (busy || !connected) return;
     setError('');
-    const result = await ws.accept(invite.folderId, invite.deviceId, mode, ws.web ? directory : undefined);
+    const result = await ws.accept(invite.folderId, invite.deviceId, mode, ws.web ? directory : undefined, storage);
     if (result.ok) accepted();
     else setError(result.error);
   }
@@ -126,7 +128,10 @@ function AcceptSpace({ invite, ws, dismiss, accepted }: { invite: Invitation; ws
     <button className="btn primary" type="submit" disabled={busy || !connected || ws.web && !directory}>{ws.web ? '接受分享' : '选择文件夹'}</button>
   </>}>
     <p>{invite.label}</p>
-    {ws.web && <label className="app-modal-field">服务器目录名<input required maxLength={120} value={directory} onChange={event => setDirectory(event.target.value)} /></label>}
+    {ws.web && <>
+      <SpaceStorageSelect value={storage} onChange={setStorage} available={ws.snapshot?.nasStorage} disabled={busy} />
+      <label className="app-modal-field">服务器目录名<input required maxLength={120} value={directory} onChange={event => setDirectory(event.target.value)} /></label>
+    </>}
     <SyncModeSelect mode={mode} change={setMode} locked={busy} allowReceive />
     {mode === 'receiveonly' ? <small>本机修改不会向对端发送。此模式在加入后锁定。</small> : null}
     {!connected ? <small>等待来源设备连接。</small> : null}
@@ -168,7 +173,9 @@ export function SpaceInvitations({ ws, onAccepted, focusOnOpen }: { ws: Workspac
           <span className="notice-icon tone-warning"><Icon name="mail" /></span>
           <div className="peer-name">
             <strong>待接收分享</strong>
-            <span title={invite.label}>{invite.label || invite.folderId} · {deviceName(invite.deviceId, device)}{invite.encrypted ? ' · 需加密接收' : device?.connected ? '' : ' · 等待连接'}</span>
+            <span title={invite.label}>{invite.label || invite.folderId} · {deviceName(invite.deviceId, device)}{invite.encrypted ? ' · 需加密接收' : device?.connected ? '' : ' · 等待连接'}
+              {invite.receivedAt ? <> · <time dateTime={invite.receivedAt}>{new Date(invite.receivedAt).toLocaleString('zh-CN')}</time></> : null}
+            </span>
           </div>
           <div className="peer-buttons">
             <button className="btn primary" title="选择空文件夹或新建文件夹" disabled={busy || invite.encrypted || !device?.connected}

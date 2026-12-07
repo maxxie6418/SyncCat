@@ -64,7 +64,7 @@
 
   function renderDeveloperPage(id) {
     const host = document.getElementById(id);
-    host.innerHTML = ui.pageHeader({ title: '开发者工具', tip: '按需采集本机连接、切换和短时进程资源。' }) + `
+    host.innerHTML = ui.pageHeader({ title: '网络诊断', tip: '按需采集本机连接、切换和短时进程资源。' }) + `
       <section class="card">
         <div class="card-header"><h2 class="card-title">深度网络诊断</h2><span class="mono kpi-sub" data-diagnostic-clock role="timer"></span></div>
         <div class="records-filter-row">

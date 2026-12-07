@@ -37,7 +37,7 @@
   const metrics = {
     download: { label: '下载', unit: 'MB/s' },
     upload: { label: '上传', unit: 'MB/s' },
-    memory: { label: '托盘常驻', unit: 'MB' }
+    memory: { label: '服务常驻', unit: 'MB' }
   };
   function trendChart(history) {
     const series = Object.entries(metrics).map(([key, metric]) => {
@@ -61,7 +61,7 @@
     }).join('');
     const description = series.map(s => `${s.label}当前 ${format(s.latest)} ${s.unit}，范围 ${format(s.min)} 至 ${format(s.max)} ${s.unit}`).join('。');
     return `<figcaption>${legend}</figcaption>
-      <svg viewBox="0 0 280 75" role="img" aria-label="最近 60 秒下载、上传和托盘常驻内存趋势。${description}">
+      <svg viewBox="0 0 280 75" role="img" aria-label="最近 60 秒下载、上传和服务常驻内存趋势。${description}">
         <path class="tray-chart-grid" d="M32 13h216M32 35.5h216M32 58h216"/>
         <path class="tray-chart-axis" d="M32 13v45h216V13"/>
         <g class="tray-chart-label"><text x="2" y="10">MB/s</text><text x="27" y="23" text-anchor="end">${rateMax}</text>
@@ -90,7 +90,10 @@
           <button type="button" class="tray-dismiss" data-action="close" aria-label="关闭托盘预览">${icon('close')}</button>
         </header>
         <div class="tray-info-view">
-        <div class="tray-queue-title"><strong>最近队列</strong><span data-tray-count></span></div>
+        <div class="tray-queue-title"><div role="group" aria-label="同步任务">
+          <button type="button" class="btn btn-sm" data-queue-tab="current" aria-pressed="true">当前队列</button>
+          <button type="button" class="btn btn-sm" data-queue-tab="recent" aria-pressed="false">最近完成</button>
+        </div><span data-tray-count></span></div>
         <div class="tray-queue-stage">
           <ol class="tray-queue" aria-label="最近同步队列"></ol>
           <div class="tray-chart-shelf tray-chart-inner" aria-hidden="true" inert id="tray-trend">
@@ -103,7 +106,7 @@
             <div class="tray-metrics">
               ${Object.entries(metrics).map(([key, metric]) => `<button type="button" data-metric="${key}"
                 aria-label="${metric.label}，查看运行趋势" aria-controls="tray-trend" aria-expanded="false"
-                title="查看最近 60 秒的下载、上传和托盘常驻内存趋势">
+                title="${key === 'memory' ? 'Go 管理服务与 Syncthing 引擎的私有驻留内存之和' : '查看最近 60 秒的传输趋势'}">
                 <small>${metric.label}<i aria-hidden="true"></i></small><b data-tray-${key}></b></button>`).join('')}
             </div>
             <div class="tray-actions">
@@ -111,7 +114,6 @@
               <button type="button" class="btn btn-sm" data-action="pause"></button>
               <button type="button" class="btn btn-sm" data-action="restart">${icon('sync')}重启服务</button>
             </div>
-            <button type="button" class="btn btn-sm tray-quit" data-action="quit">退出 SyncCat</button>
           </div>
           <div class="tray-confirm" role="group" aria-label="重启服务确认" hidden>
             <strong>重启同步服务？</strong><span>传输会短暂停止，服务启动后重新连接设备。</span>
@@ -131,6 +133,13 @@
           </dl>
         </article>
       </section>
+      <div class="tray-context" role="group" aria-label="托盘快捷菜单" hidden>
+        <button type="button" class="btn btn-sm" data-action="main">打开主窗口</button>
+        <button type="button" class="btn btn-sm" data-action="context-pause">暂停传输</button>
+        <button type="button" class="btn btn-sm" data-action="context-resume">恢复传输</button>
+        <button type="button" class="btn btn-sm" data-action="context-restart">重启服务</button>
+        <button type="button" class="btn btn-sm" data-action="quit">退出 SyncCat</button>
+      </div>
       <div class="tray-systembar">
         <div class="tray-switch" role="group" aria-label="托盘预览系统">
           <button type="button" data-system-choice="windows" aria-pressed="true">Windows</button>
@@ -157,6 +166,7 @@
     const shelf = find('.tray-chart-shelf');
     const chart = find('.tray-chart');
     const anchor = find('.tray-anchor');
+    const context = find('.tray-context');
     const action = key => find('[data-action="' + key + '"]');
     let confirming = false;
     let about = false;
@@ -164,6 +174,8 @@
     let chartTimer = null;
     let queuePosition = 0;
     let previousQueueHtml = '';
+    let queueTab = 'current';
+    let anchorTimer = null;
 
     function updateChart(state) {
       const visible = trendExpanded && !about && !confirming && !panel.hidden && !root.hidden;
@@ -173,7 +185,7 @@
         button.setAttribute('aria-expanded', String(visible));
         const verb = visible ? '收起' : '展开';
         button.setAttribute('aria-label', metrics[button.dataset.metric].label + '，' + verb + '运行趋势');
-        button.title = verb + '下载、上传和托盘常驻内存趋势';
+        button.title = button.dataset.metric === 'memory' ? 'Go 管理服务与 Syncthing 引擎的私有驻留内存之和' : verb + '传输趋势';
       }
       if (!visible) {
         global.clearInterval(chartTimer);
@@ -258,9 +270,11 @@
       find('[data-tray-upload]').textContent = '↑ ' + state.upload;
       find('[data-tray-memory]').textContent = state.memory + ' MB';
       updateChart(state);
-      const count = key => state.queue.filter(task => task.status === key).length;
-      find('[data-tray-count]').textContent = count('running') + (busy ? ' 等待重启' : state.paused ? ' 暂停' : ' 执行') + ' · ' + count('pending') + ' 待执行 · ' + count('done') + ' 完成';
-      const nextHtml = state.queue.map((task, i) => queueRow(task, i, state)).join('') || '<li class="tray-empty">暂无同步任务</li>';
+      for (const tab of root.querySelectorAll('[data-queue-tab]')) tab.setAttribute('aria-pressed', String(tab.dataset.queueTab === queueTab));
+      const tasks = state.queue.map((task, index) => ({ task, index })).filter(({ task }) => (task.status === 'done') === (queueTab === 'recent'));
+      queue.setAttribute('aria-label', queueTab === 'recent' ? '最近完成' : '当前队列');
+      find('[data-tray-count]').textContent = tasks.length + ' 项';
+      const nextHtml = tasks.map(({ task, index }) => queueRow(task, index, state)).join('') || '<li class="tray-empty">' + (queueTab === 'recent' ? '暂无完成记录' : '暂无同步任务') + '</li>';
       if (nextHtml !== previousQueueHtml) {
         const focusedTask = document.activeElement?.dataset.task;
         const scroll = queue.scrollTop;
@@ -273,12 +287,17 @@
       action('pause').disabled = busy;
       action('restart').disabled = busy;
       action('restart').innerHTML = icon('sync') + (busy ? '重启中' : '重启服务');
+      action('context-pause').disabled = busy || state.paused;
+      action('context-resume').disabled = busy || !state.paused;
+      action('context-restart').disabled = busy;
       find('.tray-clock').textContent = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit' }).format(new Date());
     }
 
     function close(restoreFocus = true) {
       if (root.hidden) return;
       root.hidden = true;
+      context.hidden = true;
+      global.clearTimeout(anchorTimer);
       trigger.setAttribute('aria-expanded', 'false');
       setConfirm(false);
       if (restoreFocus && !trigger.disabled && trigger.getClientRects().length) trigger.focus({ preventScroll: true });
@@ -295,6 +314,7 @@
       const button = event.target.closest('button');
       if (!button) return;
       if (button.dataset.systemChoice) { chooseSystem(button.dataset.systemChoice); return; }
+      if (button.dataset.queueTab) { queueTab = button.dataset.queueTab; refresh(); return; }
       if (button.dataset.metric) {
         trendExpanded = !trendExpanded;
         refresh();
@@ -306,11 +326,19 @@
         return;
       }
       switch (button.dataset.action) {
-        case 'anchor': showPanel(panel.hidden); break;
+        case 'anchor':
+          context.hidden = true;
+          global.clearTimeout(anchorTimer);
+          if (event.detail > 1) { close(); options.openView('overview'); }
+          else if (event.detail === 0) showPanel(panel.hidden);
+          else anchorTimer = global.setTimeout(() => showPanel(panel.hidden), 280);
+          break;
         case 'about': toggleAbout(); break;
         case 'close': close(); break;
         case 'main': close(); options.openView('overview'); break;
         case 'pause': options.togglePause(); refresh(); break;
+        case 'context-pause':
+        case 'context-resume': options.togglePause(); refresh(); context.hidden = true; anchor.focus(); break;
         case 'quit':
           close();
           ui.previewAction({
@@ -318,10 +346,20 @@
             bodyHtml: '<p>退出后，本机后台同步会停止。重新打开 SyncCat 后继续同步。</p>'
           }, () => options.quit?.());
           break;
-        case 'restart': setConfirm(true); action('cancel').focus(); break;
+        case 'context-restart':
+        case 'restart': context.hidden = true; showPanel(true); setConfirm(true); action('cancel').focus(); break;
         case 'cancel': setConfirm(false); action('restart').focus(); break;
         case 'confirm': setConfirm(false); options.restart(); refresh(); panel.focus(); break;
       }
+    });
+    anchor.addEventListener('contextmenu', event => {
+      event.preventDefault();
+      global.clearTimeout(anchorTimer);
+      panel.hidden = true;
+      anchor.setAttribute('aria-expanded', 'false');
+      context.hidden = false;
+      refresh();
+      context.querySelector('[data-action="main"]')?.focus();
     });
     root.addEventListener('keydown', event => {
       if (['ArrowDown','ArrowUp','Home','End'].includes(event.key) && panel.contains(event.target)) {
@@ -335,7 +373,8 @@
     });
     document.addEventListener('keydown', event => {
       if (event.key !== 'Escape' || root.hidden) return;
-      if (confirming) { setConfirm(false); action('restart').focus(); }
+      if (!context.hidden) { context.hidden = true; anchor.focus(); }
+      else if (confirming) { setConfirm(false); action('restart').focus(); }
       else close();
       event.preventDefault();
     });

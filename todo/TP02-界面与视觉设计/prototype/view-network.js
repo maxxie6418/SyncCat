@@ -1,9 +1,9 @@
 /* 网络页按同一次采样联动拓扑、速率和记录。 */
 (function (global) {
   const ui = global.SyncCatUI;
-  const tabs = { events: '最近传输', nodes: '节点状态', links: '链路明细', compare: '通道对比' };
+  const tabs = { events: '最近传输', history: '观测历史', nodes: '节点状态', links: '链路明细', compare: '通道对比' };
   const columns = {
-    events: ['时间', '传输内容', '同步空间', '来源 → 目标', '同步通道', '大小', '状态'],
+    events: ['时间', '文件', '同步空间', '方向', '大小', '进度', '状态'],
     nodes: ['节点 / 角色', '状态', 'Tailnet IP', '发送 / 接收', '在线时长', '最近在线'],
     links: ['端点 A ⇄ 端点 B', '实际路径', '本机出口', '往返延迟', 'A → B', 'B → A', '链路状态'],
     compare: ['同步通道', '常用路径', '平均发送', '平均接收', '峰值吞吐', '直连占比', '传输样本']
@@ -14,6 +14,7 @@
   ];
   const formatRate = value => (value ? value.toFixed(1) : '0') + ' MB/s';
   const involves = (entry, id) => !id || entry.from === id || entry.to === id;
+  const transferState = event => event.status === '已完成' ? 'complete' : event.status === '进行中' ? 'syncing' : 'waiting';
 
   function bindTabKeys(list) {
     list.addEventListener('keydown', event => {
@@ -42,15 +43,15 @@
     return `<span class="net-endpoints"><span>${ui.esc(names[entry.from])}</span><span class="net-arrow">${arrow}</span><span>${ui.esc(names[entry.to])}</span></span>`;
   }
 
-  function transferRow(event, names) {
+  function transferRow(event, localId) {
     const complete = event.status === '已完成';
     const tone = complete ? 'green' : event.status === '进行中' ? 'blue' : 'amber';
-    const status = event.progress == null ? event.status : `${event.status} ${event.progress}%`;
+    const direction = event.from === localId ? '发送' : event.to === localId ? '接收' : '未知';
     return `<tr><td class="mono">${ui.esc(event.time)}</td>
       <td class="net-file-cell"><span class="net-file-name" title="${ui.esc(event.file)}">${ui.esc(event.file)}</span><small class="net-space-inline">${ui.esc(event.space)}</small></td>
       <td class="net-space-col">${ui.esc(event.space)}</td>
-      <td>${endpoints(event, names, '→')}</td><td>${pathLabel(event)}</td>
-      <td class="mono">${ui.esc(event.size)}</td><td>${ui.statusBadge(status, tone)}</td></tr>`;
+      <td>${direction}</td><td class="mono">${ui.esc(event.size)}</td>
+      <td class="mono">${event.progress == null ? '未知' : ui.esc(event.progress) + '%'}</td><td>${ui.statusBadge(event.status, tone)}</td></tr>`;
   }
 
   function nodeRow(node, snapshot) {
@@ -114,7 +115,7 @@
     let previousTable = '';
     host.innerHTML = ui.pageHeader({
       title: '网络状态',
-      tip: '箭头指向传输接收端。链路明细的本机出口取自该连接最近一次匹配的样例观测，历史文件传输单独记录。',
+      tip: '本机网络观测样例。文件状态与链路观测各自展示，缺证据的字段显示未知。',
       rightHtml: '<div class="segmented net-scopes" role="tablist" aria-label="网络观测范围"></div>'
     }) + `<div class="net-scope-panel" id="net-scope-panel" role="tabpanel">
       <div class="grid-3-2 net-workspace"><div class="net-map"></div><div class="net-metrics"></div></div>
@@ -122,17 +123,22 @@
         <div class="net-record-head"><div class="net-tabs" role="tablist" aria-label="观测记录类型">
           ${Object.entries(tabs).map(([key, title], i) => `<button type="button" id="net-tab-${key}" role="tab" aria-controls="net-record-table" data-net-tab="${key}" tabindex="${i ? -1 : 0}" aria-selected="${i === 0}">${title}</button>`).join('')}
         </div><div class="net-record-tools"><span class="net-row-count"></span>
-          <select class="select-sm" aria-label="传输状态筛选" data-net-status><option value="all">全部状态</option><option value="unfinished">未完成</option><option value="done">已完成</option></select>
+          <input type="search" aria-label="筛选最近传输文件" placeholder="文件名或路径" data-net-file>
+          <input type="search" aria-label="筛选传输空间" placeholder="同步空间" data-net-space>
+          <select class="select-sm" aria-label="传输状态筛选" data-net-status><option value="all">全部状态</option><option value="syncing">传输中</option><option value="waiting">等待中</option><option value="complete">本机完成</option></select>
         </div></div>
         <div id="net-record-table" class="tbl-scroll net-table-scroll" role="tabpanel" aria-labelledby="net-tab-events" tabindex="0"></div>
       </section>
-      <section class="card"><div class="card-header"><h2 class="card-title">常规观测历史</h2><span class="kpi-sub mono">7 天 / 32 MiB</span></div><div data-network-history></div></section>
+      <section class="card" data-network-history-panel hidden><div class="card-header"><h2 class="card-title">常规观测历史</h2><span class="kpi-sub mono">7 天 / 32 MiB</span></div><div data-network-history></div></section>
       </div>`;
     const map = host.querySelector('.net-map');
     const metrics = host.querySelector('.net-metrics');
     const scopes = host.querySelector('.net-scopes');
     const scopePanel = host.querySelector('.net-scope-panel');
     const filter = host.querySelector('[data-net-status]');
+    const fileFilter = host.querySelector('[data-net-file]');
+    const spaceFilter = host.querySelector('[data-net-space]');
+    const historyPanel = host.querySelector('[data-network-history-panel]');
     const table = host.querySelector('.net-table-scroll');
     const tabButtons = Array.from(host.querySelectorAll('[data-net-tab]'));
     const topology = global.createNetworkTopology(map, selectNode);
@@ -156,7 +162,7 @@
     }
 
     function mountScopeTabs() {
-      const items = [{ id: '', name: '全网' }, ...snapshot.nodes];
+      const items = [{ id: '', name: '本机链路' }, ...snapshot.nodes];
       for (const item of items) {
         const tab = document.createElement('button');
         tab.type = 'button';
@@ -172,12 +178,22 @@
     }
 
     function displayTable() {
+      historyPanel.hidden = activeTab !== 'history';
+      table.hidden = activeTab === 'history';
+      fileFilter.hidden = spaceFilter.hidden = filter.hidden = activeTab !== 'events';
+      if (activeTab === 'history') {
+        host.querySelector('.net-row-count').textContent = '';
+        return;
+      }
       const names = Object.fromEntries(snapshot.nodes.map(n => [n.id, n.name]));
       let rows;
       if (activeTab === 'events') {
-        rows = snapshot.events.filter(e => involves(e, selectedId) &&
-          (filter.value === 'all' || (e.status === '已完成') === (filter.value === 'done')))
-          .map(e => transferRow(e, names));
+        rows = snapshot.events.filter(e => involves(e, snapshot.localId) && involves(e, selectedId) &&
+          (transferState(e) !== 'complete' || e.to === snapshot.localId) &&
+          e.file.toLowerCase().includes(fileFilter.value.trim().toLowerCase()) &&
+          e.space.toLowerCase().includes(spaceFilter.value.trim().toLowerCase()) &&
+          (filter.value === 'all' || transferState(e) === filter.value))
+          .map(e => transferRow(e, snapshot.localId));
       } else if (activeTab === 'nodes') {
         rows = snapshot.nodes.filter(n => !selectedId || n.id === selectedId).map(n => nodeRow(n, snapshot));
       } else if (activeTab === 'links') {
@@ -204,6 +220,9 @@
       if (focusedNode) table.querySelector(`[data-net-node="${focusedNode}"]`)?.focus({ preventScroll: true });
       if (focusedSample) table.querySelector(`[data-net-proxy="${focusedSample}"]`)?.focus({ preventScroll: true });
     }
+
+    fileFilter.addEventListener('input', displayTable);
+    spaceFilter.addEventListener('input', displayTable);
 
     function render() {
       topology.update(snapshot, selectedId);

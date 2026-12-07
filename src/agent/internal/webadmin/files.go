@@ -111,7 +111,11 @@ func (c *Console) spaceRoot(ctx context.Context, id string) (*os.Root, error) {
 	if !ok {
 		return nil, errPath
 	}
-	rel, err := filepath.Rel(c.Spaces, spacePath)
+	storageRoot := c.Manager.ServiceStorageRoot(spacePath)
+	if storageRoot == "" {
+		return nil, errPath
+	}
+	rel, err := filepath.Rel(storageRoot, spacePath)
 	if err != nil || rel == "." {
 		return nil, errPath
 	}
@@ -119,7 +123,7 @@ func (c *Console) spaceRoot(ctx context.Context, id string) (*os.Root, error) {
 	if err != nil {
 		return nil, errPath
 	}
-	volume, err := os.OpenRoot(c.Spaces)
+	volume, err := os.OpenRoot(storageRoot)
 	if err != nil {
 		return nil, errPath
 	}
@@ -160,7 +164,7 @@ type fileListing struct {
 	Next  int         `json:"next,omitempty"`
 }
 
-func listDirectory(root *os.Root, name string, offset int) (fileListing, error) {
+func listDirectory(root *os.Root, name, query string, offset int) (fileListing, error) {
 	dir, err := openDirectory(root, name)
 	if err != nil {
 		return fileListing{}, errPath
@@ -170,9 +174,10 @@ func listDirectory(root *os.Root, name string, offset int) (fileListing, error) 
 	if err != nil {
 		return fileListing{}, errPath
 	}
+	query = strings.ToLower(strings.TrimSpace(query))
 	visible := entries[:0]
 	for _, entry := range entries {
-		if entry.Type().IsRegular() || entry.IsDir() {
+		if (entry.Type().IsRegular() || entry.IsDir()) && strings.Contains(strings.ToLower(entry.Name()), query) {
 			if _, err := relativePath(entry.Name(), false); err == nil {
 				visible = append(visible, entry)
 			}
@@ -204,7 +209,7 @@ func (c *Console) listFiles(w http.ResponseWriter, r *http.Request) {
 	}
 	offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
 	c.withSpace(w, r, func(_ context.Context, _ string, root *os.Root) {
-		result, err := listDirectory(root, name, offset)
+		result, err := listDirectory(root, name, r.URL.Query().Get("q"), offset)
 		if err != nil {
 			consoleError(w, http.StatusNotFound, err)
 			return
@@ -240,8 +245,16 @@ func (c *Console) getFile(w http.ResponseWriter, r *http.Request) {
 	})
 	if file != nil {
 		defer file.Close()
+		if r.URL.Query().Get("view") == "info" {
+			writeJSON(w, http.StatusOK, describeFile(name, info))
+			return
+		}
 		serveFile(w, r, file, path.Base(name), info)
 	}
+}
+
+func describeFile(name string, info fs.FileInfo) fileEntry {
+	return fileEntry{path.Base(name), name, false, info.Size(), info.ModTime().UnixMilli(), previewKind(name)}
 }
 
 func serveFile(w http.ResponseWriter, r *http.Request, file *os.File, name string, info fs.FileInfo) {
@@ -335,7 +348,7 @@ func (c *Console) putFile(w http.ResponseWriter, r *http.Request) {
 		if !c.mayWrite(ctx, w, space) {
 			return
 		}
-		err := c.replaceFile(root, space, name, staged, match, create, "edit")
+		err := c.replaceFile(ctx, root, space, name, staged, match, create, "edit")
 		if err != nil {
 			consoleError(w, http.StatusConflict, err)
 			return
@@ -349,7 +362,7 @@ func (c *Console) putFile(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (c *Console) replaceFile(root *os.Root, space, name string, source io.Reader, match string, create bool, reason string) error {
+func (c *Console) replaceFile(ctx context.Context, root *os.Root, space, name string, source io.Reader, match string, create bool, reason string) error {
 	dir, err := openDirectory(root, path.Dir(name))
 	if err != nil {
 		return errPath
@@ -390,7 +403,7 @@ func (c *Console) replaceFile(root *os.Root, space, name string, source io.Reade
 		}
 		return nil
 	}
-	if err := c.archive(space, name, reason, old, info); err != nil {
+	if err := c.archive(ctx, space, name, reason, old, info); err != nil {
 		return errors.New("无法归档现有版本。")
 	}
 	current, err := dir.Lstat(base)

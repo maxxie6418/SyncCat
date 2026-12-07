@@ -2,7 +2,9 @@ package syncthing
 
 import (
 	"context"
+	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"golang.org/x/mod/semver"
@@ -14,6 +16,7 @@ type FileEvent struct {
 	Space  string
 	Path   string
 	Action string
+	Device string
 }
 
 type DeviceConnectionEvent struct {
@@ -37,18 +40,18 @@ func (m *Manager) CaptureActivity() ActivityReader {
 			return engine, after, ActivityBatch{}, errUnavailable
 		}
 	}
-	api, current, done := m.engineAPI, m.started.UnixNano(), m.done
+	api, current, done, localDevice := m.engineAPI, m.started.UnixNano(), m.done, m.device
 	return func(ctx context.Context, engine int64, after int) (int64, int, ActivityBatch, error) {
 		select {
 		case <-done:
 			return engine, after, ActivityBatch{}, errUnavailable
 		default:
-			return api.activity(ctx, current, engine, after)
+			return api.activity(ctx, current, engine, after, localDevice)
 		}
 	}
 }
 
-func (api engineAPI) activity(ctx context.Context, current, engine int64, after int) (int64, int, ActivityBatch, error) {
+func (api engineAPI) activity(ctx context.Context, current, engine int64, after int, localDevice string) (int64, int, ActivityBatch, error) {
 	if engine != current {
 		after = 0
 	}
@@ -59,10 +62,11 @@ func (api engineAPI) activity(ctx context.Context, current, engine int64, after 
 		Data struct {
 			Folder, Item, Path, Type, Action string
 			ID, ClientName, ClientVersion    string
+			ModifiedBy                       string
 			Error                            *string
 		}
 	}
-	if err := api.rest(ctx, "GET", "events?events=LocalChangeDetected,ItemFinished,DeviceConnected&timeout=1&limit=256&since="+strconv.Itoa(after), nil, &items); err != nil {
+	if err := api.rest(ctx, "GET", "events?events=LocalChangeDetected,RemoteChangeDetected,ItemFinished,DeviceConnected&timeout=1&limit=256&since="+strconv.Itoa(after), nil, &items); err != nil {
 		return engine, after, ActivityBatch{}, err
 	}
 	var result ActivityBatch
@@ -83,6 +87,7 @@ func (api engineAPI) activity(ctx context.Context, current, engine int64, after 
 			}
 		}
 	}
+	var modifiers map[string]string
 	for _, event := range items {
 		after = max(after, event.ID)
 		if event.Type == "DeviceConnected" {
@@ -96,7 +101,7 @@ func (api engineAPI) activity(ctx context.Context, current, engine int64, after 
 		if event.Data.Type != "file" || event.Data.Folder == "" {
 			continue
 		}
-		name, action := event.Data.Path, "change"
+		name, action, device := event.Data.Path, "change", localDevice
 		if event.Type == "ItemFinished" {
 			name, action = event.Data.Item, "applied"
 			if event.Data.Error != nil && *event.Data.Error != "" {
@@ -107,10 +112,40 @@ func (api engineAPI) activity(ctx context.Context, current, engine int64, after 
 			case "added", "modified", "deleted":
 				action = event.Data.Action
 			}
+			if event.Type == "RemoteChangeDetected" {
+				if modifiers == nil {
+					modifiers = api.activityModifiers(ctx)
+				}
+				device = modifiers[event.Data.ModifiedBy]
+			}
 		}
-		result.Files = append(result.Files, FileEvent{event.ID, event.Time, event.Data.Folder, name, action})
+		result.Files = append(result.Files, FileEvent{
+			ID: event.ID, At: event.Time, Space: event.Data.Folder, Path: filepath.ToSlash(name), Action: action, Device: device,
+		})
 	}
 	return current, after, result, nil
+}
+
+// RemoteChangeDetected carries a short modifier ID. Resolve it only when it
+// uniquely names a configured device. This is not a report of remote delivery.
+func (api engineAPI) activityModifiers(ctx context.Context) map[string]string {
+	modifiers := make(map[string]string)
+	var devices []deviceConfig
+	if api.rest(ctx, "GET", "config/devices", nil, &devices) != nil {
+		return modifiers
+	}
+	for _, device := range devices {
+		short, _, full := strings.Cut(device.ID, "-")
+		if !full || len(short) != 7 {
+			continue
+		}
+		if _, exists := modifiers[short]; exists {
+			modifiers[short] = ""
+		} else {
+			modifiers[short] = device.ID
+		}
+	}
+	return modifiers
 }
 
 func (batch *ActivityBatch) addConnection(id string, at time.Time, version string) {

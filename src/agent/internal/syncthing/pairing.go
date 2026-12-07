@@ -13,8 +13,9 @@ const pairingDuration = 10 * time.Minute
 var errPairingClosed = errors.New("配对已关闭，请重新允许配对。")
 
 type pendingDevice struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	ReceivedAt string `json:"receivedAt,omitempty"`
 }
 
 func (m *Manager) pairingOpen() bool {
@@ -34,7 +35,7 @@ func (m *Manager) pendingDevices(ctx context.Context) ([]pendingDevice, error) {
 	for id, device := range observed {
 		// Syncthing records whole seconds. Exclude timestamps that may precede opening.
 		if !device.Time.Before(openedAt) && device.Time.Before(m.pairingUntil) {
-			out = append(out, pendingDevice{ID: id, Name: device.Name})
+			out = append(out, pendingDevice{ID: id, Name: device.Name, ReceivedAt: device.Time.UTC().Format(time.RFC3339Nano)})
 		}
 	}
 	slices.SortFunc(out, func(a, b pendingDevice) int { return strings.Compare(a.ID, b.ID) })

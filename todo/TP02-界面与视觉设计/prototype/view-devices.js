@@ -175,7 +175,7 @@
         <div role="tablist" class="device-function-tabs" aria-label="本机功能"></div>
         <div role="tablist" class="device-scope-switch" aria-label="设备管理范围">
           <button type="button" role="tab" id="tabLocalDevice" aria-controls="panelLocalDevice" aria-selected="true">本机设备</button>
-          <button type="button" role="tab" id="tabCloudDevices" aria-controls="panelCloudDevices" aria-selected="false" tabindex="-1">云端设备</button>
+          <button type="button" role="tab" id="tabCloudDevices" aria-controls="panelCloudDevices" aria-selected="false" tabindex="-1">已配对设备</button>
         </div>
       </div>
       <section role="tabpanel" id="panelLocalDevice" aria-labelledby="tabLocalDevice" class="device-local"></section>

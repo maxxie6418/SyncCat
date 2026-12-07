@@ -84,6 +84,11 @@ func serve(args []string) error {
 		return err
 	}
 	defer manager.Close()
+	if os.Getenv("SYNCCAT_NAS_STORAGE") == "1" {
+		if err := manager.ConfigureNASStorage("/nas-spaces"); err != nil {
+			log.Print(err)
+		}
+	}
 	network := connectivity.New(*state)
 	defer network.Close()
 	manager.SetTailnetPathProbe(network.HasBridgeSession)
@@ -110,7 +115,7 @@ func serve(args []string) error {
 		observation := observe.New(*state, os.Getenv("SYNCCAT_OBSERVATION_OFF") == "1")
 		defer observation.Close()
 		network.ObserveBridgeChanges(observation.Bridge)
-		console = &webadmin.Console{Manager: manager, Tailnet: network, Observation: observation, Spaces: *spaces, State: *state, Gate: gate}
+		console = &webadmin.Console{Manager: manager, Tailnet: network, Observation: observation, State: *state, Gate: gate}
 		console.UpdateFeed = updatefeed.Client{Version: appVersion, PublicKey: updatePublicKey}
 		console.UpdateSocket = os.Getenv("SYNCCAT_UPDATE_SOCKET")
 		console.Invites = shareinvite.New(manager, gate, os.Getenv("SYNCCAT_WEB_ORIGIN"), *spaces, shareinvite.Tailnet{
