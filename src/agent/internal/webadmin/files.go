@@ -246,15 +246,39 @@ func (c *Console) getFile(w http.ResponseWriter, r *http.Request) {
 	if file != nil {
 		defer file.Close()
 		if r.URL.Query().Get("view") == "info" {
-			writeJSON(w, http.StatusOK, describeFile(name, info))
+			writeJSON(w, http.StatusOK, c.describeFile(r.Context(), r.URL.Query().Get("space"), name, file, info))
 			return
 		}
 		serveFile(w, r, file, path.Base(name), info)
 	}
 }
 
-func describeFile(name string, info fs.FileInfo) fileEntry {
-	return fileEntry{path.Base(name), name, false, info.Size(), info.ModTime().UnixMilli(), previewKind(name)}
+type fileDetails struct {
+	fileEntry
+	CreatedAt     int64 `json:"createdAt,omitempty"`
+	LastAppliedAt int64 `json:"lastAppliedAt,omitempty"`
+}
+
+// Called only after the selected file has been opened within its authorized space.
+// A local apply event is historical evidence for this path, not a peer receipt.
+func (c *Console) describeFile(ctx context.Context, space, name string, file *os.File, info fs.FileInfo) fileDetails {
+	details := fileDetails{
+		fileEntry: fileEntry{path.Base(name), name, false, info.Size(), info.ModTime().UnixMilli(), previewKind(name)},
+		CreatedAt: creationTime(file, info),
+	}
+	if c.Activity != nil {
+		bounded, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
+		defer cancel()
+		var at int64
+		var action string
+		err := c.Activity.db.QueryRowContext(bounded, `SELECT at, action FROM activity
+ WHERE space = ? AND path = ? AND action IN ('applied', 'deleted') AND at <= ?
+ ORDER BY at DESC, id DESC LIMIT 1`, space, name, time.Now().UnixMilli()).Scan(&at, &action)
+		if err == nil && action == "applied" {
+			details.LastAppliedAt = at
+		}
+	}
+	return details
 }
 
 func serveFile(w http.ResponseWriter, r *http.Request, file *os.File, name string, info fs.FileInfo) {

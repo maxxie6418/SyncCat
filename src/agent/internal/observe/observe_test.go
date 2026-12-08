@@ -3,6 +3,7 @@ package observe
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -123,6 +124,167 @@ func TestDiagnosticExpiryAndAllowlistedEvents(t *testing.T) {
 	}
 }
 
+func TestDiagnosticGapReasonsAndRecovery(t *testing.T) {
+	s := New(t.TempDir(), false)
+	defer s.Close()
+	now := time.Now()
+	status, err := s.Start(now, "peer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var in int64
+	sample := func(failure error) {
+		in += 100
+		s.sample(t.Context(), Source{Read: func(context.Context) (Reading, error) {
+			return Reading{Engine: now, Links: []Link{{Device: "peer", Key: "one", In: in}}}, failure
+		}}, time.Second, status.Session)
+	}
+	sample(nil)
+	reasons := []struct {
+		err  error
+		code string
+	}{
+		{errors.New("private.example.invalid"), "source_unavailable"},
+		{context.DeadlineExceeded, "source_timeout"},
+		{ErrUnverified, "engine_unverified"},
+		{ErrEngineStopped, "engine_stopped"},
+		{ErrReadRejected, "source_rejected"},
+		{ErrInvalidReading, "source_incomplete"},
+	}
+	for _, reason := range reasons {
+		sample(reason.err)
+		sample(reason.err)
+		view := s.Status(time.Now())
+		if view.Gap != reason.code || len(view.Paths) != 0 {
+			t.Fatalf("unexpected live gap %q", view.Gap)
+		}
+	}
+	sample(nil)
+	if s.Status(time.Now()).Gap != "" {
+		t.Fatal("gap not cleared after recovery")
+	}
+	for _, mode := range []string{"diagnostic", "regular"} {
+		page, err := s.Query(Query{Mode: mode, Device: "peer", To: time.Now().UnixMilli()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		gaps, resumed := 0, 0
+		for _, record := range page.Records {
+			switch record.Kind {
+			case "gap":
+				if gaps >= len(reasons) || record.Reason != reasons[len(reasons)-1-gaps].code {
+					t.Fatalf("%s unexpected or unredacted reason %q", mode, record.Reason)
+				}
+				gaps++
+			case "resumed":
+				resumed++
+			case "traffic":
+				t.Fatalf("%s counted traffic across a failed read", mode)
+			}
+		}
+		if gaps != len(reasons) || resumed != 1 {
+			t.Fatalf("%s: %d gaps, %d recoveries", mode, gaps, resumed)
+		}
+	}
+}
+
+func TestImmediateDiagnosticReadBeforeNextTick(t *testing.T) {
+	for _, reason := range []string{"manual", "expired"} {
+		t.Run(reason, func(t *testing.T) {
+			service := New(t.TempDir(), false)
+			defer service.Close()
+			now := time.Now()
+			if _, err := service.Start(now, "private-device-id"); err != nil {
+				t.Fatal(err)
+			}
+			end := now.Add(15 * time.Minute)
+			if reason == "manual" {
+				end = now.Add(time.Millisecond)
+				service.Stop(end)
+			} else {
+				service.Status(end)
+			}
+			query := Query{Mode: "diagnostic", Device: "private-device-id", From: now.UnixMilli(), To: end.UnixMilli()}
+			for range 2 {
+				page, err := service.Query(query)
+				if err != nil || len(page.Records) != 2 || page.Records[0].Kind != "diagnostic_ended" ||
+					page.Records[0].Reason != reason || page.Records[1].Kind != "diagnostic_started" ||
+					page.Records[1].Device == query.Device || page.WriteGap {
+					t.Fatalf("unexpected immediate query: %+v, %v", page, err)
+				}
+			}
+		})
+	}
+}
+
+func TestDiagnosticReadDuringSample(t *testing.T) {
+	service := New(t.TempDir(), false)
+	defer service.Close()
+	now := time.Now()
+	if _, err := service.Start(now, "peer"); err != nil {
+		t.Fatal(err)
+	}
+	entered, release := make(chan struct{}), make(chan struct{})
+	service.Tick(context.Background(), now, func() Source {
+		return Source{
+			Read: func(context.Context) (Reading, error) { return Reading{Engine: now}, nil },
+			Events: func(ctx context.Context, _ int) ([]EngineEvent, error) {
+				close(entered)
+				select {
+				case <-release:
+				case <-ctx.Done():
+				}
+				return nil, nil
+			},
+		}
+	})
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("sampler did not read events")
+	}
+	service.Stop(time.Now())
+	query := Query{Mode: "diagnostic", Device: "peer", To: time.Now().UnixMilli()}
+	const readers = 6
+	results := make(chan bool, readers)
+	for range readers {
+		go func() {
+			page, err := service.Query(query)
+			counts := map[string]int{}
+			for _, row := range page.Records {
+				counts[row.Kind]++
+			}
+			results <- err == nil && !page.WriteGap && counts["diagnostic_started"] == 1 && counts["diagnostic_ended"] == 1
+		}()
+	}
+	close(release)
+	for range readers {
+		if !<-results {
+			t.Fatal("concurrent read lost or duplicated a session boundary")
+		}
+	}
+}
+
+func TestImmediateDiagnosticWriteFailureIsVisible(t *testing.T) {
+	service := New(t.TempDir(), false)
+	defer service.Close()
+	if err := os.MkdirAll(service.disk.root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(service.disk.root, "diagnostic"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	if _, err := service.Start(now, "peer"); err != nil {
+		t.Fatal(err)
+	}
+	service.Stop(now)
+	page, _ := service.Query(Query{Mode: "diagnostic", To: now.UnixMilli()})
+	if !page.WriteGap || !service.Status(now).WriteGap {
+		t.Fatal("failed flush did not flag the storage gap")
+	}
+}
+
 func TestStorageFailurePreservesLivePathAndReportsRecovery(t *testing.T) {
 	service := New(t.TempDir(), false)
 	defer service.Close()
@@ -155,5 +317,33 @@ func TestStorageFailurePreservesLivePathAndReportsRecovery(t *testing.T) {
 	page, err := service.Query(Query{Mode: "regular", To: now.Add(time.Minute).UnixMilli()})
 	if err != nil || len(page.Records) == 0 || page.Records[0].Reason != "storage_unavailable" {
 		t.Fatalf("storage recovery lacked a historical gap: %+v, %v", page, err)
+	}
+}
+
+func TestResourceHistoryRejectsGapsResetsAndExpiredData(t *testing.T) {
+	var history resourceHistory
+	start := time.Unix(1800000000, 0)
+	engine := start
+	add := func(minute int, cpu, read uint64) *ResourceTrend {
+		return history.add(start.Add(time.Duration(minute)*time.Minute), engine, &Usage{CPUMillis: &cpu, ReadBytes: &read})
+	}
+	add(0, 0, 10)
+	if history.due(start.Add(59 * time.Second)) {
+		t.Fatal("sampled more than once per minute")
+	}
+	first := add(1, 6000, 6010)
+	if first.Mean.Seconds != 60 || *first.Mean.CPU != 10 || *first.Mean.Read != 100 || first.Mean.Write != nil || first.Hours[23].CPU == nil {
+		t.Fatalf("bad mean %+v", first.Mean)
+	}
+	add(4, 9000, 8000)
+	engine = start.Add(time.Minute)
+	add(5, 50000, 22000)
+	after := add(6, 51000, 10)
+	if after.Mean.Seconds != 120 || *after.Mean.Read != 100 || *first.Mean.CPU != 10 {
+		t.Fatal("gap, restart or counter reset contaminated the average")
+	}
+	expired := add(1500, 53000, 3000)
+	if expired.Mean.Seconds != 0 || expired.Mean.CPU != nil || len(history.samples) != 1 {
+		t.Fatal("expired samples retained")
 	}
 }

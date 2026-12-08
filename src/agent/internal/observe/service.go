@@ -12,6 +12,32 @@ import (
 
 const regularInterval = 5 * time.Second
 
+// Only fixed codes can reach history or exports. Raw errors may contain
+// addresses, credentials or paths.
+var (
+	ErrUnverified     = errors.New("engine not verified")
+	ErrEngineStopped  = errors.New("engine stopped")
+	ErrReadRejected   = errors.New("observation rejected")
+	ErrInvalidReading = errors.New("invalid observation")
+)
+
+func gapReason(err error) string {
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return "source_timeout"
+	case errors.Is(err, ErrEngineStopped):
+		return "engine_stopped"
+	case errors.Is(err, ErrUnverified):
+		return "engine_unverified"
+	case errors.Is(err, ErrReadRejected):
+		return "source_rejected"
+	case errors.Is(err, ErrInvalidReading):
+		return "source_incomplete"
+	default:
+		return "source_unavailable"
+	}
+}
+
 type Source struct {
 	Read      func(context.Context) (Reading, error)
 	Events    func(context.Context, int) ([]EngineEvent, error)
@@ -31,9 +57,10 @@ type Series struct {
 }
 
 type Service struct {
-	disk store
-	mu   sync.Mutex
-	view Status
+	disk   store
+	writer sync.Mutex // Serialize draining pending events and appending them to disk.
+	mu     sync.Mutex
+	view   Status
 	// The agent loop schedules the only sampler. Commands can enqueue typed
 	// diagnostic events while the sampler is reading or writing.
 	active      atomic.Bool
@@ -41,6 +68,7 @@ type Service struct {
 	next        time.Time
 	tracker     Tracker
 	series      Series
+	resources   resourceHistory
 	gap         string
 	pending     []Record
 	dropped     bool
@@ -190,6 +218,9 @@ func (s *Service) sample(ctx context.Context, source Source, interval time.Durat
 	if source.Read != nil {
 		sampleCtx, done := context.WithTimeout(ctx, min(2*time.Second, interval))
 		reading, err = source.Read(sampleCtx)
+		if err != nil && sampleCtx.Err() != nil {
+			err = sampleCtx.Err()
+		}
 		done()
 	}
 	if ctx.Err() != nil {
@@ -200,8 +231,8 @@ func (s *Service) sample(ctx context.Context, source Source, interval time.Durat
 	paths := []Path{}
 	gap := ""
 	if source.Read == nil || err != nil {
-		gap = "source_unavailable"
-		if s.gap == "" {
+		gap = gapReason(err)
+		if s.gap != gap {
 			records = append(records, Record{At: now.UnixMilli(), Kind: "gap", Reason: gap})
 		}
 		s.tracker = Tracker{}
@@ -212,7 +243,20 @@ func (s *Service) sample(ctx context.Context, source Source, interval time.Durat
 		}
 	}
 	s.gap = gap
+	var trend *ResourceTrend
+	if s.resources.due(now) {
+		var usage *Usage
+		if !reading.Engine.IsZero() && gap == "" {
+			usage = processUsage(source.EnginePID)
+		}
+		trend = s.resources.add(now, reading.Engine, usage)
+	}
+	s.writer.Lock()
+	defer s.writer.Unlock()
 	s.mu.Lock()
+	if trend != nil {
+		s.view.Resources = trend
+	}
 	s.expire(now)
 	if s.view.Session != session {
 		session = nil
@@ -302,8 +346,27 @@ func (s *Service) persist(now time.Time, regular, deep []Record) {
 	s.mu.Unlock()
 }
 
+// A first-page read or export can immediately follow Stop, before the next
+// sampler tick. Wait for any in-flight batch and publish queued events once.
+func (s *Service) flushEvents(now time.Time) {
+	s.writer.Lock()
+	defer s.writer.Unlock()
+	s.mu.Lock()
+	events := s.takeEvents(now)
+	s.mu.Unlock()
+	if len(events) != 0 && s.disk.append("diagnostic", events, now) != nil {
+		s.mu.Lock()
+		s.view.WriteGap = true
+		s.mu.Unlock()
+	}
+}
+
 func (s *Service) Query(query Query) (Page, error) {
-	page, err := s.disk.query(query, time.Now())
+	now := time.Now()
+	if query.Mode == "diagnostic" && query.Cursor == nil && query.From <= query.To {
+		s.flushEvents(now)
+	}
+	page, err := s.disk.query(query, now)
 	s.mu.Lock()
 	page.WriteGap = s.view.WriteGap
 	s.mu.Unlock()
@@ -312,6 +375,8 @@ func (s *Service) Query(query Query) (Page, error) {
 
 func (s *Service) Close() {
 	s.worker.Wait()
+	s.writer.Lock()
+	defer s.writer.Unlock()
 	now := time.Now()
 	s.mu.Lock()
 	s.finish(now, "shutdown")

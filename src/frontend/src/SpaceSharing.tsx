@@ -2,6 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { deviceStatus, nativePathLabel } from './model';
 import type { Device, PeerProgress, Space } from './model';
+import { eventLabels, groupActivity, useActivityHistory } from './useActivityHistory';
+import { ResultNotice } from './web/consoleState';
 import { PeerConfirm } from './PeerConfirm';
 import { Modal } from './Modal';
 import { SendLinkInvite } from './LinkInvites';
@@ -27,15 +29,57 @@ function shareStatus(peer: PeerProgress) {
 
 function progressText(peer: PeerProgress) {
   if (peer.completion == null || peer.needItems == null) return '进度未知';
-  return `${percent.format(peer.completion)}% · ${peer.needItems.toLocaleString('zh-CN')} 项待同步`;
+  const progress = peer.completion < 100 && peer.completion >= 99.95 ? '<100%' : percent.format(peer.completion) + '%';
+  if (peer.needItems === 0 && peer.needDeletes) return `${progress} · 待删除 ${peer.needDeletes.toLocaleString('zh-CN')} 项`;
+  const deletes = peer.needDeletes == null ? ' · 删除进度未知'
+    : peer.needDeletes > 0 ? ' · 待删除 ' + peer.needDeletes.toLocaleString('zh-CN') + ' 项' : '';
+  return `${progress} · ${peer.needItems.toLocaleString('zh-CN')} 项待同步${deletes}`;
 }
 
-export function SpaceSharing({ space, ws, openActivity }: { space: Space; ws: Workspace; openActivity: (id: string) => void }) {
+export function SpaceActivity({ space, ws, openActivity }: {
+  space: Space; ws: Workspace; openActivity: (id: string, action?: string, path?: string) => void;
+}) {
+  const [action, setAction] = useState('');
+  const enabled = Boolean(ws.snapshot?.activityAvailable && ws.connected && space.id);
+  const records = useActivityHistory(ws.web, enabled, { q: '', space: space.id, action }, 30000);
+  const groups = groupActivity(records.value?.items ?? []);
+  const recent = groups.flatMap(group => group[0].batchTotal ? [group[0]] : group)
+    .sort((a, b) => b.at - a.at || b.id - a.id).slice(0, 5);
+  return <Card title="文件活动记录" tip="显示当前空间最近 5 条活动。同目录短时批量变动合并显示。"
+    action={<div className="sp-tools">
+      <select className="setting-select" aria-label="筛选当前空间活动" value={action} disabled={!enabled}
+        onChange={event => setAction(event.target.value)}>
+        <option value="">全部类型</option>
+        {Object.entries(eventLabels).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+      </select>
+      <button type="button" className="btn" disabled={!enabled} onClick={() => openActivity(space.id, action)}>查看日志</button>
+    </div>}>
+    {!enabled && <p className="muted">文件活动暂不可用</p>}
+    <ResultNotice error={records.error} pending={enabled && !records.value} />
+    {records.value && !recent.length && <p className="muted">暂无符合条件的活动</p>}
+    <ul className="space-activity">{recent.map(item => {
+      const directory = item.path.slice(0, item.path.lastIndexOf('/') + 1);
+      const path = item.batchTotal ? directory : item.path;
+      const label = item.batchTotal ? (directory || '根目录') + ' · ' + item.batchTotal + ' 项' : item.path;
+      return <li key={item.id}>
+        <time className="mono" dateTime={new Date(item.at).toISOString()}>{observedTime.format(item.at)}</time>
+        <span>{eventLabels[item.action] ?? item.action}</span>
+        <button type="button" className="text-btn" title={label}
+          onClick={() => openActivity(space.id, item.action, path)}>{label}</button>
+      </li>;
+    })}</ul>
+  </Card>;
+}
+
+export function SpaceSharing({ space, ws }: { space: Space; ws: Workspace }) {
   const [selected, setSelected] = useState('');
   const [inviting, setInviting] = useState(false);
   const [inviteError, setInviteError] = useState('');
   const [stopping, setStopping] = useState<PeerProgress | null>(null);
   const peers = space.peers ?? [];
+  const activePeers = peers.filter(peer => peer.state !== 'notSharing');
+  const completed = activePeers.filter(peer => !peer.stale && peer.state === 'valid' && peer.needItems === 0 && peer.needDeletes === 0 && peer.completion === 100);
+  const unknown = activePeers.filter(peer => peer.stale || peer.state !== 'valid' || peer.needItems == null || peer.needDeletes == null || peer.completion == null);
   const devices = new Map(ws.snapshot?.devices?.map(device => [device.id, device]));
   const memberIds = new Set(peers.map(peer => peer.deviceId));
   const available = (ws.snapshot?.devices ?? []).filter(device => !memberIds.has(device.id));
@@ -65,6 +109,11 @@ export function SpaceSharing({ space, ws, openActivity }: { space: Space; ws: Wo
       <button type="button" className="btn" disabled={disabled || !available.length} onClick={() => setInviting(true)}>邀请设备</button>
       <SendLinkInvite ws={ws} folderId={space.id} disabled={disabled} />
     </div>}>
+    {activePeers.length > 0 && <div className="space-completion">
+      <span>对端同步进度</span>
+      <progress aria-label="已追平设备数" max={activePeers.length} value={completed.length} />
+      <span className="mono">{completed.length} / {activePeers.length} 台已追平{unknown.length ? ` · ${unknown.length} 台待核对` : ''}</span>
+    </div>}
     {peers.length ? <ul className="peer-rows">
       {peers.map(peer => {
         const device = devices.get(peer.deviceId);
@@ -75,7 +124,9 @@ export function SpaceSharing({ space, ws, openActivity }: { space: Space; ws: Wo
           <div className="peer-name">
             <strong>{deviceName(peer.deviceId, device)}</strong>
             <span>{peer.stale ? '上次' : ''}{shareStatus(peer)} · <span className="mono">{progressText(peer)}</span></span>
-            {peer.stale && time ? <span>最近观测 <time className="mono" dateTime={peer.observedAt}>{time}</time></span> : null}
+            {peer.completion != null && !peer.stale && peer.state === 'valid' &&
+              <progress aria-label={deviceName(peer.deviceId, device) + ' 同步进度'} max={100} value={peer.completion} />}
+            {time ? <span>最近观测 <time className="mono" dateTime={peer.observedAt}>{time}</time></span> : null}
           </div>
           {device ? <div className="peer-path"><Badge status={deviceStatus(device)} />{device.connected ? <span>{nativePathLabel(device.path)}</span> : null}</div> : null}
           <button className="btn danger" disabled={disabled} onClick={() => setStopping(peer)}>{action}</button>
@@ -95,10 +146,6 @@ export function SpaceSharing({ space, ws, openActivity }: { space: Space; ws: Wo
       </label>
       {inviteError && <p className="app-modal-problem" role="alert">{inviteError}</p>}
     </Modal>}
-    <div className="space-activity">
-      <div className="card-head"><h3>文件活动记录</h3>
-        <button className="btn" type="button" disabled={!ws.snapshot?.activityAvailable} onClick={() => openActivity(space.id)}>全部活动</button></div>
-    </div>
     {stopping ? <PeerConfirm title={stopTitle} detail={`停止向「${deviceName(stopping.deviceId, devices.get(stopping.deviceId))}」分享此空间。双方已有文件保留。`}
       busy={busy} confirmDisabled={!ready} onCancel={() => setStopping(null)} onConfirm={async () => {
         const result = await ws.share('stop_sharing', space.id, stopping.deviceId);

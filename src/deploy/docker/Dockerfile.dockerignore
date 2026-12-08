@@ -9,6 +9,14 @@
 !agent/internal/
 !agent/internal/observe/
 !agent/internal/observe/*.go
+!agent/internal/connectivity/
+!agent/internal/connectivity/*.go
+!agent/internal/tailnet/
+!agent/internal/tailnet/*.go
+!agent/internal/shareinvite/
+!agent/internal/shareinvite/*.go
+!agent/internal/updatefeed/
+!agent/internal/updatefeed/*.go
 !agent/internal/syncthing/
 !agent/internal/syncthing/*.go
 !agent/internal/webadmin/
@@ -23,6 +31,7 @@
 !frontend/src/**
 !scripts/
 !scripts/syncthing.lock.json
+!scripts/desktop-update-public-key.txt
 frontend/node_modules
 frontend/dist
 frontend/dist-web

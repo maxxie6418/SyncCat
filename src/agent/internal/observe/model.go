@@ -58,6 +58,7 @@ type SessionEnd struct {
 }
 
 type Status struct {
+	Resources *ResourceTrend            `json:"resources,omitempty"`
 	At        int64                     `json:"at,omitempty"`
 	Paths     []Path                    `json:"paths"`
 	Gap       string                    `json:"gap,omitempty"`

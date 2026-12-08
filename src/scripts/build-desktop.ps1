@@ -3,6 +3,7 @@
 param(
     [switch]$DebugBuild,
     [switch]$SidecarsOnly,
+    [switch]$PortableFolder,
     [switch]$WindowsBundles
 )
 
@@ -17,7 +18,10 @@ $cache = (New-Item -ItemType Directory -Force (Join-Path $PSScriptRoot '.cache')
 $version = (Get-Content -Raw -LiteralPath (Join-Path $sourceDir 'VERSION')).Trim()
 $lock = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'syncthing.lock.json') | ConvertFrom-Json -AsHashtable
 $target = ((& rustc -vV | Select-String '^host: (.+)$').Matches.Groups[1].Value).Trim()
-if ($WindowsBundles -and (!$IsWindows -or $target -ne 'x86_64-pc-windows-msvc' -or $DebugBuild -or $SidecarsOnly)) {
+if ($WindowsBundles -and $PortableFolder) {
+    throw 'Choose -PortableFolder for a local folder or -WindowsBundles for release artifacts.'
+}
+if (($WindowsBundles -or $PortableFolder) -and (!$IsWindows -or $target -ne 'x86_64-pc-windows-msvc' -or $DebugBuild -or $SidecarsOnly)) {
     throw 'Windows bundles require a Windows x64 release build.'
 }
 $asset = $lock.assets[$target]
@@ -107,13 +111,24 @@ if ($IsWindows -and (Get-Item -LiteralPath $shell).VersionInfo.ProductVersion -n
     throw 'The desktop executable version does not match src/VERSION.'
 }
 
-$out = (New-Item -ItemType Directory -Force (Join-Path $releaseRoot "v$version/$target/$profile")).FullName
+if ($PortableFolder) {
+    # Keep existing portable copies intact, including any currently in use.
+    $parent = (New-Item -ItemType Directory -Force (Join-Path $releaseRoot "v$version")).FullName
+    $folder = Join-Path $parent "SyncCat-v$version-windows-x64-portable"
+    if (Test-Path -LiteralPath $folder) {
+        $folder += '-' + (Get-Date -Format 'yyyyMMdd-HHmmss')
+    }
+    $out = (New-Item -ItemType Directory -Path $folder).FullName
+} else {
+    $out = (New-Item -ItemType Directory -Force (Join-Path $releaseRoot "v$version/$target/$profile")).FullName
+}
 Copy-Item -LiteralPath $shell -Destination (Join-Path $out "SyncCat$extension") -Force
 Copy-Item -LiteralPath $engine -Destination (Join-Path $out "syncthing$extension") -Force
 Copy-Item -LiteralPath $agentBinary -Destination (Join-Path $out "synccat-agent$extension") -Force
 Copy-Item -LiteralPath $updaterBinary -Destination (Join-Path $out "synccat-updater$extension") -Force
 Copy-Item -LiteralPath $notices -Destination $out -Recurse -Force
 Write-Host "SyncCat $version with Syncthing $($lock.version): $(Join-Path $out "SyncCat$extension")"
+if ($PortableFolder) { Write-Output $out; return }
 
 if ($WindowsBundles) {
     $packageRoot = Join-Path $releaseRoot "v$version"

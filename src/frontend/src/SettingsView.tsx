@@ -5,7 +5,6 @@ import { UpdateControls } from './UpdateControls';
 import { DesktopRateLimits } from './RateLimits';
 import { Card, DisabledAction, Tabs, Tip } from './ui';
 import type { Workspace } from './useWorkspace';
-import { formatBytes } from './model';
 import type { RetentionLimit } from './model';
 import { AdministratorSettings, TransferSettings } from './web/ServerSettings';
 import './settings.css';
@@ -24,7 +23,7 @@ function PendingSwitch({ name }: { name: string }) {
 
 function retentionText(limit?: RetentionLimit) {
   if (!limit) return '等待读取';
-  return `${limit.days} 天${limit.bytes > 0 ? ` · ${formatBytes(limit.bytes)}` : ''}`;
+  return `${limit.days} 天${limit.bytes > 0 ? ` · ${limit.bytes / (1024 * 1024)} MiB` : ''}`;
 }
 
 function AutostartSetting() {
@@ -129,7 +128,7 @@ export function SettingsView({ ws, theme, setTheme, openDiagnostics, showGuide }
       </> },
       { id: 'security', label: '安全与日志', content: <>
         {ws.web ? <AdministratorSettings /> : <Card title="安全口令"><Setting name="冻结与解冻验证"><DisabledAction>修改口令</DisabledAction></Setting></Card>}
-        <Card title="日志保留上限">
+        <Card title="日志保留上限" tip="按天数和存储容量双重限制，先达到的上限生效。文件活动记录还受条数限制。">
           <Setting name="文件活动记录"><span className="muted">{snapshot?.activityAvailable ? retentionText(snapshot.activityRetention) : '暂不可用'}</span></Setting>
           <Setting name="常规网络记录"><span className="muted">{snapshot?.observation?.disabled ? '已关闭' : retentionText(snapshot?.observation?.retention?.regular)}</span></Setting>
           <Setting name="诊断会话记录"><span className="muted">{snapshot?.observation?.disabled ? '已关闭' : retentionText(snapshot?.observation?.retention?.diagnostic)}</span></Setting>

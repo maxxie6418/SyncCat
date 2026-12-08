@@ -59,6 +59,11 @@
 
 .settings-pane .setting-desc { line-height: 1.45; }
 
+.settings-rate-form { display: grid; gap: 10px; min-width: 0; }
+.settings-rate-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(120px, 100%), 1fr)); gap: 10px; }
+.settings-rate-form :is(input, select) { min-width: 0; max-width: 100%; }
+.settings-rate-form .preview-field { min-width: 0; margin: 0; }
+.settings-switch:disabled { cursor: default; opacity: .55; }
 .settings-facts { margin: 0; }
 .settings-facts dt { flex: none; max-width: 48%; color: var(--text-secondary); }
 .settings-facts dd {

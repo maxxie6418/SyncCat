@@ -228,6 +228,7 @@
     const host = document.getElementById(containerId);
     if (!host) return { setPlatform() {} };
 
+    const folded = new Set();
     let activeSpaceId = BROWSER_SPACES[0].id;
     let activeFolderId = BROWSER_SPACES[0].folders[1].id;
     let activeFileId = BROWSER_SPACES[0].entries.ob[2].id;
@@ -277,6 +278,7 @@
     }
 
     function selectSpace(spaceId) {
+      folded.clear();
       activeSpaceId = spaceId;
       const sp = getSpace();
       activeFolderId = sp.folders[0].id;
@@ -290,6 +292,13 @@
     function selectFolder(folderId) {
       activeFolderId = folderId;
       const sp = getSpace();
+      const folder = sp.folders.find(entry => entry.id === folderId);
+      for (const parent of sp.folders) {
+        if (parent.path === '/' || folder?.path.startsWith(parent.path + '/')) folded.delete(parent.id);
+      }
+      searchQuery = '';
+      const search = host.querySelector('#browserSearchInput');
+      if (search) search.value = '';
       const firstFile = (sp.entries[activeFolderId] || []).find(e => e.kind === 'file');
       activeFileId = firstFile ? firstFile.id : '';
       viewMode = 'preview';
@@ -327,17 +336,23 @@
 
     function buildTreeHtml() {
       const sp = getSpace();
-      return sp.folders.map(f => {
+      let hiddenBelow = Infinity;
+      return sp.folders.map((f, index) => {
+        if (f.depth > hiddenBelow) return '';
+        const parent = sp.folders[index + 1]?.depth > f.depth;
+        hiddenBelow = folded.has(f.id) ? f.depth : Infinity;
         const isActive = f.id === activeFolderId;
         const padLeft = 8 + f.depth * 14;
         return `
-          <button type="button" class="tree-node-btn ${isActive ? 'active' : ''}" style="padding-left:${padLeft}px;" data-br-folder="${ui.esc(f.id)}">
+          <div class="tree-node-row" style="padding-left:${padLeft}px">
+          ${parent ? `<button type="button" data-br-toggle="${ui.esc(f.id)}" aria-label="切换 ${ui.esc(f.name)}" aria-expanded="${!folded.has(f.id)}">${folded.has(f.id) ? '▸' : '▾'}</button>` : '<span></span>'}
+          <button type="button" class="tree-node-btn ${isActive ? 'active' : ''}" data-br-folder="${ui.esc(f.id)}">
             <span class="tree-node-left">
               <span class="tree-node-ico" style="color:${isActive ? 'var(--brand)' : sp.color};display:inline-flex;">${ui.icons.folderOpen}</span>
               <span class="tree-node-label mono">${ui.esc(f.name)}</span>
             </span>
             <span class="kpi-sub mono">${f.count}</span>
-          </button>`;
+          </button></div>`;
       }).join('');
     }
 
@@ -459,7 +474,8 @@
               <div><dt>同步状态</dt><dd>${syncBadge}</dd></div>
               <div><dt>创建时间</dt><dd class="mono">${ui.esc(file.createdAt)}</dd></div>
               <div><dt>修改时间</dt><dd class="mono">${ui.esc(file.modifiedAt)}</dd></div>
-              <div><dt>最近成功同步时间</dt><dd class="mono">${ui.esc(file.lastSyncedAt || '尚无成功记录')}</dd></div>
+              <div><dt>本机最近应用</dt><dd class="mono">${ui.esc(file.lastSyncedAt || '未知')}</dd></div>
+              <div><dt>对端送达</dt><dd>未知</dd></div>
             </dl>
           </section>
           ${bodySection}
@@ -487,6 +503,17 @@
     }
 
     function bindTreeEvents() {
+      host.querySelectorAll('[data-br-toggle]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const id = btn.dataset.brToggle;
+          if (folded.has(id)) folded.delete(id);
+          else folded.add(id);
+          const tree = host.querySelector('#browserTreeScroll');
+          tree.innerHTML = buildTreeHtml();
+          bindTreeEvents();
+          tree.querySelector(`[data-br-toggle="${CSS.escape(id)}"]`)?.focus();
+        });
+      });
       host.querySelectorAll('[data-br-folder]').forEach(btn => {
         btn.addEventListener('click', () => selectFolder(btn.dataset.brFolder));
       });
@@ -711,6 +738,7 @@
         const target = locate(name, path) ?? locate(name);
         if (!target) return false;
         if (!target.file) { selectSpace(target.space.id); return true; }
+        folded.clear();
         activeSpaceId = target.space.id;
         activeFolderId = target.folder.id;
         activeFileId = target.file.id;

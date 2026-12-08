@@ -5,7 +5,9 @@ import { displayTime, formatBytes, spaceStatus } from './model';
 import type { Space, SpaceStorage } from './model';
 import { Badge, Blank, Card, DisabledAction, Icon, Placeholder, Tip } from './ui';
 import type { Workspace } from './useWorkspace';
-import { SpaceInvitations, SpaceSharing } from './SpaceSharing';
+import { useConflicts } from './useConflicts';
+import type { ConflictNotice } from './useConflicts';
+import { SpaceActivity, SpaceInvitations, SpaceSharing } from './SpaceSharing';
 import { SpaceStorageSelect } from './SpaceStorageSelect';
 import { SyncModeSettings } from './SyncModeSettings';
 import { desktop } from './runtime';
@@ -14,7 +16,7 @@ import { api } from './web/requests';
 import { consoleURL, ResultNotice, useResourceQuery, VerifyDialog } from './web/consoleState';
 import './spaces.css';
 
-type Props = { ws: Workspace; selectedId: string | null; onSelect: (id: string | null) => void; focusInvitations?: boolean; startCreating?: boolean; openBrowser: (id: string) => void; openActivity: (id: string) => void };
+type Props = { showConflict: (notice: ConflictNotice) => void; ws: Workspace; selectedId: string | null; onSelect: (id: string | null) => void; focusInvitations?: boolean; startCreating?: boolean; openBrowser: (id: string) => void; openActivity: (id: string, action?: string, path?: string) => void };
 type Change = { kind: 'rename' | 'remove' | 'pause' | 'scan' | 'ignore' | 'versions'; space: Space };
 
 function indexedSize(space: Space) {
@@ -148,7 +150,11 @@ function RetentionSettings({ space, web, dismiss }: { space: Space; web: boolean
   </VerifyDialog>;
 }
 
-function Details({ space, ws, change, openBrowser, openActivity }: { space: Space; ws: Workspace; change: (value: Change) => void; openBrowser: (id: string) => void; openActivity: (id: string) => void }) {
+function Details({ space, ws, change, openBrowser, openActivity, showConflict }: Pick<Props, 'ws' | 'openBrowser' | 'openActivity' | 'showConflict'> & {
+  space: Space; change: (value: Change) => void;
+}) {
+  const conflicts = useConflicts(ws);
+  const matches = conflicts.value?.items.filter(item => item.space === space.id) ?? [];
   const disabled = !!ws.pending;
   const status = spaceStatus(space);
   const time = displayTime(ws.snapshot?.observedAt);
@@ -171,7 +177,15 @@ function Details({ space, ws, change, openBrowser, openActivity }: { space: Spac
       </dl>
       {(space.issue || status.tone === 'error' || space.state === 'unknown' && !space.paused) && <p className="sp-inline-issue" role="status">{space.issue || (status.tone === 'error' ? '引擎报告空间异常，未返回详细原因。' : '尚未取得此空间的引擎状态。')}</p>}
     </Card>
-    <SpaceSharing space={space} ws={ws} openActivity={openActivity} />
+    <SpaceSharing space={space} ws={ws} />
+    {(matches.length > 0 || conflicts.error || conflicts.value?.partial) && <Card title="近期冲突" tip="近 30 天内记录且仍存在的冲突副本。">
+      <ul className="space-conflicts">{matches.map(item => <li key={item.id}>
+        <button type="button" className="text-btn" onClick={() => showConflict(item)}>{item.path}</button>
+        <time className="mono">{new Date(item.at).toLocaleString('zh-CN')}</time>
+      </li>)}</ul>
+      {(conflicts.error || conflicts.value?.partial) && <small role="status" className="muted">{conflicts.error || '仅显示可核对的近期冲突'}</small>}
+    </Card>}
+    <SpaceActivity ws={ws} space={space} openActivity={openActivity} />
     <Card title="附属重点关注" action={<DisabledAction>离开前一键核验</DisabledAction>}>
       <Placeholder>重点关注暂未接入</Placeholder>
     </Card>
@@ -195,7 +209,7 @@ function Details({ space, ws, change, openBrowser, openActivity }: { space: Spac
   </section>;
 }
 
-export function SpacesView({ ws, selectedId, onSelect, focusInvitations, startCreating, openBrowser, openActivity, onJoinLink }: Props & { onJoinLink: () => void }) {
+export function SpacesView({ ws, selectedId, onSelect, focusInvitations, startCreating, openBrowser, openActivity, showConflict, onJoinLink }: Props & { onJoinLink: () => void }) {
   const selectedEntry = useRef<HTMLButtonElement>(null);
   const [query, setQuery] = useState('');
   const [change, setChange] = useState<Change | null>(null);
@@ -270,7 +284,7 @@ export function SpacesView({ ws, selectedId, onSelect, focusInvitations, startCr
       <SpaceInvitations ws={ws} focusOnOpen={focusInvitations} onAccepted={id => { setQuery(''); onSelect(id); }} />
       <footer className="sp-count mono"><span>{ready ? term ? visible.length + ' / ' + spaces.length + ' 个空间' : spaces.length + ' 个空间' : '空间数待获取'}</span><span>{sum}</span></footer>
     </aside>
-    {selected ? <Details key={selected.id} space={selected} ws={ws} change={setChange} openBrowser={openBrowser} openActivity={openActivity} /> :
+    {selected ? <Details showConflict={showConflict} key={selected.id} space={selected} ws={ws} change={setChange} openBrowser={openBrowser} openActivity={openActivity} /> :
       <section className="sp-empty"><Blank title={emptyTitle} detail={emptyDetail} />{ready && !!term && <button className="text-btn" onClick={() => setQuery('')}>清除搜索</button>}</section>}
     {creating && <Modal title="新建同步空间" size="medium" busy={Boolean(ws.pending)} onCancel={() => setCreating(false)}
       onSubmit={event => {

@@ -144,9 +144,7 @@ export function EngineActivity({ title, snapshot, samples }: { title: string, sn
   const traffic = snapshot?.engineState === 'ready' ? snapshot.traffic : undefined;
   const rates = trafficRates(snapshot, samples);
   const memory = snapshot?.engineState === 'ready' ? snapshot.engineMemoryBytes : undefined;
-  const before = samples.at(-2), current = samples.at(-1);
-  const cpu = before?.cpuMillis != null && current?.cpuMillis != null && current.time > before.time
-    && current.cpuMillis >= before.cpuMillis ? 100 * (current.cpuMillis - before.cpuMillis) / (current.time - before.time) : null;
+  const cpu = resourceRates(snapshot, samples).cpu ?? null;
   return <Card title={title} action={<span className="device-tag">{snapshot?.deviceName || '本机'}</span>}>
     <SpeedReadings rates={rates} />
     <RateChart rates={rates} />

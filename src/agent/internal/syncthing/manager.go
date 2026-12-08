@@ -86,7 +86,11 @@ type TransferTotals struct {
 	OutBytesTotal int64  `json:"outBytesTotal"`
 }
 
-var errUnavailable = errors.New("引擎尚未就绪，请刷新或重试启动。")
+var (
+	errUnavailable = errors.New("引擎尚未就绪，请刷新或重试启动。")
+	errRejected    = errors.New("引擎未接受操作，请刷新状态后重试。")
+	errIncomplete  = errors.New("引擎状态响应不完整。")
+)
 
 func New(binary, root, app, expected string) (*Manager, error) {
 	if !filepath.IsAbs(root) || !filepath.IsAbs(binary) {
@@ -248,14 +252,14 @@ func (m engineAPI) rest(ctx context.Context, method, path string, body, out any)
 	}
 	defer res.Body.Close()
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		return errors.New("引擎未接受操作，请刷新状态后重试。")
+		return errRejected
 	}
 	if out == nil {
 		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 4096))
 		return nil
 	}
 	if err = json.NewDecoder(io.LimitReader(res.Body, 16<<20)).Decode(out); err != nil {
-		return errors.New("引擎状态响应不完整。")
+		return errIncomplete
 	}
 	return nil
 }

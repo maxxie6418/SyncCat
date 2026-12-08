@@ -22,7 +22,7 @@
     },
     relay: {
       peer: '远程节点', context: '通过同步中继', channel: 'ST Relay', exit: 'unknown', time: '14:36:17',
-      target: '198.51.100.8:22067', processPath: enginePath,
+      target: '198.51.100.8:22067', ip: '198.51.100.8', processPath: enginePath,
       socket: '127.0.0.1:7890 · TCP', systemProxy: '手动开启', explicit: 'ALL_PROXY 已配置', ingress: '本机显式代理', route: '引擎连接到本机代理端口',
       title: '已连到本机代理，最终出口未知',
       reason: '引擎把去往 ST Relay 的连接交给了本机代理。还缺少它以哪个出口连接中继的记录。',
@@ -31,7 +31,7 @@
     },
     tailnet: {
       peer: 'HomeLab-Hub', context: 'M2 预览', channel: 'TS Direct', exit: 'unknown', time: '14:41:53',
-      target: '203.0.113.24:41641', processPath: agentPath,
+      target: '203.0.113.24:41641', ip: '203.0.113.24', processPath: agentPath,
       socket: '203.0.113.24:41641 · UDP', systemProxy: '未采集', explicit: '引擎未设置 ALL_PROXY', ingress: '虚拟网卡', route: '外层目标路由指向虚拟网卡',
       title: '尾网已直连，本机出口待确认',
       reason: '两端在 Tailscale 上直接通信。Go 后台的外层 UDP 流量进入了虚拟网卡，后续出口尚无记录。',
@@ -91,7 +91,12 @@
     if (s.exit === 'direct') return `<div class="proxy-next"><h4>无需更改设置</h4><p>当前连接已从本机直出，可以保持现有设置。</p></div>`;
     if (s.exit === 'unknown') return `<div class="proxy-next"><h4>先确认代理客户端的实际出口</h4>
       <p>${ui.esc(s.inspect)}</p><p class="proxy-check-target"><span>核对目标</span> <code class="mono">${ui.esc(s.target)}</code></p>
-      <p>传输期间字节增加时，DIRECT 表示本机直出，代理节点名称表示经该节点转发。查不到对应记录时保留“出口未知”。</p></div>`;
+      <p>传输期间字节增加时，DIRECT 表示本机直出，代理节点名称表示经该节点转发。查不到对应记录时保留“出口未知”。</p>
+      <label><input type="checkbox" data-match-exit> 已核对时间、进程、目标和实际出站，确认传输字节增加</label>
+      <div class="proxy-decisions">
+        <button type="button" class="btn" disabled data-review="direct">记录为本机直出</button>
+        <button type="button" class="btn" disabled data-review="proxied">记录为代理转发</button>
+      </div></div>`;
     return `<div class="proxy-next"><h4>希望这条连接怎么走？</h4>
       <div class="proxy-decisions"><button type="button" class="btn" data-proxy-choice="keep" aria-pressed="false">保留当前代理</button>
         <button type="button" class="btn btn-primary" data-proxy-choice="guide" aria-controls="proxyDirectGuide" aria-expanded="false">查看直出设置</button></div>
@@ -117,10 +122,27 @@
     });
     const record = host.querySelector('.proxy-record');
     const feedback = host.querySelector('[role="status"]');
+    const reviews = new Map();
+    let selected;
+    record.addEventListener('change', event => {
+      if (!event.target.matches('[data-match-exit]')) return;
+      record.querySelectorAll('[data-review]').forEach(button => { button.disabled = !event.target.checked; });
+    });
     function selectConnection(key) {
       if (!Object.hasOwn(records, key)) return false;
       host.querySelectorAll('[data-connection]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.connection === key)));
-      record.innerHTML = renderRecord(records[key]);
+      selected = key;
+      const original = records[key];
+      const exit = reviews.get(key);
+      const sample = exit ? {
+        ...original, exit, title: exitLabels[exit] + '（人工核对）',
+        reason: '人工结果只对应本次取样，重新取样后失效。',
+        trace: '已人工核对同期连接的进程、目标、实际出站和传输字节增量。'
+      } : original;
+      const badge = host.querySelector('[data-connection="' + key + '"] .proxy-exit');
+      badge.dataset.exit = sample.exit;
+      badge.textContent = exitLabels[sample.exit] + (exit ? '（人工核对）' : '');
+      record.innerHTML = renderRecord(sample) + (exit ? '<button type="button" class="btn" data-resample>重新取样</button>' : '');
       feedback.textContent = '';
       return true;
     }
@@ -128,6 +150,14 @@
       const button = event.target.closest('button');
       if (!button) return;
       if (button.dataset.connection) selectConnection(button.dataset.connection);
+      if (button.dataset.review && record.querySelector('[data-match-exit]')?.checked) {
+        reviews.set(selected, button.dataset.review);
+        selectConnection(selected);
+      }
+      if (button.hasAttribute('data-resample')) {
+        reviews.delete(selected);
+        selectConnection(selected);
+      }
       if (button.dataset.proxyChoice) {
         const guide = record.querySelector('.proxy-guide');
         const openGuide = button.dataset.proxyChoice === 'guide' && guide.hidden;

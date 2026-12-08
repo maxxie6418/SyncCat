@@ -12,6 +12,45 @@ import (
 	"time"
 )
 
+func TestPeerProgressKeepsPendingDeletesScopedToFolderAndDevice(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/rest/db/completion" || r.URL.Query().Get("device") != "peer" {
+			t.Errorf("unexpected request: %s", r.URL)
+		}
+		switch r.URL.Query().Get("folder") {
+		case "pending":
+			fmt.Fprint(w, `{"remoteState":"valid","completion":100,"needItems":0,"needDeletes":2}`)
+		case "unknown":
+			fmt.Fprint(w, `{"remoteState":"valid","completion":100,"needItems":0}`)
+		default:
+			t.Errorf("unexpected folder: %s", r.URL)
+		}
+	}))
+	defer server.Close()
+	m := Manager{
+		engineAPI:    engineAPI{client: server.Client(), address: strings.TrimPrefix(server.URL, "https://")},
+		peerProgress: make(map[folderPeerKey]PeerProgress),
+	}
+	online := peerConnection{Connected: true}
+	key := folderPeerKey{folder: "pending", device: "peer"}
+	current := m.readProgress(t.Context(), key, online)
+	if current.Stale || current.NeedDeletes == nil || *current.NeedDeletes != 2 {
+		t.Fatalf("pending deletions missing: %+v", current)
+	}
+	other := m.readProgress(t.Context(), folderPeerKey{folder: "unknown", device: "peer"}, online)
+	if other.State != "valid" || other.NeedDeletes != nil {
+		t.Fatalf("missing delete count must stay unknown: %+v", other)
+	}
+	cached := m.readProgress(t.Context(), key, peerConnection{})
+	if !cached.Stale || cached.ObservedAt != current.ObservedAt || cached.NeedDeletes == nil || *cached.NeedDeletes != 2 {
+		t.Fatalf("offline progress lost its last observation: %+v", cached)
+	}
+	unseen := m.readProgress(t.Context(), folderPeerKey{folder: "pending", device: "other"}, peerConnection{})
+	if unseen.State != "unknown" || unseen.NeedDeletes != nil {
+		t.Fatalf("another device inherited cached progress: %+v", unseen)
+	}
+}
+
 func TestLongScanRunsOnceOutsideRPC(t *testing.T) {
 	entered := make(chan struct{}, 2)
 	release := make(chan struct{})

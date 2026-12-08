@@ -5,14 +5,49 @@ import { DeviceExitView } from './DeviceExitView';
 import { DeviceNetworkDialog } from './DeviceNetworkDialog';
 import { resourceRates } from './EngineActivity';
 import type { useTrafficHistory } from './EngineActivity';
-import { deviceStatus, engineStatus, formatBytes, nativePathLabel } from './model';
-import type { Device, ExitObservation, PendingDevice } from './model';
+import { deviceStatus, engineStatus, engineUptime, formatBytes, nativePathLabel } from './model';
+import type { Device, ExitCheck, PendingDevice, ResourceHour } from './model';
 import { PeerConfirm } from './PeerConfirm';
 import { TailnetCard } from './TailnetCard';
 import { Badge, Blank, Card, Icon, Tip } from './ui';
 import type { Workspace } from './useWorkspace';
 import { usePairing } from './usePairing';
 import './devices.css';
+
+function ResourceTrends({ ws }: { ws: Workspace }) {
+  const trend = ws.snapshot?.observation?.resources;
+  const metrics = [
+    ['cpu', 'CPU', (value: number) => value.toFixed(1) + '%'],
+    ['memory', '驻留内存', formatBytes],
+    ['read', ws.web ? '磁盘读取' : '进程读取', (value: number) => formatBytes(value) + '/s'],
+    ['write', ws.web ? '磁盘写入' : '进程写入', (value: number) => formatBytes(value) + '/s'],
+  ] as const;
+  const hours = trend?.hours ?? [];
+  const seconds = trend?.mean.seconds ?? 0;
+  const time = (at: number) => new Date(at).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+  return <Card title="引擎资源趋势" tip="最近 24 小时按小时汇总，每分钟采样。仅计算有效时段，空白表示缺少数据。服务重启后重新累计。CPU 100% 相当于占用一个逻辑核。"
+    action={<small className="muted mono">近 24 小时 · 有效 {Math.floor(seconds / 60)} 分钟</small>}>
+    {trend && seconds > 0 ? <div className="resource-history">
+      {metrics.map(([key, label, format]) => {
+        const peak = Math.max(1, ...hours.map(hour => hour[key] ?? 0));
+        const mean = trend.mean[key];
+        return <div className="resource-series" key={key}>
+          <span>{label}</span>
+          <div className="resource-hours" role="img" aria-label={label + '每小时均值'}>
+            {hours.map((hour: ResourceHour) => {
+              const value = hour[key];
+              const title = time(hour.at) + ' – ' + time(hour.at + 3600000) + ' · ' + (value == null ? '无样本' : format(value));
+              return <span key={hour.at} title={title}>{value != null &&
+                <i style={{ height: Math.max(6, 100 * value / peak) + '%' }} />}</span>;
+            })}
+          </div>
+          <span className="mono">均值 {mean == null ? '未知' : format(mean)}</span>
+        </div>;
+      })}
+      <div className="resource-axis mono"><span>{time(hours[0].at)}</span><span>12 小时前</span><span>{time(trend.mean.at)}</span></div>
+    </div> : <small className="muted">{ws.snapshot?.observation?.disabled ? '常规观测已关闭' : '等待连续的分钟样本'}</small>}
+  </Card>;
+}
 
 function DeviceSummary({ ws, samples }: { ws: Workspace; samples: ReturnType<typeof useTrafficHistory> }) {
   const { snapshot } = ws;
@@ -154,7 +189,7 @@ function PeerDetails({ device, dismiss, copy }: { device: Device; dismiss: () =>
 export function DevicesView({ ws, showPairing, exitDevice, initialDevice, samples, exitRecords, saveExitRecord }: {
   ws: Workspace; showPairing?: boolean; exitDevice?: string; samples: ReturnType<typeof useTrafficHistory>;
   initialDevice?: string;
-  exitRecords: Record<string, ExitObservation | undefined>; saveExitRecord: (deviceId: string, record?: ExitObservation) => void;
+  exitRecords: Record<string, ExitCheck | undefined>; saveExitRecord: (deviceId: string, record?: ExitCheck) => void;
 }) {
   const [panel, setPanel] = useState<'local' | 'remote'>(showPairing || initialDevice ? 'remote' : 'local');
   const [adding, setAdding] = useState<PendingDevice | 'manual' | null>(null);
@@ -217,11 +252,13 @@ export function DevicesView({ ws, showPairing, exitDevice, initialDevice, sample
               <div><dt>设备 ID</dt><dd>{snapshot?.deviceId ? <LocalDeviceId id={snapshot.deviceId} copy={ws.copyDeviceId} /> : '—'}</dd></div>
               <div><dt>运行环境</dt><dd>{ws.web ? 'Docker 服务节点' : ws.desktopConnected ? '桌面客户端' : '网页预览'}</dd></div>
               <div><dt>同步引擎</dt><dd className="mono">{snapshot?.engineVersion || '—'}</dd></div>
+              <div><dt>引擎运行时长</dt><dd className="mono">{engineUptime(snapshot)}</dd></div>
               <div><dt>本地 IP</dt><dd className="mono">{localIPs.join('、') || '未知'}</dd></div>
               <div><dt>网络接口</dt><dd>{interfaces.map(item => item.name).join('、') || '未知'}</dd></div>
               <div><dt>同步数据端口</dt><dd className="mono">{snapshot?.dataPorts?.join('、') || '未知'}</dd></div>
             </dl>
           </Card>
+          <ResourceTrends ws={ws} />
           {(ws.web || ws.desktopConnected) && <TailnetCard connected={ws.connected} web={ws.web} />}
         </>}
       </div>

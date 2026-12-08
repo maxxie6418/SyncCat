@@ -5,7 +5,7 @@
   const columns = {
     events: ['时间', '文件', '同步空间', '方向', '大小', '进度', '状态'],
     nodes: ['节点 / 角色', '状态', 'Tailnet IP', '发送 / 接收', '在线时长', '最近在线'],
-    links: ['端点 A ⇄ 端点 B', '实际路径', '本机出口', '往返延迟', 'A → B', 'B → A', '链路状态'],
+    links: ['端点 A ⇄ 端点 B', '实际路径', '连接时长', '本机出口', '往返延迟', 'A → B', 'B → A', '链路状态'],
     compare: ['同步通道', '常用路径', '平均发送', '平均接收', '峰值吞吐', '直连占比', '传输样本']
   };
   const comparison = [
@@ -81,8 +81,8 @@
     }
     const chosen = link.requested ? `<small>所选 · ${ui.esc(link.requested)}</small>` : '';
     const reason = link.reason ? `<small>${ui.esc(link.reason)}</small>` : '';
-    return `<tr><td>${endpoints(link, names, '⇄')}</td><td>${link.connected ? pathLabel(link, sample?.record.channel) : '—'}${chosen}</td><td>${exit}</td>
-      <td class="mono">${link.latency == null ? '—' : link.latency + ' ms'}</td>
+    return `<tr><td>${endpoints(link, names, '⇄')}</td><td>${link.connected ? pathLabel(link, sample?.record.channel) : '—'}${chosen}</td><td class="mono">${link.connected ? ui.esc(link.duration || "未知") : "—"}</td><td>${exit}</td>
+      <td class="mono">${link.latency == null ? '未知' : link.latency + ' ms'}</td>
       <td class="mono">${link.connected ? formatRate(link.forward) : '—'}</td><td class="mono">${link.connected ? formatRate(link.reverse) : '—'}</td>
       <td>${ui.statusBadge(status, tone[status])}${reason}</td></tr>`;
   }

@@ -81,7 +81,7 @@ func (c *Console) LocalFile(ctx context.Context, req LocalFileRequest) (any, err
 		if req.Action == "export" {
 			return nil, exportLocalFile(ctx, file, req.Target)
 		}
-		return describeFile(name, info), nil
+		return c.describeFile(ctx, req.Space, name, file, info), nil
 	case "preview":
 		return readLocalPreview(root, name)
 	case "save":

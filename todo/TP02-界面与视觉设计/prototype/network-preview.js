@@ -63,6 +63,8 @@
     const toHub = pcUpload.map((rate, i) => Math.min(rate, hubDownload[i]));
     const uploadLink = link('office-a', 'hub', 'ts-direct', 18, !pcState.restarting && !hubState.restarting, toHub);
     const downloadLink = link('office-b', 'office-a', 'physical', 11, !pcState.restarting, pcDownload);
+    uploadLink.duration = '1 小时 12 分';
+    downloadLink.duration = '35 分钟';
     uploadLink.requested = 'Tailnet 通道';
     uploadLink.pathLabel = 'TS Direct';
     downloadLink.requested = '原生通道';

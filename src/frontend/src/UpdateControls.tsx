@@ -125,7 +125,9 @@ export function UpdateControls({ web = false }: { web?: boolean }) {
   const message = web || usable ? ((!confirming && problem) || credentialNotice || status?.error || result || (!status ? unavailable : '')) : unavailable;
   return <div className="about-update">
     {message ? <small className="about-update-message" role="status">{message}</small> : null}
-    {web && status?.hostError && <small className="about-update-message">{status.hostError}</small>}
+    {web && status && <small className="about-update-message">
+      {status.hostError || (status.available ? '宿主机更新器已接入' : '宿主机更新器状态未知')}
+    </small>}
     <div className="about-update-actions">
       {web ? <>
         <button type="button" className="btn primary about-update-start" disabled={starting || active || !canCheck}

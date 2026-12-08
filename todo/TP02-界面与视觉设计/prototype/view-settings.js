@@ -5,14 +5,14 @@
     ['general', '常规与资源'],
     ['sync', '同步与体验'],
     ['security', '安全与日志'],
-    ['engine', '引擎与卸载']
+    ['engine', '引擎与运行']
   ];
   const routes = {
     native: ['原生优先', '新连接优先使用 Syncthing 原生通道。'],
     tailscale: ['Tailscale 优先', '新连接优先使用 Tailnet 通道。'],
     tailnetOnly: ['仅 Tailscale', '新连接仅使用 Tailnet，通道不可用时等待重连。']
   };
-  const limits = [0, 1, 5, 10, 25, 50].map(rate => [String(rate), rate ? rate + ' MiB/s' : '不限']);
+  const exampleSecret = label => `<label class="preview-field"><span>${label}（示例）</span><input readonly placeholder="••••••••" autocomplete="off"></label>`;
 
   function settingInfo(name, detail = '', detailId = '') {
     return `<span class="setting-info"><span class="setting-name">${name}</span>${detail
@@ -43,9 +43,10 @@
   function factCard(title, items) {
     return ui.panelCard({
       title,
-      bodyHtml: `<dl class="setting-list settings-facts">${items.map(([label, value, copyable]) => {
+      bodyHtml: `<dl class="setting-list settings-facts">${items.map(([label, value, copyable, diagnostics]) => {
         const display = ui.esc(value || '—');
-        const content = copyable && value ? `<button type="button" class="settings-copy-value mono" data-settings-copy="${display}"
+        const content = diagnostics ? `<button class="btn btn-sm" type="button" data-settings-developer>${display}</button>`
+          : copyable && value ? `<button type="button" class="settings-copy-value mono" data-settings-copy="${display}"
           data-copy-label="${label}" aria-label="复制${label}" title="点击复制">${display}</button>` : display;
         return `<div class="setting-row"><dt>${label}</dt><dd>${content}</dd></div>`;
       }).join('')}</dl>`
@@ -63,48 +64,79 @@
 
   function syncCards(desktop, preferences) {
     const routeOptions = Object.entries(routes).map(([key, [label]]) => [key, label]);
-    const transport = settingsCard('传输策略',
-      selectRow('本机默认路线', 'route', preferences.route, routeOptions, routes[preferences.route][1], 'settingsRouteNote') +
-      selectRow('全局上传上限', 'upload', preferences.upload, limits) +
-      selectRow('全局下载上限', 'download', preferences.download, limits));
-    if (!desktop) return transport;
-    return transport + settingsCard('自动暂停',
-      switchRow('计费网络暂停', 'metered', '连接标记为计费的网络时暂停同步。', preferences.metered) +
-      switchRow('低电量暂停', 'battery', '使用电池且电量低于 20% 时暂停同步。', preferences.battery));
+    const limit = (name, key) => `<label class="preview-field"><span>${name}上限（KiB/s）</span>
+      <input type="number" min="0" max="100000000" step="1" required name="${key}" value="${preferences[key]}"></label>`;
+    const transfer = ui.panelCard({ title: '全局传输限速', tip: '输入 0 表示不限速。', bodyHtml: `
+      <form class="settings-rate-form" data-limits>
+        <div class="settings-rate-fields">${limit('上传', 'upload')}${limit('下载', 'download')}</div>
+        ${desktop ? '' : exampleSecret('当前管理员密码')}
+        <div class="records-filter-row"><button class="btn btn-primary" type="submit">保存限速</button>
+          <span class="kpi-sub" role="status" data-limits-result></span></div>
+      </form>` });
+    const routing = settingsCard('路线样例（待确认）',
+      selectRow('本机默认路线', 'route', preferences.route, routeOptions, routes[preferences.route][1], 'settingsRouteNote'));
+    const pending = name => `<label class="setting-row">${settingInfo(name, '暂未接入')}
+      <input type="checkbox" class="settings-switch" disabled role="switch"></label>`;
+    return transfer + `<div class="settings-card-stack">${routing}${desktop
+      ? settingsCard('自动暂停', pending('计费网络暂停') + pending('低电量暂停')) : ''}</div>`;
   }
 
   function securityCards(desktop) {
-    const security = settingsCard('安全口令',
-      actionRow('冻结与解冻验证', '冻结或解冻设备时需要安全口令。', 'pin', '修改口令') +
-      (desktop ? '' : `<div class="setting-row">${settingInfo('Web 访问', '独立登录，按空间授权内容访问。')}</div>`));
-    return security + factCard('日志保留上限', [
-      ['文件活动记录', '30 天 · 50 MB'],
-      ...(desktop ? [['常规网络观测', '7 天 · 32 MiB'], ['深度诊断（JSONL）', '14 天 · 64 MiB']] : [])
+    const security = desktop ? settingsCard('安全口令',
+      `<div class="setting-row">${settingInfo('冻结与解冻验证', '暂未接入')}<button class="btn btn-sm" disabled>修改口令</button></div>`)
+      : settingsCard('管理员密码', actionRow('修改管理员密码', '仅演示表单，不接收真实密码。', 'password', '修改密码'));
+    const history = factCard('日志保留上限', [
+      ['文件活动记录', '30 天 · 46.875 MiB'],
+      ['常规网络记录', '7 天 · 32 MiB'],
+      ['诊断会话记录', '14 天 · 64 MiB'],
+      ['网络诊断（JSONL）', '打开网络诊断', false, true]
     ]);
+    return security + history;
   }
 
   function engineCards(desktop, profile) {
     const components = factCard('运行信息', [
       ['SyncCat', profile.appVersion, true],
       ['Syncthing', profile.engineVersion, true],
+      ['锁定引擎版本', 'v2.1.7', true],
       ['Tailscale（tsnet）', profile.tailscaleVersion, true],
-      ['运行环境', profile.runtime],
-      [desktop ? '配置目录' : '配置目录（容器内）', profile.configDir, true],
-      [desktop ? '数据目录' : '数据目录（容器内）', profile.dataDir, true]
+      ['运行环境', desktop ? '桌面客户端' : 'Docker 服务节点'],
+      ...(desktop ? [['引擎配置目录', '%AppData%\\app.synccat.desktop\\managed-engine', true],
+        ['应用数据目录', '%AppData%\\app.synccat.desktop', true]] : [])
     ]);
     const maintenance = settingsCard('引擎维护', actionRow('重启同步引擎', '同步会在重启期间短暂停止。', 'restart', '重启引擎'));
-    if (!desktop) return components + maintenance;
-    return components + `<div class="settings-card-stack">${settingsCard('桌面更新', '<div data-update-preview></div>')}${maintenance}${settingsCard('卸载',
+    if (!desktop) return components + `<div class="settings-card-stack">
+      ${settingsCard('应用更新', `<div class="settings-rate-form" data-web-update>
+        <select class="select-sm" aria-label="宿主机更新器样例" data-host-example>
+          <option value="none">未接入宿主机更新器</option><option value="ready">宿主机更新器已接入</option>
+          <option value="offline">宿主机更新器暂不可用</option>
+        </select><div class="records-filter-row">
+          <button class="btn btn-primary" type="button" data-web-check>检查更新</button>
+          <button class="btn" type="button" data-settings-action="install" disabled>安装更新</button>
+          <button class="btn" type="button" data-settings-action="credential">更新凭据</button>
+          <button class="btn" type="button" data-settings-action="setup">接入说明</button>
+        </div><span class="kpi-sub" role="status" data-web-status>尚未检查更新</span></div>`)}
+      ${maintenance}</div>`;
+    return components + `<div class="settings-card-stack">${settingsCard('应用更新', '<div data-update-preview></div>')}${maintenance}${settingsCard('卸载',
       actionRow('卸载 SyncCat', '保留同步空间中的原文件，可选择是否保留应用和引擎配置。', 'uninstall', '卸载选项'))}</div>`;
   }
 
   const actionDialogs = {
-    pin: {
-      title: '修改安全口令',
-      actionLabel: '保存口令',
-      bodyHtml: '<label class="preview-field"><span>当前口令</span><input type="password" inputmode="numeric" autocomplete="off"></label>' +
-        '<label class="preview-field"><span>新口令</span><input type="password" inputmode="numeric" autocomplete="new-password"></label>' +
-        '<label class="preview-field"><span>确认新口令</span><input type="password" inputmode="numeric" autocomplete="new-password"></label>'
+    password: {
+      title: '修改管理员密码', actionLabel: '修改密码',
+      bodyHtml: exampleSecret('新密码') + exampleSecret('确认新密码') + exampleSecret('当前管理员密码')
+    },
+    credential: {
+      title: '更新凭据', actionLabel: '验证并保存',
+      bodyHtml: exampleSecret('GitHub 细粒度令牌') + '<p class="preview-note">仅演示凭据入口，不接收真实令牌。</p>'
+    },
+    setup: {
+      title: '宿主机更新器', size: 's',
+      bodyHtml: '<p class="preview-note">在 Linux 宿主机启动发布包内的更新器，再通过 compose.update.yaml 将更新套接字接入当前 Compose 项目。</p>'
+    },
+    install: {
+      title: '安装更新', actionLabel: '安装更新', size: 's',
+      bodyHtml: '<p class="preview-note">模拟更新至 v0.7.7，当前容器不会发生变化。</p>' + exampleSecret('当前管理员密码')
     },
     restart: {
       title: '重启同步引擎',
@@ -130,7 +162,7 @@
     let updateState = 'idle';
     let updateSample = 'normal';
     const preferences = {
-      pc: { route: 'tailscale', upload: '0', download: '0', autostart: true, metered: true, battery: true },
+      pc: { route: 'tailscale', upload: '0', download: '0', autostart: true },
       web: { route: 'tailscale', upload: '0', download: '0' }
     };
     host.innerHTML = ui.pageHeader({ title: '系统设置' }) + `<div class="settings-layout">
@@ -157,7 +189,6 @@
     function renderPanels(profile = {}) {
       const desktop = platform === 'pc';
       const values = preferences[platform];
-      host.querySelector('#settingsTab-engine').textContent = desktop ? '引擎与卸载' : '引擎与运行';
       panes.general.innerHTML = generalCards(desktop, values);
       panes.sync.innerHTML = syncCards(desktop, values);
       panes.security.innerHTML = securityCards(desktop);
@@ -169,10 +200,10 @@
       const update = host.querySelector('[data-update-preview]');
       if (!update) return;
       const messages = {
-        idle: '尚未检查更新', checking: '正在检查更新', available: '可用版本 v0.2.3',
+        idle: '尚未检查更新', checking: '正在检查更新', available: '可用版本 v0.7.7',
         downloading: '正在下载并校验更新包', failed: '更新包签名或哈希校验失败，保留当前版本',
         ready: '已下载并通过校验', waiting: '等待同步完成', installing: '正在安装并重启',
-        current: '已更新至 v0.2.3'
+        current: '已更新至 v0.7.7'
       };
       const nextActions = { idle: '检查更新', available: '下载更新', failed: '重新下载', ready: '安装重启', waiting: '模拟同步完成' };
       update.innerHTML = `<div class="records-filter-row">
@@ -182,7 +213,7 @@
           <option value="normal"${updateSample === 'normal' ? ' selected' : ''}>校验通过样例</option>
           <option value="failure"${updateSample === 'failure' ? ' selected' : ''}>校验失败样例</option>
         </select>
-      </div><button type="button" class="btn btn-sm" data-settings-developer>打开网络诊断</button>`;
+      <button type="button" class="btn btn-sm" data-settings-action="credential">更新凭据</button></div>`;
       if (focusKey) update.querySelector(focusKey)?.focus({ preventScroll: true });
     }
 
@@ -213,7 +244,22 @@
       tabButtons[next].focus();
     });
 
+    host.addEventListener('submit', event => {
+      const form = event.target;
+      if (!form.matches('[data-limits]')) return;
+      event.preventDefault();
+      for (const key of ['upload', 'download']) preferences[platform][key] = form.elements[key].valueAsNumber;
+      form.querySelector('[data-limits-result]').textContent = '已保存到当前演示';
+    });
+    host.addEventListener('input', event => {
+      const form = event.target.closest('[data-limits]');
+      if (form) form.querySelector('[data-limits-result]').textContent = '';
+    });
     host.addEventListener('click', event => {
+      if (event.target.closest('[data-web-check]')) {
+        host.querySelector('[data-web-status]').textContent = '发现新版 v0.7.7（示例）';
+        host.querySelector('[data-settings-action="install"]').disabled = host.querySelector('[data-host-example]').value !== 'ready';
+      }
       const tab = event.target.closest('[data-settings-tab]');
       if (tab) selectTab(tab);
       const action = event.target.closest('[data-settings-action]');
@@ -226,6 +272,12 @@
 
     host.addEventListener('change', event => {
       const field = event.target;
+      if (field.matches('[data-host-example]')) {
+        host.querySelector('[data-settings-action="setup"]').hidden = field.value === 'ready';
+        host.querySelector('[data-settings-action="install"]').disabled = true;
+        host.querySelector('[data-web-status]').textContent = '尚未检查更新';
+        return;
+      }
       if (field.matches('[data-update-sample]')) { updateSample = field.value; return; }
       const key = field.dataset.settingsField;
       if (!key) return;

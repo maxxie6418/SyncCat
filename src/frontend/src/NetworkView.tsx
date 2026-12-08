@@ -2,9 +2,9 @@ import { useCallback, useState } from 'react';
 import type { ReactNode } from 'react';
 import { linkTrafficRate, RateChart, SpeedReadings, trafficRates } from './EngineActivity';
 import type { useTrafficHistory } from './EngineActivity';
-import { deviceStatus, displayTime, engineStatus, engineUptime, exitObservationLabels, formatBytes, isCurrentExitObservation, nativePathLabel } from './model';
-import type { ExitObservation, ObservationRecord } from './model';
-import { ObservationHistory, observedPathLabel } from './ObservationHistory';
+import { currentNetworkLinks, deviceStatus, displayTime, elapsedTime, engineStatus, engineUptime, exitLabel, formatBytes, isCurrentExitObservation, nativePathLabel } from './model';
+import type { ExitCheck, ObservationRecord } from './model';
+import { ObservationHistory, observationReason, observedPathLabel } from './ObservationHistory';
 import { peerName, Topology } from './Topology';
 import { Badge, Card, Tabs, Tip } from './ui';
 import { desktop } from './runtime';
@@ -107,7 +107,7 @@ function ReadingsComparison({ ws, deviceId }: { ws: Workspace; deviceId?: string
 
 export function NetworkView({ ws, samples, openExit, exitRecords }: {
   ws: Workspace; samples: ReturnType<typeof useTrafficHistory>; openExit: (id: string) => void;
-  exitRecords: Record<string, ExitObservation | undefined>;
+  exitRecords: Record<string, ExitCheck | undefined>;
 }) {
   const [selected, setSelected] = useState('');
   const snapshot = ws.snapshot;
@@ -131,19 +131,15 @@ export function NetworkView({ ws, samples, openExit, exitRecords }: {
   }, [commands, peerId]);
   const tailnetAddress = useResourceQuery(ready && (ws.web || ws.desktopConnected) ? readTailnetAddress : null, 10000);
   const observation = snapshot?.observation;
-  const recentPaths = observation?.at && snapshot && !observation.gap && Date.parse(snapshot.observedAt) - observation.at < 15_000
-    ? observation.paths : [];
-  const paths = connected.flatMap(item => {
-    const observed = recentPaths.filter(link => link.deviceId === item.id);
-    if (observed.length) return observed.map(link => link.channel === 'tailnet' ? `tailnet-${link.path || 'unknown'}` : link.path || 'unknown');
-    return (item.paths?.length ? item.paths : [item.path]).map(path => path === 'tailnet' ? 'tailnet-unknown' : path || 'unknown');
-  });
+  const activeLinks = connected.map(item => ({ item, links: currentNetworkLinks(item, observation, snapshot?.observedAt) }));
+  const paths = activeLinks.flatMap(({ links }) => links.map(({ path, transport }) =>
+    path === 'tailnet' ? `tailnet-${transport ?? 'unknown'}` : path || 'unknown'));
   const rates = trafficRates(snapshot, samples, peer?.id, 60_000);
   const nodes = scopedPeers.map(item => ({
     id: item.id,
     cells: [<button className="text-btn" type="button" onClick={() => setSelected(item.id)}>{peerName(item)}</button>,
       <Badge status={deviceStatus(item)} />, '未知', item.id === peerId ? (tailnetAddress.value ?? '未知') : '未知',
-      displayTime(item.lastConnectedAt) || '未知',
+      item.lastConnectedAt ? new Date(item.lastConnectedAt).toLocaleString('zh-CN') : '未知',
       item.connected ? nativePathLabel(item.path) : '未知'],
   }));
   if (local && !peer) nodes.unshift({
@@ -168,7 +164,7 @@ export function NetworkView({ ws, samples, openExit, exitRecords }: {
           <RateChart rates={rates} windowMs={60_000} />
           <div className="network-time-axis"><span>60 秒前</span><span>30 秒前</span><span>现在</span></div>
         </Card>
-        <Card title="路径分布" action={<small className="mono">{ready && snapshot.devices ? `已观测 ${paths.length} 条` : '待读取'}</small>}>
+        <Card title="路径分布" tip="按当前连接计数。Tailnet 外层采样缺失、过期或无法对应当前连接时计入未知路径。" action={<small className="mono">{ready && snapshot.devices ? `已观测 ${paths.length} 条` : '待读取'}</small>}>
           <ul className="network-paths">
             {pathGroups.map(group => {
               const count = paths.filter(path => group.paths.some(item => item === path)).length;
@@ -187,27 +183,25 @@ export function NetworkView({ ws, samples, openExit, exitRecords }: {
         { id: 'transfers', label: '最近传输', content: <RecentFiles ws={ws} /> },
         { id: 'events', label: '观测历史', content: <>
           <p className="muted observation-empty">常规观测按 7 天、32 MiB 双重上限留存。</p>
-          {observation?.writeGap || observation?.gap ? <p className="muted observation-empty" role="status">本机采集存在缺口，部分时段缺少记录。</p> : null}
+          {observation?.gap && <p className="muted observation-empty" role="status">采样中断 · {observationReason(observation.gap)}</p>}
+          {observation?.writeGap && <p className="muted observation-empty" role="status">记录写入中断，部分时段缺少记录。</p>}
           <ObservationHistory mode="regular" available={ws.connected} commands={ws.commands} deviceId={peer?.id} />
         </> },
         { id: 'nodes', label: '节点状态', content: <NetworkTable columns={['节点', '状态', '角色', 'Tailnet IP', '本机运行时长／对端最近连接', '实际路径']} rows={nodes} empty="暂无节点数据" /> },
-        { id: 'links', label: '链路明细', content: <NetworkTable columns={['对端设备', '所选通道', '实际链路', '接收', '发送', 'RTT', '本机出口', '采样时间']} empty="暂无已连接链路"
-          rows={connected.flatMap(item => {
-            const paths = recentPaths.filter(link => link.deviceId === item.id);
-            const links = item.connections?.length ? item.connections : [undefined];
-            return links.map((link, index) => {
-              const observationPaths = paths.filter(path => link?.path === 'tailnet' ? path.channel === 'tailnet' : path.path === link?.path);
-              const labels = observationPaths.length ? observationPaths.map(path => observedPathLabel(path.channel, path.path))
-                : [nativePathLabel(link?.path ?? item.path)];
+        { id: 'links', label: '链路明细', content: <NetworkTable columns={['对端设备', '所选通道', '实际链路', '连接时长', '接收', '发送', 'RTT', '本机出口', '采样时间']} empty="暂无已连接链路"
+          rows={activeLinks.flatMap(({ item, links }) => {
+            return links.map(({ link, path, transport }, index) => {
+              const label = path === 'tailnet' ? observedPathLabel('tailnet', transport) : nativePathLabel(path);
               const rate = link && linkTrafficRate(snapshot, samples, item.id, link);
-              const at = observationPaths.length && observation?.at ? new Date(observation.at).toISOString() : snapshot?.observedAt;
+              const at = transport && observation?.at ? new Date(observation.at).toISOString() : snapshot?.observedAt;
               const record = exitRecords[item.id];
-              const exit = index === 0 && isCurrentExitObservation(record, item, observation) ? exitObservationLabels[record.exit] : '出口未知';
+              const check = index === 0 && isCurrentExitObservation(record, item, observation) ? record : undefined;
+              const exit = check ? exitLabel(check) : '出口未知';
               return { id: `${item.id}/${index}`, cells: [peerName(item), item.selectedRoute === 'tailnet' ? 'Tailnet' : item.selectedRoute === 'native' ? '原生' : '未知',
-                [...new Set(labels)].join(' / '), rate ? formatBytes(rate.incoming) + '/s' : '未知',
+                label, elapsedTime(link?.startedAt, snapshot?.observedAt), rate ? formatBytes(rate.incoming) + '/s' : '未知',
                 rate ? formatBytes(rate.outgoing) + '/s' : '未知', '未知',
                 index > 0 || !ws.desktopConnected ? exit : <button className="text-btn" type="button" onClick={() => openExit(item.id)}>
-                  {exit} · 核对
+                  {exit}{check && <time className="mono" dateTime={check.observedAt}> · {displayTime(check.observedAt)}</time>} · 核对
                 </button>,
                 <time className="mono" dateTime={at}>{displayTime(at) || '未知'}</time>] };
             });

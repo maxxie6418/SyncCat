@@ -5,8 +5,10 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestFileWriteRequiresMatchingVersionAndKeepsArchive(t *testing.T) {
@@ -79,5 +81,72 @@ func TestDirectoryResolverRefusesInternalPathsAndLinks(t *testing.T) {
 	if opened, err := openDirectory(root, "out"); err == nil {
 		opened.Close()
 		t.Fatal("directory link resolved outside the space")
+	}
+}
+
+func TestSelectedFileMetadataScopesAppliedTime(t *testing.T) {
+	a, err := OpenActivity(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	c := Console{Activity: a}
+	file, err := os.CreateTemp(t.TempDir(), "note")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now().Add(-time.Minute).UnixMilli()
+	record := func(space, name, action string, delta int64) {
+		t.Helper()
+		if _, err := a.db.Exec(`INSERT INTO activity(at,space,path,action) VALUES(?,?,?,?)`, at+delta, space, name, action); err != nil {
+			t.Fatal(err)
+		}
+	}
+	record("a", "sub/note.md", "applied", 0)
+	record("b", "sub/note.md", "applied", 1)
+	record("a", "note.md", "applied", 2)
+	record("a", "sub/note.md", "failed", 3)
+	get := func() fileDetails { return c.describeFile(t.Context(), "a", "sub/note.md", file, info) }
+	d := get()
+	if d.LastAppliedAt != at || (runtime.GOOS == "windows" && d.CreatedAt == 0) {
+		t.Fatalf("unexpected details: %+v", d)
+	}
+	record("a", "sub/note.md", "deleted", 4)
+	if get().LastAppliedAt != 0 {
+		t.Fatal("reused a deleted file's application time")
+	}
+	c.Activity = nil
+	if get().LastAppliedAt != 0 {
+		t.Fatal("inferred sync from filesystem timestamps")
+	}
+}
+
+func TestDirectoryPageKeepsFoldersBeforeFiles(t *testing.T) {
+	dir := t.TempDir()
+	for i := 0; i < 201; i++ {
+		if _, err := os.MkdirTemp(dir, "folder"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "aaa.txt"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	page, err := listDirectory(root, ".", "", 0)
+	if err != nil || page.Next != 200 || len(page.Items) != 200 || !page.Items[199].Directory {
+		t.Fatalf("first page: next=%d err=%v", page.Next, err)
+	}
+	page, err = listDirectory(root, ".", "", page.Next)
+	if err != nil || len(page.Items) != 2 || !page.Items[0].Directory || page.Items[1].Directory || page.Next != 0 {
+		t.Fatalf("unexpected second page: %+v %v", page, err)
 	}
 }

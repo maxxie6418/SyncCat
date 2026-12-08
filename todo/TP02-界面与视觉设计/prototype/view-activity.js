@@ -204,12 +204,12 @@
     setPreview(initialPreview);
     return {
       setPreview, refreshQueue, renderHistory,
-      openHistory(space = '', path = '') {
+      openHistory(space = '', path = '', type = '') {
         historyControls.reset();
         historyControls.elements.space.value = space;
         historyControls.elements.query.value = path;
-        historyType = '';
-        setHistoryChoice('');
+        historyType = type;
+        setHistoryChoice(type);
         showTab('history', true);
         renderHistory();
       },

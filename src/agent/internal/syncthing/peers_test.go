@@ -3,6 +3,7 @@ package syncthing
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"errors"
 	"net/http"
 	"net/url"
@@ -285,6 +286,17 @@ func TestNativePeerLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitForPeer(t, "queued file completed", func() bool { return fileIs(bPath, "queue.bin", string(queued)) })
+	waitForPeer(t, "sender observes the peer caught up", func() bool {
+		for _, space := range a.Snapshot(ctx).Spaces {
+			if space.ID == shared && len(space.Peers) == 1 {
+				p := space.Peers[0]
+				return !p.Stale && p.State == "valid" && p.NeedItems != nil && *p.NeedItems == 0 &&
+					p.NeedDeletes != nil && *p.NeedDeletes == 0 && p.Completion != nil && *p.Completion == 100
+			}
+		}
+		return false
+	})
+	t.Logf("2 MiB transfer verified byte-for-byte, SHA-256 %x, peer completion 100%%", sha256.Sum256(queued))
 
 	rejected := newOffer(blank("rejected"))
 	action(b, Request{Action: "reject_space", ID: rejected, DeviceID: a.device})
@@ -338,9 +350,67 @@ func TestNativePeerLifecycle(t *testing.T) {
 	if devices := a.Snapshot(ctx).Devices; len(devices) != 1 || !devices[0].Paused {
 		t.Fatal("paused device state not read back")
 	}
+	waitForPeer(t, "both nodes disconnected before concurrent edits", func() bool {
+		for _, manager := range []*Manager{a, b} {
+			devices := manager.Snapshot(ctx).Devices
+			if len(devices) != 1 || devices[0].Connected == nil || *devices[0].Connected {
+				return false
+			}
+		}
+		return true
+	})
+	// The filtered event stream only starts when its first reader subscribes.
+	conflictReaders := []ActivityReader{a.CaptureActivity(), b.CaptureActivity()}
+	for _, read := range conflictReaders {
+		if _, _, _, err := read(ctx, 0, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Both nodes start with the same b.txt. Index distinct revisions while offline.
+	copyFile(aPath, "b.txt", "revision by A")
+	copyFile(bPath, "b.txt", "independent revision by B")
+	for _, manager := range []*Manager{a, b} {
+		action(manager, Request{Action: "scan", ID: shared})
+	}
 	paused = false
 	action(a, Request{Action: "set_device_paused", DeviceID: b.device, Paused: &paused})
 	waitForPeer(t, "resumed device", connected)
+	var conflictName string
+	waitForPeer(t, "original and conflict copy converge on both nodes", func() bool {
+		files, err := os.ReadDir(aPath)
+		if err != nil {
+			return false
+		}
+		for _, file := range files {
+			if !strings.HasPrefix(file.Name(), "b.sync-conflict-") || !strings.HasSuffix(file.Name(), ".txt") {
+				continue
+			}
+			winner, other := "revision by A", "independent revision by B"
+			if fileIs(aPath, "b.txt", other) {
+				winner, other = other, winner
+			}
+			conflictName = file.Name()
+			return fileIs(aPath, "b.txt", winner) && fileIs(bPath, "b.txt", winner) &&
+				fileIs(aPath, file.Name(), other) && fileIs(bPath, file.Name(), other)
+		}
+		return false
+	})
+	for _, read := range conflictReaders {
+		var engine int64
+		var cursor int
+		waitForPeer(t, "conflict copy is discoverable in file activity", func() bool {
+			var batch ActivityBatch
+			var err error
+			engine, cursor, batch, err = read(ctx, engine, cursor)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return slices.ContainsFunc(batch.Files, func(event FileEvent) bool {
+				return event.Space == shared && event.Path == conflictName &&
+					(event.Action == "added" || event.Action == "modified")
+			})
+		})
+	}
 
 	sendPath, sendRemote := blank("send-only"), blank("receive-from-send-only")
 	sendFolder := action(a, Request{Action: "add_space", Path: sendPath}).(AddSpaceResult).SpaceID

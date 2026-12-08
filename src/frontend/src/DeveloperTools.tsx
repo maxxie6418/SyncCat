@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { displayTime } from './model';
-import { ObservationHistory } from './ObservationHistory';
+import { ObservationHistory, observationReason } from './ObservationHistory';
 import { peerName } from './Topology';
 import { Badge, Card } from './ui';
 import type { Workspace } from './useWorkspace';
@@ -24,10 +24,15 @@ export function DeveloperTools({ ws }: { ws: Workspace }) {
   const activeDevice = devices.find(device => device.id === session?.deviceId);
   const picked = devices.find(device => device.id === selected);
   const lastEnd = observation?.lastEnd;
-  const sessionStatus = session ? { label: '采集中', tone: 'active' as const }
+  const collecting = observation?.gap ? { label: '采样中断', tone: 'warning' as const }
+    : { label: '采集中', tone: 'active' as const };
+  const sessionStatus = session ? collecting
     : lastEnd?.reason === 'expired' ? { label: '已到期', tone: 'warning' as const }
       : { label: lastEnd ? '已结束' : '未运行', tone: 'neutral' as const };
   const version = ws.snapshot;
+  useEffect(() => {
+    if (session?.deviceId) setSelected(session.deviceId);
+  }, [session?.deviceId]);
 
   async function change(device: string | null) {
     setBusy(true);
@@ -47,7 +52,8 @@ export function DeveloperTools({ ws }: { ws: Workspace }) {
       <p className="muted">选择一台对端，采集连接、切换及本机进程资源数据。诊断最多运行 15 分钟，采样期间会增加后台开销。</p>
       <div className="console-row">
         <Badge status={sessionStatus} />
-        {observation?.at ? <span className="muted">最近采样 {displayTime(new Date(observation.at).toISOString())}</span> : null}
+        {session && observation?.gap && <span role="status">{observationReason(observation.gap)}</span>}
+        {observation?.at ? <span className="muted">{observation.gap ? '最近尝试' : '最近采样'} {displayTime(new Date(observation.at).toISOString())}</span> : null}
         {!session && lastEnd ? <span className="muted">结束于 {displayTime(new Date(lastEnd.at).toISOString())}</span> : null}
       </div>
       {version ? <dl className="device-facts">
@@ -69,7 +75,8 @@ export function DeveloperTools({ ws }: { ws: Workspace }) {
       {observation?.writeGap ? <p className="muted" role="status">存储暂不可用，部分诊断记录可能缺失。</p> : null}
     </Card>
     <Card title="诊断记录" tip="CPU 与磁盘数值为观测时的进程累计值。">
-      <ObservationHistory mode="diagnostic" available={ws.connected} commands={ws.commands} deviceId={picked?.id ?? session?.deviceId} />
+      <ObservationHistory mode="diagnostic" available={ws.connected} commands={ws.commands}
+        deviceId={session?.deviceId ?? picked?.id} sessionStart={session?.startedAt} sessionEnd={lastEnd?.at} />
     </Card>
   </div>;
 }

@@ -224,6 +224,19 @@ fn toggle(app: &AppHandle, click: PhysicalPosition<f64>, rect: Rect) -> tauri::R
             );
             window.set_position(Position::Physical(position))?;
             window.set_size(size)?;
+            // Windows positions the outer frame, including invisible borders.
+            // Measure on the target monitor so its DPI determines the offset.
+            #[cfg(windows)]
+            {
+                let inner = window.inner_position()?;
+                let outer = window.outer_position()?;
+                if inner != position {
+                    window.set_position(PhysicalPosition::new(
+                        position.x - (inner.x - outer.x),
+                        position.y - (inner.y - outer.y),
+                    ))?;
+                }
+            }
         }
         let popup = window.clone();
         let took_focus = AtomicBool::new(false);

@@ -1,10 +1,10 @@
 /* 设备管理原型：本机资料、网络状态和对端策略。 */
 (function (global) {
   const ui = global.SyncCatUI;
-  const appVersion = 'v0.1.0-m0';
-  const engineVersion = 'v2.0.7';
-  // M0 视觉示例，正式集成后由 Go 构建元数据提供 tsnet 所属模块的版本。
-  const tailscaleVersion = 'v1.82.0';
+  const appVersion = 'v0.7.6';
+  const engineVersion = 'v2.1.7';
+  // 与本轮候选版本一致的原型样例。
+  const tailscaleVersion = 'v1.104.7';
   const guiPort = 22014;
   const syncPort = 22010;
   const installation = {
@@ -87,7 +87,7 @@
           <polyline points="${points}" fill="none" stroke="var(--brand)" stroke-width="1.5" stroke-linejoin="round"/>
         </svg>
       </div>
-      <span class="device-caption">24h 均值 <span class="mono">${mean}${unit === '%' ? '%' : ' ' + unit}</span></span>
+      <span class="device-caption">近 24 小时样本均值 <span class="mono">${mean}${unit === '%' ? '%' : ' ' + unit}</span></span>
     </div>`;
   }
 
@@ -117,11 +117,12 @@
   function deviceDetails(profile, isDesktop) {
     return ui.panelCard({
       title: '本机资料',
+      rightHtml: '<button type="button" class="btn btn-sm" data-rename-local>修改本机名称</button>',
       tip: 'HomeLab 显示容器网卡地址。点击设备 ID 可复制完整值。',
       bodyHtml: `<dl class="device-facts">
         <div class="device-fact device-fact-id"><dt>设备 ID</dt><dd class="mono">${copyValue('设备 ID', profile.deviceId)}</dd></div>
         <div class="device-fact"><dt>运行环境</dt><dd>${profile.runtime}</dd></div>
-        <div class="device-fact"><dt>节点在线时长</dt><dd>${profile.uptime}</dd></div>
+        <div class="device-fact"><dt>引擎运行时长</dt><dd>${profile.uptime}</dd></div>
         <div class="device-fact"><dt>本地 IP${isDesktop ? '' : '（容器网卡）'}</dt><dd class="mono">${copyValue('本地 IP', profile.localIp)}</dd></div>
         <div class="device-fact"><dt>管理界面</dt><dd>${profile.managementUi}</dd></div>
         <div class="device-fact"><dt>网络接口</dt><dd>${profile.networkInterface}</dd></div>
@@ -230,6 +231,18 @@
     });
 
     local.addEventListener('click', event => {
+      if (event.target.closest('[data-rename-local]')) {
+        const profile = profiles[platform];
+        ui.previewAction({
+          title: '修改本机名称', size: 's', actionLabel: '保存',
+          bodyHtml: `<label class="preview-field"><span>设备名称</span><input name="name" required maxlength="80" value="${ui.esc(profile.name)}"></label>`
+        }, form => {
+          const next = form.elements.name.value.trim();
+          if (!next) return false;
+          profile.name = next;
+          renderLocal();
+        });
+      }
       const field = event.target.closest('[data-device-copy]');
       if (field) ui.copyRawText(field.dataset.deviceCopy, `已复制${field.dataset.copyLabel}`);
       if (event.target.closest('[data-tailnet-auth-preview]')) openTailnetAuthPreview((_form, dialog) => {

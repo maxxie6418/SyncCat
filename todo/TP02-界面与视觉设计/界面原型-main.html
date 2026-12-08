@@ -156,7 +156,10 @@
         <div id="viewBackup" class="view-page view-doc hidden"></div>
         <div id="viewExtensions" class="view-page view-doc hidden"></div>
         <div id="viewSettings" class="view-page view-doc hidden"></div>
-        <div id="viewDeveloper" class="view-page view-doc hidden"></div>
+        <div id="viewDeveloper" class="view-page view-doc hidden">
+          <div id="developer-pc"></div>
+          <div id="developer-web" hidden></div>
+        </div>
         <div id="viewRules" class="view-page view-doc hidden"></div>
       </main>
     </div>
@@ -208,6 +211,7 @@
         devicesPage.openProxyConnection(key);
       });
     const spacesPage = renderSpacesPage('viewSpaces', {
+      activityPreview: platform => recoveryPreviews[platform],
       openBrowser(space) {
         switchMainView('browser');
         if (!browserPage.openSpace(space)) SyncCatUI.pushToast('该空间尚无内容预览样例');
@@ -320,7 +324,8 @@
       onDefaultRouteChange: label => devicesPage.setDefaultRoute(label),
       openDeveloperTools: () => switchMainView('developer')
     });
-    renderDeveloperPage('viewDeveloper');
+    renderDeveloperPage('developer-pc');
+    renderDeveloperPage('developer-web');
     renderVisualRulesPage('viewRules');
     const desktopProfile = devicesPage.setPlatform('pc');
     settingsPage.setPlatform('pc', desktopProfile);
@@ -438,9 +443,9 @@
       spacesPage.openCreate();
     }
 
-    function openActivityForPath(space, path) {
+    function openActivityForPath(space, path, type) {
       switchMainView('activity');
-      activityPage.openHistory(space, path);
+      activityPage.openHistory(space, path, type);
     }
 
     function openConflictForPath(space, path) {
@@ -560,6 +565,8 @@
           recoveryPage.setPreview(preview);
           backupPage.setPlatform(activePlatform);
           extensionsPage.setPlatform(activePlatform);
+          document.getElementById('developer-pc').hidden = isWeb;
+          document.getElementById('developer-web').hidden = !isWeb;
           updateRecoveryCount();
         }
         updateOverviewNotifications();

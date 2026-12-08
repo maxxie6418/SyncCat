@@ -54,7 +54,36 @@ export interface ExitObservation {
   exit: 'unknown' | 'explicit-proxy' | 'loopback';
 }
 
-export const exitObservationLabels = { unknown: '出口未知', 'explicit-proxy': '已连接显式代理', loopback: '本机环回' };
+// A manual assessment belongs only to the inspected sample in this window.
+export type ExitCheck = ExitObservation & { manual?: 'direct' | 'proxied' };
+
+export function exitLabel(record: ExitCheck) {
+  if (record.exit === 'loopback') return '本机环回';
+  if (record.manual === 'direct') return '本机直出（人工核对）';
+  if (record.manual === 'proxied') return '经代理转发（人工核对）';
+  return '出口未知';
+}
+
+// targetIp is the unwrapped address parsed by Go. Never propose the proxy itself
+// or a local, scoped or unverified address as a remote destination rule.
+export function exitTarget(record: ExitObservation) {
+  const ip = record.targetIp;
+  if (!ip || !record.channel || record.exit === 'loopback' || record.target.includes('%') || !/^[0-9a-f:.]+$/i.test(ip)) return;
+  const v6 = ip.includes(':');
+  const host = v6 ? '[' + ip + ']' : ip;
+  try {
+    if (new URL('http://' + host).hostname !== host) return;
+  } catch { return; }
+  if (!record.target.startsWith(host + ':') || ip === '::1' || ip === '::' || /^(127|0)\./.test(ip)) return;
+  const port = record.target.slice(host.length + 1);
+  if (!/^\d+$/.test(port) || Number(port) < 1 || Number(port) > 65535) return;
+  if (record.explicitProxy?.startsWith(host + ':')) return;
+  return ip;
+}
+
+export function directAddressRule(ip: string) {
+  return ip.includes(':') ? 'IP-CIDR6,' + ip + '/128,DIRECT,no-resolve' : 'IP-CIDR,' + ip + '/32,DIRECT,no-resolve';
+}
 
 export function observedTailnetTransport(deviceId: string, observation?: ObservationStatus) {
   if (observation?.gap) return undefined;
@@ -63,14 +92,37 @@ export function observedTailnetTransport(deviceId: string, observation?: Observa
   return paths.size === 1 && (path === 'direct' || path === 'peer-relay' || path === 'derp') ? path : undefined;
 }
 
-export function isCurrentExitObservation(record: ExitObservation | undefined, device: Device, observation?: ObservationStatus): record is ExitObservation {
+// An outer Tailnet sample must belong to the current connection generation.
+// Parallel links carry no stable observation ID, so never assign mixed paths by index.
+export function currentNetworkLinks(device: Device, observation?: ObservationStatus, observedAt?: string) {
+  if (!device.connected) return [];
+  const links = device.connections?.length ? device.connections.map(link => ({ path: link.path, link }))
+    : (device.paths?.length ? device.paths : [device.path]).map(path => ({ path, link: undefined }));
+  const tailnet = links.filter(item => item.path === 'tailnet');
+  const at = observation?.at ?? 0;
+  const age = observedAt ? Date.parse(observedAt) - at : Infinity;
+  const samples = observation?.paths.filter(item => item.deviceId === device.id && item.channel === 'tailnet');
+  const matched = at > 0 && age >= 0 && age < 15_000 && tailnet.length === samples?.length &&
+    tailnet.every(({ link }) => link && Date.parse(link.startedAt) > 0 && Date.parse(link.startedAt) <= at);
+  const transport = matched ? observedTailnetTransport(device.id, observation) : undefined;
+  return links.map(({ path, link }) => ({ path, link, transport: path === 'tailnet' ? transport : undefined }));
+}
+
+export function canReviewExit(record: ExitObservation, device: Device, observation?: ObservationStatus) {
   const primary = device.connections?.[0];
+  return !!primary && !!exitTarget(record) && !!record.executable && record.pid > 0 && !observation?.gap &&
+    Date.parse(record.connectionStarted) > 0 && primary.startedAt === record.connectionStarted && primary.path === record.channel;
+}
+
+export function isCurrentExitObservation(record: ExitCheck | undefined, device: Device, observation?: ObservationStatus): record is ExitCheck {
+  const primary = device.connections?.[0];
+  if (record?.manual && !canReviewExit(record, device, observation)) return false;
   if (record?.channel === 'tailnet' && (observation?.at ?? 0) > Date.parse(record.observedAt)) {
     const expected = observedTailnetTransport(device.id, observation);
-    if (expected && expected !== record.tailnetTransport) return false;
+    if (observation?.gap || expected !== record.tailnetTransport) return false;
   }
   return !!record && device.connected === true && (record.channel || undefined) === device.path &&
-    (!primary || record.connectionStarted === primary.startedAt) &&
+    (!primary || (record.connectionStarted === primary.startedAt && primary.path === device.path)) &&
     (record.channel === 'tailnet' || record.target === (device.address ?? ''));
 }
 
@@ -93,6 +145,7 @@ export interface PeerProgress {
   state: 'unknown' | 'valid' | 'paused' | 'notSharing';
   completion?: number;
   needItems?: number;
+  needDeletes?: number;
   observedAt?: string;
   stale?: boolean;
 }
@@ -138,7 +191,17 @@ export interface ObservationPath {
   path: string;
 }
 
+export interface ResourceHour {
+  at: number;
+  seconds: number;
+  cpu?: number;
+  memory?: number;
+  read?: number;
+  write?: number;
+}
+
 export interface ObservationStatus {
+  resources?: { hours: ResourceHour[]; mean: ResourceHour };
   at?: number;
   paths: ObservationPath[];
   gap?: string;
@@ -184,6 +247,7 @@ export interface ObservationPage {
   records: ObservationRecord[];
   next?: ObservationCursor;
   gap: boolean;
+  writeGap?: boolean;
 }
 
 export interface AddSpaceResult extends Snapshot {
@@ -250,7 +314,12 @@ export function engineStatus(snapshot: Snapshot | null, readError: string, deskt
 
 export function engineUptime(snapshot: Snapshot | null) {
   if (!snapshot?.engineStartedAt || !snapshot.observedAt) return '待读取';
-  const elapsed = Date.parse(snapshot.observedAt) - Date.parse(snapshot.engineStartedAt);
+  return elapsedTime(snapshot.engineStartedAt, snapshot.observedAt);
+}
+
+export function elapsedTime(start?: string, end?: string) {
+  if (!start || !end) return '未知';
+  const elapsed = Date.parse(end) - Date.parse(start);
   if (!Number.isFinite(elapsed) || elapsed < 0) return '待读取';
   const minutes = Math.floor(elapsed / 60_000);
   if (!minutes) return '不足 1 分钟';

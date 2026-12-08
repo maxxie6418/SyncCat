@@ -16,7 +16,9 @@ func (m *Manager) CaptureObservation() observe.Source {
 	}
 	select {
 	case <-m.done:
-		return observe.Source{}
+		return observe.Source{Read: func(context.Context) (observe.Reading, error) {
+			return observe.Reading{}, observe.ErrEngineStopped
+		}}
 	default:
 	}
 	api, started, verified := m.engineAPI, m.started, m.verified
@@ -27,17 +29,12 @@ func (m *Manager) CaptureObservation() observe.Source {
 			var version struct{ Version string }
 			if api.rest(ctx, "GET", "system/status", nil, &status) != nil || status.MyID != device ||
 				api.rest(ctx, "GET", "system/version", nil, &version) != nil || version.Version != expected {
-				return observe.Reading{}, errUnavailable
+				return observe.Reading{}, observe.ErrUnverified
 			}
 		}
-		current, err := api.connections(ctx)
-		if err != nil || current.Connections == nil {
-			return observe.Reading{}, errUnavailable
-		}
-		select {
-		case <-done:
-			return observe.Reading{}, errUnavailable
-		default:
+		current, err := api.observationConnections(ctx, done)
+		if err != nil {
+			return observe.Reading{}, err
 		}
 		reading := observe.Reading{Engine: started, Totals: make(map[string]observe.Counters, len(current.Connections))}
 		for peer, connection := range current.Connections {
@@ -51,6 +48,46 @@ func (m *Manager) CaptureObservation() observe.Source {
 		}
 		return reading, nil
 	}}
+}
+
+// Retry only a failed transport for the read-only snapshot. Both attempts
+// share the original deadline and the same pinned engine generation.
+func (api engineAPI) observationConnections(ctx context.Context, done <-chan struct{}) (networkSnapshot, error) {
+	for attempt := 0; ; attempt++ {
+		select {
+		case <-ctx.Done():
+			return networkSnapshot{}, ctx.Err()
+		case <-done:
+			return networkSnapshot{}, observe.ErrEngineStopped
+		default:
+		}
+		snapshot, err := api.connections(ctx)
+		select {
+		case <-done:
+			return networkSnapshot{}, observe.ErrEngineStopped
+		default:
+		}
+		if ctx.Err() != nil {
+			return networkSnapshot{}, ctx.Err()
+		}
+		switch {
+		case err == errUnavailable && attempt == 0:
+			select {
+			case <-ctx.Done():
+				return networkSnapshot{}, ctx.Err()
+			case <-done:
+				return networkSnapshot{}, observe.ErrEngineStopped
+			case <-time.After(30 * time.Millisecond):
+				continue
+			}
+		case err == errRejected:
+			return networkSnapshot{}, observe.ErrReadRejected
+		case err == errIncomplete || err == nil && snapshot.Connections == nil:
+			return networkSnapshot{}, observe.ErrInvalidReading
+		default:
+			return snapshot, err
+		}
+	}
 }
 
 func (api engineAPI) observationEvents(ctx context.Context, since int) ([]observe.EngineEvent, error) {

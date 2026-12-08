@@ -6,13 +6,8 @@ import type { Workspace } from '../useWorkspace';
 import { consoleURL, errorMessage, ResultNotice, useConsoleQuery, useResourceQuery } from './consoleState';
 import { api } from './requests';
 import { desktop } from '../runtime';
+import { eventLabels, groupActivity, useActivityHistory, type ActivityEvent } from '../useActivityHistory';
 
-type Event = { id: number; at: number; space: string; path: string; action: string; device?: string; batchTotal?: number };
-type ActivityListing = { items: Event[]; next?: number };
-const eventLabels: Record<string, string> = {
-  added: '新增', modified: '修改', deleted: '删除', change: '变动', applied: '已应用', failed: '失败',
-  edit: '编辑', upload: '上传', restore: '恢复', conflict: '冲突处置', 'conflict-detected': '发现冲突', archived: '已归档',
-};
 const deliveryEvents = new Set(['added', 'modified', 'deleted', 'change', 'applied', 'edit', 'upload']);
 const historyActions = new Set(['conflict', 'conflict-detected', 'restore', 'archived']);
 
@@ -23,11 +18,11 @@ function localDay(value: string, end = false) {
   return time.getTime() - (end ? 1 : 0);
 }
 
-function History({ ws, recover, openFile, initialSpace = '', initialPath = '' }: {
+function History({ ws, recover, openFile, initialSpace = '', initialPath = '', initialAction = '' }: {
   ws: Workspace; recover: (id: string, view: 'conflicts' | 'versions', path?: string) => void; openFile: (space: string, path: string) => void;
-  initialSpace?: string; initialPath?: string;
+  initialSpace?: string; initialPath?: string; initialAction?: string;
 }) {
-  const [filter, setFilter] = useState({ q: initialPath, space: initialSpace, action: '', device: '', from: '', to: '' });
+  const [filter, setFilter] = useState({ q: initialPath, space: initialSpace, action: initialAction, device: '', from: '', to: '' });
   const [offset, setOffset] = useState(0);
   const [layout, setLayout] = useState<'list' | 'table'>('list');
   const [exporting, setExporting] = useState(false);
@@ -39,12 +34,7 @@ function History({ ws, recover, openFile, initialSpace = '', initialPath = '' }:
   const { action, space, device } = filter;
   const { web, desktopConnected } = ws;
   const query = { q, space, action, device, from, to };
-  const read = useCallback((signal: AbortSignal) => {
-    const parameters = { q, space, action, device, from, to, offset };
-    return web ? api<ActivityListing>(consoleURL('activity', { ...parameters, group: 1 }), undefined, signal)
-      : desktop.activity<ActivityListing>({ ...parameters, group: true });
-  }, [action, device, from, offset, q, space, to, web]);
-  const items = useResourceQuery(validRange && (web || desktopConnected) ? read : null, 10000);
+  const items = useActivityHistory(web, validRange && (web || desktopConnected), { ...query, offset });
   const spaces = ws.snapshot?.spaces ?? [];
   const devices = new Map(ws.snapshot?.devices?.map(item => [item.id, item.name || item.id]));
   if (ws.snapshot?.deviceId) devices.set(ws.snapshot.deviceId, '本机');
@@ -69,21 +59,8 @@ function History({ ws, recover, openFile, initialSpace = '', initialPath = '' }:
       setExporting(false);
     }
   }
-  const groups: Event[][] = [];
-  const recentGroups = new Map<string, Event[]>();
-  for (const event of items.value?.items ?? []) {
-    const directory = event.path.slice(0, event.path.lastIndexOf('/') + 1);
-    const key = `${event.space}\0${directory}\0${event.action}\0${event.device ?? ''}`;
-    const group = recentGroups.get(key);
-    if (group && group[0].at - event.at <= 10000) {
-      group.push(event);
-    } else {
-      const next = [event];
-      groups.push(next);
-      recentGroups.set(key, next);
-    }
-  }
-  function row(event: Event) {
+  const groups = groupActivity(items.value?.items ?? []);
+  function row(event: ActivityEvent) {
     return <li key={event.id} className="console-event activity-event"><time className="mono">{displayTime(new Date(event.at).toISOString())}</time>
       <strong>{eventLabels[event.action] ?? event.action}</strong><span className="activity-path" title={event.path}>
         {event.action === 'deleted' || !spaces.some(item => item.id === event.space) ? event.path
@@ -283,13 +260,13 @@ function SigninHistory() {
   </Card>;
 }
 
-export function ActivityPage({ ws, queue, initialSpace, initialPath, openSpace, recover, openFile }: {
-  ws: Workspace; queue?: boolean; initialSpace?: string; initialPath?: string; openSpace: (id: string) => void;
+export function ActivityPage({ ws, queue, initialSpace, initialPath, initialAction, openSpace, recover, openFile }: {
+  ws: Workspace; queue?: boolean; initialSpace?: string; initialPath?: string; initialAction?: string; openSpace: (id: string) => void;
   recover: (id: string, view: 'conflicts' | 'versions', path?: string) => void; openFile: (space: string, path: string) => void;
 }) {
   const currentQueue = { id: 'queue', label: '当前队列', content: <Queue ws={ws} openSpace={openSpace} initialSpace={queue ? initialSpace : undefined} /> };
   const items = [
-    { id: 'history', label: '历史活动', content: <History ws={ws} recover={recover} openFile={openFile} initialSpace={initialSpace} initialPath={initialPath} /> },
+    { id: 'history', label: '历史活动', content: <History ws={ws} recover={recover} openFile={openFile} initialSpace={initialSpace} initialPath={initialPath} initialAction={initialAction} /> },
     currentQueue,
     ...(ws.web ? [{ id: 'signins', label: '登录记录', content: <SigninHistory /> }] : []),
   ];

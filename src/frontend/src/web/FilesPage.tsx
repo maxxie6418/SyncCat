@@ -1,13 +1,14 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { Badge, Blank, Card, Icon } from '../ui';
-import { displayTime, formatBytes } from '../model';
+import { formatBytes } from '../model';
 import { api, request, RequestError } from './requests';
 import { consoleURL, errorMessage, ResultNotice, useConsoleQuery, useResourceQuery, VerifyDialog } from './consoleState';
 import { desktop } from '../runtime';
 import { MarkdownPreview } from './MarkdownPreview';
+import { useFileQueue } from './ActivityPage';
+import { DirectoryTree, listFiles } from './DirectoryTree';
+import type { Entry } from './DirectoryTree';
 
-type Entry = { name: string; path: string; size: number; modifiedAt: number; directory: boolean; preview?: 'text' | 'image' };
-type Listing = { items: Entry[]; next?: number };
 type Preview = { text: string; tag?: string; image?: string; mime?: string };
 type CopyPath = (path: string, label: string) => Promise<boolean>;
 type ShowRecovery = (space: string, view: 'conflicts' | 'versions', path: string) => void;
@@ -45,6 +46,27 @@ export function useTextPreview(url: string | null) {
     return () => abort.abort();
   }, [url]);
   return value?.url === url ? value : undefined;
+}
+
+const dateTime = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'medium', hour12: false });
+
+function FileFacts({ item, space, local }: { item: Entry; space: string; local: boolean }) {
+  const queue = useFileQueue(!local, true);
+  const matches = queue.value?.items.filter(entry => entry.space === space && entry.path === item.path) ?? [];
+  const states = new Set(matches.map(entry => entry.direction === 'send'
+    ? entry.state === 'syncing' ? '发送中' : '对端待接收'
+    : entry.state === 'syncing' ? '接收中' : '等待接收'));
+  const last = item.lastAppliedAt;
+  return <dl className="file-facts">
+    <div><dt>文件大小</dt><dd>{formatBytes(item.size)}</dd></div>
+    <div><dt>修改时间</dt><dd>{dateTime.format(item.modifiedAt)}</dd></div>
+    <div><dt>创建时间</dt><dd>{item.createdAt ? dateTime.format(item.createdAt) : '未知'}</dd></div>
+    <div><dt>同步状态</dt><dd>{states.size ? [...states].join(' / ') : '未知'}{queue.value?.partial && '（队列不完整）'}</dd></div>
+    <div title="当前空间、同一路径最近一次成功应用的记录，不能确认对端已收到当前版本。">
+      <dt>本机最近应用</dt><dd>{last ? dateTime.format(last) : '未知'}</dd>
+    </div>
+    <div><dt>对端送达</dt><dd>未知</dd></div>
+  </dl>;
 }
 
 function FilePreview({ item, space, refresh, writable, local, copyPath, showRecovery }: {
@@ -101,7 +123,7 @@ function FilePreview({ item, space, refresh, writable, local, copyPath, showReco
       <FileSystemAction label="导出文件" complete="文件已导出" run={() => desktop.exportLocalFile(space, item.path)} />
     </> : <a className="btn" href={link} download>下载</a>}
   </div>}>
-    <p className="muted">{formatBytes(item.size)} · {displayTime(new Date(item.modifiedAt).toISOString())}</p>
+    <FileFacts item={item} space={space} local={local} />
     {showRecovery && <div className="console-actions">
       <button type="button" className="text-btn" onClick={() => showRecovery(space, 'versions', item.path)}>文件历史</button>
       <button type="button" className="text-btn" onClick={() => showRecovery(space, 'conflicts', item.path)}>相关冲突</button>
@@ -139,23 +161,30 @@ export function Directory({ space, writable, local = false, initialPath, copyPat
   const [offset, setOffset] = useState(0);
   const [search, setSearch] = useState('');
   const query = useDeferredValue(search);
-  const [picked, setPicked] = useState<Entry>();
   const [target, setTarget] = useState(initialPath);
   const [upload, setUpload] = useState<File>();
   const locate = useCallback((signal: AbortSignal) => local
     ? desktop.localFile<Entry>({ action: 'info', space, path: target ?? '' })
     : api<Entry>(consoleURL('file', { space, path: target, view: 'info' }), undefined, signal), [local, space, target]);
   const located = useResourceQuery(target ? locate : null);
-  const selected = picked ?? located.value;
-  const read = useCallback((signal: AbortSignal) => local
-    ? desktop.localFile<Listing>({ action: 'list', space, path: directory, q: query, offset })
-    : api<Listing>(consoleURL('files', { space, path: directory, q: query, offset }), undefined, signal), [directory, local, offset, query, space]);
+  const selected = located.value;
+  const [revision, setRevision] = useState(0);
+  const [treeOpen, setTreeOpen] = useState(false);
+  const [wide, setWide] = useState(() => window.matchMedia('(min-width: 1200px)').matches);
+  useEffect(() => {
+    const media = window.matchMedia('(min-width: 1200px)');
+    const update = () => setWide(media.matches);
+    media.addEventListener('change', update);
+    return () => media.removeEventListener('change', update);
+  }, []);
+  const read = useCallback((signal: AbortSignal) => listFiles(local, space, directory, offset, query, signal),
+    [directory, local, offset, query, space]);
   const listing = useResourceQuery(read);
   function move(next: string) {
+    setTreeOpen(false);
     setDirectory(next);
     setOffset(0);
     setSearch('');
-    setPicked(undefined);
     setTarget(undefined);
   }
   async function sendFile() {
@@ -164,18 +193,23 @@ export function Directory({ space, writable, local = false, initialPath, copyPat
     await request(consoleURL('file', { space, path: target }), { method: 'PUT', headers: { 'If-None-Match': '*' }, body: upload });
     listing.refresh();
   }
-  return <div className="console-two-columns">
+  return <div className={'console-two-columns browser-panes' + (wide ? ' wide' : treeOpen ? ' expanded' : '')}>
+    {(wide || treeOpen) && <Card title="目录树" action={!wide && <button className="text-btn" onClick={() => setTreeOpen(false)}>收起</button>}>
+      <DirectoryTree local={local} space={space} current={directory} move={move} revision={revision}
+        firstPage={!offset && !query ? listing : undefined} />
+    </Card>}
     <Card title="空间目录" action={local ? <FileSystemAction key={directory} label="打开当前目录" run={() => desktop.openLocation(space, directory, true)} /> : writable ? <label className="btn file-upload-button">
       上传文件<input aria-label="上传文件" type="file" onChange={event => { setUpload(event.target.files?.[0]); event.target.value = ''; }} />
     </label> : undefined}>
       <nav aria-label="当前路径" className="console-actions">
+        {!wide && <button className="btn" aria-expanded={treeOpen} onClick={() => setTreeOpen(!treeOpen)}>目录树</button>}
         <button className="text-btn" onClick={() => move('')}>根目录</button>
         {directory ? directory.split('/').map((part, index, all) => <button className="text-btn" key={index} onClick={() => move(all.slice(0, index + 1).join('/'))}>{part}</button>) : null}
       </nav>
       <div className="console-actions">
         <input type="search" className="setting-select" value={search} aria-label="搜索当前目录"
           placeholder="筛选当前目录" onChange={event => { setSearch(event.target.value); setOffset(0); }} />
-        <button type="button" className="btn" onClick={listing.refresh}>刷新目录</button>
+        <button type="button" className="btn" onClick={() => { listing.refresh(); located.refresh(); setRevision(n => n + 1); }}>刷新目录</button>
       </div>
       <ResultNotice error={listing.error} pending={!listing.value} />
       {listing.value && !listing.value.items.length && <Blank title={query ? '目录内没有匹配项' : '此目录没有可浏览的文件'} />}
@@ -185,8 +219,7 @@ export function Directory({ space, writable, local = false, initialPath, copyPat
             if (item.directory) {
               move(item.path);
             } else {
-              setTarget(undefined);
-              setPicked(item);
+              setTarget(item.path);
             }
           }}>
           <Icon name={item.directory ? 'folder' : 'file'} /><span>{item.name}</span>
@@ -198,7 +231,7 @@ export function Directory({ space, writable, local = false, initialPath, copyPat
         <button className="btn" disabled={!listing.value?.next} onClick={() => setOffset(listing.value?.next ?? 0)}>下一页</button>
       </div> : null}
     </Card>
-    {selected ? <FilePreview key={selected.path} item={selected} space={space} writable={writable} refresh={listing.refresh} local={local} copyPath={copyPath} showRecovery={showRecovery} />
+    {selected ? <FilePreview key={selected.path} item={selected} space={space} writable={writable} refresh={() => { listing.refresh(); located.refresh(); }} local={local} copyPath={copyPath} showRecovery={showRecovery} />
       : <Card title="文件预览">{target ? <ResultNotice error={located.error} pending={!located.value} /> : <Blank title="选择文件查看详情" />}</Card>}
     {upload && <VerifyDialog title="上传文件" close={() => setUpload(undefined)} run={sendFile}>
       <p>{upload.name} · {formatBytes(upload.size)}</p><p>单文件上限 32 MiB。同名文件须选其他目录或改名。</p>

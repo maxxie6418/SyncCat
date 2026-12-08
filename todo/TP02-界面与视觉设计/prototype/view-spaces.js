@@ -153,7 +153,7 @@
     return `<label class="preview-field"><span>同步模式</span><select name="mode"><option value="sendreceive">双向同步</option>${joining ? '<option value="receiveonly">固定只读接收</option>' : ''}</select></label>`;
   }
 
-  function renderSpacesPage(containerId, { openBrowser, openActivity, openConflict, onInvitationChange } = {}) {
+  function renderSpacesPage(containerId, { activityPreview, openBrowser, openActivity, openConflict, onInvitationChange } = {}) {
     const host = document.getElementById(containerId);
     if (!host) return { setPlatform() {}, openCreate() {}, getInvitationNotice: () => null, focusIncomingInvitation() {} };
 
@@ -477,29 +477,31 @@
             <div style="display:flex;align-items:center;gap:7px;">
               ${p.pct == null ? '' : `<div style="flex:1;" title="${p.pct}%">${ui.progressBar(p.pct, p.pct === 100)}</div>
                 ${platform === 'pc' ? `<span class="kpi-sub mono">${p.pct}%</span>` : ''}`}
-              <span class="kpi-sub mono" style="${platform === 'web' ? 'width:68px;' : ''}text-align:right;">${ui.esc(p.rate)}</span>
+              <span class="kpi-sub mono" style="${platform === 'web' ? 'width:68px;' : ''}text-align:right;">${ui.esc(p.pct === 100 ? '已追平' : p.link === '离线' ? '待核对' : p.pct == null ? '等待接受' : '同步中')}</span>
             </div>
           </td>
           <td class="kpi-sub mono">${p.link === '离线' || p.link === '未连接' ? '最近观测 · ' : ''}${ui.esc(p.last)}</td>
         </tr>`).join('');
 
-      const filteredHistory = sp.history.filter(h => {
-        if (historyFilter === 'all') return true;
-        if (historyFilter === 'push') return h.type === 'push' || h.type === 'batch';
-        return h.type === historyFilter;
-      });
-
+      const preview = activityPreview(platform);
+      const types = { add: '新增', modify: '修改', delete: '删除', transfer: '完成', conflict: '冲突', archive: '归档', restore: '恢复' };
+      const historyType = item => item.type === 'resolved' ? 'conflict' : item.type;
+      const filteredHistory = preview.events.filter(item => item.space === sp.name &&
+        (historyFilter === 'all' || historyType(item) === historyFilter))
+        .sort((a, b) => b.at.localeCompare(a.at)).slice(0, 5);
+      const pending = preview.getPendingConflicts();
       const historyRowsHtml = filteredHistory.length
-        ? filteredHistory.map(h => `
-            <tr>
-              <td class="kpi-sub mono" style="white-space:nowrap;">${ui.esc(h.time)}</td>
-              <td>${ui.statusBadge(h.label, h.badge)}</td>
-              <td class="mono" style="max-width:240px;overflow-wrap:anywhere;" title="${ui.esc(h.path)}">
-                ${pendingConflict(h) ? `<button type="button" class="btn btn-sm" data-space-conflict="${ui.esc(h.path)}">${ui.esc(h.path)}</button>` : ui.esc(h.path)}</td>
-              <td class="kpi-sub">${ui.esc(h.peer)}</td>
-              <td class="kpi-sub mono">${ui.esc(resolvedConflicts[platform].has(h) ? '已处理' : h.size)}</td>
-            </tr>`).join('')
-        : `<tr><td colspan="5" class="kpi-sub" style="text-align:center;padding:14px 6px;">当前筛选条件下暂无文件活动记录</td></tr>`;
+        ? filteredHistory.map(h => {
+          const conflict = h.type === 'conflict' && pending.some(file => file.id === h.fileId);
+          return `<tr>
+            <td class="kpi-sub mono" style="white-space:nowrap;">${ui.esc(h.at.slice(5, 16).replace('T', ' '))}</td>
+            <td>${ui.esc(types[historyType(h)])}</td>
+            <td style="max-width:240px;overflow-wrap:anywhere;"><button type="button" class="btn btn-sm" data-space-event="${ui.esc(h.path)}" data-type="${historyType(h)}">${ui.esc(h.path)}</button></td>
+            <td class="kpi-sub">${ui.esc(h.device || '未知')}</td>
+            <td class="kpi-sub">${conflict ? `<button type="button" class="btn btn-sm" data-space-conflict="${ui.esc(h.path)}">查看冲突</button>` : ui.esc(h.summary || '已记录')}</td>
+          </tr>`;
+        }).join('')
+        : '<tr><td colspan="5" class="kpi-sub" style="text-align:center;padding:14px 6px;">暂无符合条件的活动</td></tr>';
 
       const syncInfoCardHtml = ui.panelCard({
         title: '同步信息',
@@ -510,20 +512,19 @@
         bodyHtml: `
           <div class="tbl-scroll">
             <table>
-              <thead><tr><th>关联设备</th>${platform === 'pc' ? '<th>分享状态</th>' : ''}<th>连接方式</th><th>完成度 / 速率</th><th>最近同步</th></tr></thead>
+              <thead><tr><th>关联设备</th>${platform === 'pc' ? '<th>分享状态</th>' : ''}<th>连接方式</th><th>对端进度</th><th>最近观测</th></tr></thead>
               <tbody>${peersRowsHtml}</tbody>
             </table>
           </div>
           ${stoppedShares.has(sp.id) ? `<p class="kpi-sub" role="status">${ui.esc(stoppedShares.get(sp.id))}</p>` : ''}
           <div class="state-divider"></div>
           <div class="subsec-head">
-            <span class="subsec-title">文件活动记录 <span class="kpi-sub mono">(${filteredHistory.length} 条)</span></span>
-            <div class="segmented segmented-xs" data-history-filter>
-              <button type="button" data-space-activity>查看活动日志</button>
-              <button type="button" class="${historyFilter === 'all' ? 'active' : ''}" data-filter="all">全部</button>
-              <button type="button" class="${historyFilter === 'push' ? 'active' : ''}" data-filter="push">推送/批量</button>
-              <button type="button" class="${historyFilter === 'pull' ? 'active' : ''}" data-filter="pull">接收</button>
-              <button type="button" class="${historyFilter === 'conflict' ? 'active' : ''}" data-filter="conflict">冲突</button>
+            <span class="subsec-title">文件活动记录 <span class="kpi-sub mono">(最近 ${filteredHistory.length} 条)</span></span>
+            <div class="header-actions">
+              <select class="select-sm" aria-label="筛选当前空间活动" data-history-filter>
+                ${Object.entries({ all: '全部类型', ...types }).map(([id, label]) => `<option value="${id}" ${id === historyFilter ? 'selected' : ''}>${label}</option>`).join('')}
+              </select>
+              <button type="button" class="btn btn-sm" data-space-activity>查看日志</button>
             </div>
           </div>
           <div class="history-scroll tbl-scroll">
@@ -617,11 +618,12 @@
         ui.pushToast(`「${space.name}」当前生效 ${space.ignores} 条 .stignore 忽略规则`);
       });
 
-      detailEl.querySelectorAll('[data-filter]').forEach(btn => {
-        btn.addEventListener('click', () => {
-          historyFilter = btn.dataset.filter;
-          refreshDetailOnly();
-        });
+      detailEl.querySelector('[data-history-filter]')?.addEventListener('change', event => {
+        historyFilter = event.target.value;
+        refreshDetailOnly();
+      });
+      detailEl.querySelectorAll('[data-space-event]').forEach(button => {
+        button.addEventListener('click', () => openActivity?.(getActiveSpace().name, button.dataset.spaceEvent, button.dataset.type));
       });
 
       detailEl.querySelectorAll('[data-copy-val]').forEach(el => {
@@ -655,7 +657,7 @@
       detailEl.querySelector('#btnSpaceLink')?.addEventListener('click', openLinkSettings);
       detailEl.querySelector('#btnSpaceBrowse')?.addEventListener('click', () => openBrowser?.(getActiveSpace().name));
       detailEl.querySelector('#btnSpaceVerify')?.addEventListener('click', openVerification);
-      detailEl.querySelector('[data-space-activity]')?.addEventListener('click', () => openActivity?.(getActiveSpace().name));
+      detailEl.querySelector('[data-space-activity]')?.addEventListener('click', () => openActivity?.(getActiveSpace().name, '', historyFilter === 'all' ? '' : historyFilter));
       detailEl.querySelectorAll('[data-stop-share]').forEach(button => {
         button.addEventListener('click', () => stopSharing(getActiveSpace(), button.dataset.stopShare));
       });

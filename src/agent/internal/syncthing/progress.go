@@ -14,12 +14,13 @@ type folderPeerKey struct {
 }
 
 type PeerProgress struct {
-	DeviceID   string   `json:"deviceId"`
-	State      string   `json:"state"`
-	Completion *float64 `json:"completion,omitempty"`
-	NeedItems  *int64   `json:"needItems,omitempty"`
-	ObservedAt string   `json:"observedAt,omitempty"`
-	Stale      bool     `json:"stale,omitempty"`
+	DeviceID    string   `json:"deviceId"`
+	State       string   `json:"state"`
+	Completion  *float64 `json:"completion,omitempty"`
+	NeedItems   *int64   `json:"needItems,omitempty"`
+	NeedDeletes *int64   `json:"needDeletes,omitempty"`
+	ObservedAt  string   `json:"observedAt,omitempty"`
+	Stale       bool     `json:"stale,omitempty"`
 }
 
 func (m *Manager) readProgress(ctx context.Context, key folderPeerKey, connection peerConnection) PeerProgress {
@@ -37,6 +38,7 @@ func (m *Manager) readProgress(ctx context.Context, key folderPeerKey, connectio
 		RemoteState string
 		Completion  *float64
 		NeedItems   *int64
+		NeedDeletes *int64
 	}
 	if err := m.rest(ctx, "GET", "db/completion?"+query.Encode(), nil, &remote); err != nil {
 		return unknown
@@ -44,7 +46,7 @@ func (m *Manager) readProgress(ctx context.Context, key folderPeerKey, connectio
 	result := PeerProgress{DeviceID: key.device, State: remote.RemoteState, ObservedAt: time.Now().UTC().Format(time.RFC3339Nano)}
 	switch remote.RemoteState {
 	case "valid":
-		result.Completion, result.NeedItems = remote.Completion, remote.NeedItems
+		result.Completion, result.NeedItems, result.NeedDeletes = remote.Completion, remote.NeedItems, remote.NeedDeletes
 	case "paused", "notSharing":
 	default:
 		return unknown

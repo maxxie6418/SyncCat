@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { EngineActivity } from './EngineActivity';
 import type { useTrafficHistory } from './EngineActivity';
@@ -10,14 +10,11 @@ import { Topology } from './Topology';
 import { usePairing } from './usePairing';
 import type { Workspace } from './useWorkspace';
 import { useFileQueue } from './web/ActivityPage';
-import { consoleURL, useResourceQuery } from './web/consoleState';
-import { api } from './web/requests';
-import { desktop } from './runtime';
+import { useConflicts } from './useConflicts';
+import type { Conflicts, ConflictNotice } from './useConflicts';
 import './overview.css';
 
 type GoToSpace = (id?: string, invites?: boolean) => void;
-type ConflictNotice = { id: number; space: string; path: string; at: number };
-type Conflicts = { items: ConflictNotice[]; partial: boolean };
 
 function Metric({ title, badge, children, detail }: { title: string, badge?: ReactNode, children: ReactNode, detail: ReactNode }) {
   return <section className="card metric">
@@ -168,10 +165,7 @@ export function Overview({ ws, open, samples, createSpace, showPairing, showQueu
   const emptyText = spaces ? (ws.web ? '尚无同步空间 · 点击「新建空间」' : '尚无同步空间 · 点击「新建空间」选择本地目录') : !ws.connected
     ? '打开 SyncCat 桌面应用即可读取本机空间' : ws.problem ? '无法读取同步空间' : '等待读取同步空间';
   const scannable = spaces?.filter(space => !space.paused) ?? [];
-  const web = ws.web;
-  const readConflicts = useCallback((signal: AbortSignal) => web
-    ? api<Conflicts>(consoleURL('activity/conflicts'), undefined, signal) : desktop.activityConflicts<Conflicts>(), [web]);
-  const conflictNotices = useResourceQuery(ready && snapshot?.activityAvailable ? readConflicts : null, 30000);
+  const conflictNotices = useConflicts(ws);
 
   async function scanAll() {
     setScanning(true);
