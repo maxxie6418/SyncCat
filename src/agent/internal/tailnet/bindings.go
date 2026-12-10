@@ -53,6 +53,65 @@ type DeviceNetwork struct {
 	Peers      []Peer `json:"peers"`
 }
 
+type PeerPresence struct {
+	Bound  bool
+	Online *bool
+	Probe  string
+}
+
+// DevicePresence reads explicitly bound peers. True entries are eligible for a
+// pending reachability probe. A missing Online value means presence is unknown.
+func (m *Manager) DevicePresence(ctx context.Context, devices map[string]bool) map[string]PeerPresence {
+	result := make(map[string]PeerPresence)
+	bound := make(map[string]binding)
+	for device := range devices {
+		if entry, found := m.bindings[device]; found {
+			result[device] = PeerPresence{Bound: true}
+			bound[device] = entry
+		}
+	}
+	if len(bound) == 0 || m.bindingError != nil || m.client == nil {
+		return result
+	}
+	status, err := m.peerStatus(ctx)
+	if err != nil {
+		return result
+	}
+	scope, authorized := scopeOf(status)
+	if !authorized {
+		return result
+	}
+	peers := make(map[string]*ipnstate.PeerStatus, len(status.Peer))
+	for _, peer := range status.Peer {
+		if peer != nil && len(peer.TailscaleIPs) > 0 && peer.TailscaleIPs[0].IsValid() {
+			peers[string(peer.ID)] = peer
+		}
+	}
+	targets := make(map[string]presenceTarget)
+	for device, entry := range bound {
+		if entry.Scope != scope {
+			continue
+		}
+		peer := peers[entry.Node]
+		if peer == nil {
+			continue
+		}
+		online := peer.Online
+		result[device] = PeerPresence{Bound: true, Online: &online}
+		if devices[device] {
+			targets[device] = presenceTarget{scope: scope, node: entry.Node, address: peer.TailscaleIPs[0]}
+		}
+	}
+	now := time.Now()
+	m.presence.start(now, m.client, targets)
+	for device, target := range targets {
+		presence := result[device]
+		presence.Probe = m.presence.status(now, device, target)
+		result[device] = presence
+	}
+	return result
+}
+
 func scopeOf(status *ipnstate.Status) (nodeScope, bool) {
 	if status == nil || status.Self == nil || status.CurrentTailnet == nil || displayStatus(status).State != "connected" {
 		return nodeScope{}, false
@@ -115,6 +174,10 @@ func (m *Manager) saveBinding(device string, entry *binding) error {
 	data, err := json.Marshal(updated)
 	if err != nil || atomicfile.WriteFile(filepath.Join(m.root, "bindings.json"), data, 0600) != nil {
 		return errors.New("无法保存 Tailnet 设备设置。")
+	}
+	previous := m.bindings[device]
+	if entry == nil || entry.Scope != previous.Scope || entry.Node != previous.Node {
+		delete(m.presence.entries, device)
 	}
 	m.bindings = updated
 	return nil

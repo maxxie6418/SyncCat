@@ -23,13 +23,33 @@ var Version = func() string {
 	return ""
 }()
 
-func Decorate(snapshot *syncthing.Snapshot, network *tailnet.Manager) {
+func Decorate(ctx context.Context, snapshot *syncthing.Snapshot, network *tailnet.Manager) {
 	if network == nil {
 		return
 	}
 	snapshot.TailnetVersion = Version
+	devices := make(map[string]bool, len(snapshot.Devices))
 	for i := range snapshot.Devices {
-		snapshot.Devices[i].SelectedRoute = network.SelectedRoute(snapshot.Devices[i].ID)
+		device := &snapshot.Devices[i]
+		devices[device.ID] = !device.Paused && device.Connected != nil && !*device.Connected
+		device.SelectedRoute = network.SelectedRoute(device.ID)
+	}
+	if len(devices) == 0 {
+		return
+	}
+	presenceCtx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+	defer cancel()
+	presences := network.DevicePresence(presenceCtx, devices)
+	for i := range snapshot.Devices {
+		device := &snapshot.Devices[i]
+		presence, found := presences[device.ID]
+		if !found {
+			continue
+		}
+		bound := presence.Bound
+		device.TailnetBound = &bound
+		device.TailnetOnline = presence.Online
+		device.TailnetProbe = presence.Probe
 	}
 }
 

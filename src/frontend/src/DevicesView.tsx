@@ -5,7 +5,7 @@ import { DeviceExitView } from './DeviceExitView';
 import { DeviceNetworkDialog } from './DeviceNetworkDialog';
 import { resourceRates } from './EngineActivity';
 import type { useTrafficHistory } from './EngineActivity';
-import { deviceStatus, engineStatus, engineUptime, formatBytes, nativePathLabel } from './model';
+import { deviceSyncStatus, deviceStatus, engineStatus, engineUptime, formatBytes, nativePathLabel, tailnetPresenceStatus } from './model';
 import type { Device, ExitCheck, PendingDevice, ResourceHour } from './model';
 import { PeerConfirm } from './PeerConfirm';
 import { TailnetCard } from './TailnetCard';
@@ -13,6 +13,17 @@ import { Badge, Blank, Card, Icon, Tip } from './ui';
 import type { Workspace } from './useWorkspace';
 import { usePairing } from './usePairing';
 import './devices.css';
+
+function TailnetPresenceBadge({ device }: { device: Device }) {
+  const status = tailnetPresenceStatus(device);
+  if (!status) return null;
+  const probe = device.tailnetProbe;
+  return <>
+    <Badge status={status} />
+    {probe === 'checking' ? <span role="status">Tailnet 探查中</span> : null}
+    {probe === 'unconfirmed' ? <span>Tailnet 探查未确认可达</span> : null}
+  </>;
+}
 
 function ResourceTrends({ ws }: { ws: Workspace }) {
   const trend = ws.snapshot?.observation?.resources;
@@ -222,7 +233,8 @@ export function DevicesView({ ws, showPairing, exitDevice, initialDevice, sample
     <header className="page-header">
       <div className="page-title-wrap"><h1 ref={heading} tabIndex={-1}>设备管理</h1><Tip text="查看本机资料，配对设备并管理对端连接。" /></div>
       <div className="page-actions">
-        <button className="icon-btn" aria-label="刷新设备" disabled={!ws.connected || busy} onClick={() => void ws.refresh()}><Icon name="refresh" /></button>
+        <button className="icon-btn" aria-label="刷新设备" title={ws.web ? '刷新设备' : '刷新设备并探查 Tailnet'} disabled={!ws.connected || busy}
+          onClick={() => void ws.refresh(ws.desktopConnected)}><Icon name="refresh" /></button>
         {pairingOpen ? <span className="device-pairing-time mono" role="timer" aria-label="配对剩余时间">{pairingTime}</span> : null}
         <button className="btn" disabled={!ws.connected || busy || (!pairingOpen && !ready)} onClick={async () => {
           const result = await ws.setPairingOpen(!pairingOpen);
@@ -284,7 +296,9 @@ export function DevicesView({ ws, showPairing, exitDevice, initialDevice, sample
                 onClick={() => void ws.copyValue(device.id, '设备 ID')}>{device.id.split('-')[0]}…{device.id.split('-').at(-1)}</button>
               <span>最近连接 <ConnectionTime value={device.lastConnectedAt} short /></span>
             </div>
-            <div className="peer-path"><Badge status={deviceStatus(device)} />{device.connected ? <>
+            <div className="peer-path"><Badge status={deviceSyncStatus(device)} />
+              {device.paused ? <Badge status={deviceStatus(device)} /> : null}
+              <TailnetPresenceBadge device={device} />{device.connected ? <>
               <span title={device.address}>{(device.paths ?? [device.path]).map(nativePathLabel).join(' / ')}</span>
             </> : null}</div>
             <div className="peer-buttons">

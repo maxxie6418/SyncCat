@@ -26,6 +26,7 @@ type Manager struct {
 	problem      string
 	bindings     map[string]binding
 	bindingError error
+	presence     presenceProbes
 	inbound      *relayListener
 	outbound     map[string]*relayListener
 	bridgePolicy *bridgePolicy
@@ -231,6 +232,7 @@ func validAuthorizationURL(value string) (string, bool) {
 }
 
 func (m *Manager) Close() {
+	m.presence.clear()
 	m.closeInbound()
 	for device := range m.outbound {
 		m.closeDeviceBridge(device)

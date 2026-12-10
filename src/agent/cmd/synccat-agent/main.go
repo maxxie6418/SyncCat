@@ -32,18 +32,24 @@ type response struct {
 
 type request struct {
 	syncthing.Request
-	Limits   *syncthing.RateLimits     `json:"limits"`
-	Invite   *shareinvite.Request      `json:"invite"`
-	Enabled  *bool                     `json:"enabled"`
-	Node     string                    `json:"node"`
-	Route    string                    `json:"route"`
-	Query    observe.Query             `json:"query"`
-	Activity webadmin.ActivityQuery    `json:"activity"`
-	File     webadmin.LocalFileRequest `json:"file"`
+	Limits     *syncthing.RateLimits     `json:"limits"`
+	Invite     *shareinvite.Request      `json:"invite"`
+	Enabled    *bool                     `json:"enabled"`
+	Node       string                    `json:"node"`
+	ProbePeers bool                      `json:"probePeers"`
+	Route      string                    `json:"route"`
+	Query      observe.Query             `json:"query"`
+	Activity   webadmin.ActivityQuery    `json:"activity"`
+	File       webadmin.LocalFileRequest `json:"file"`
 }
 
 func execute(ctx context.Context, manager *syncthing.Manager, network *tailnet.Manager, observation *observe.Service, content *webadmin.Console, req request) (any, error) {
 	switch req.Action {
+	case "snapshot":
+		if req.ProbePeers {
+			network.RequestPresenceProbe()
+		}
+		return manager.Snapshot(ctx), nil
 	case "local_file":
 		return content.LocalFile(ctx, req.File)
 	case "activity_query":
@@ -225,7 +231,7 @@ func run(ctx context.Context, manager *syncthing.Manager, network *tailnet.Manag
 							if snapshot.State == "ready" {
 								snapshot.EngineUsage = observe.ProcessUsage(manager.CaptureObservation().EnginePID)
 							}
-							connectivity.Decorate(snapshot, network)
+							connectivity.Decorate(ctx, snapshot, network)
 							content.Activity.FillDeviceDetails(ctx, snapshot.Devices)
 							snapshot.ActivityAvailable = content.Activity != nil
 							snapshot.ActivityRetention = content.Activity.Retention()

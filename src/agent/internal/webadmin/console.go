@@ -208,7 +208,7 @@ func (c *Console) decorate(ctx context.Context, snapshot syncthing.Snapshot) syn
 	for i := range snapshot.Spaces {
 		snapshot.Spaces[i].Path = filepath.Base(snapshot.Spaces[i].Path)
 	}
-	connectivity.Decorate(&snapshot, c.Tailnet)
+	connectivity.Decorate(ctx, &snapshot, c.Tailnet)
 	c.Activity.FillDeviceDetails(ctx, snapshot.Devices)
 	snapshot.ActivityAvailable = c.Activity != nil
 	snapshot.ActivityRetention = c.Activity.Retention()

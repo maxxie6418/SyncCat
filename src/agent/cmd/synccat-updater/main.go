@@ -159,6 +159,9 @@ func run(updates *json.Encoder) error {
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "uninstall" {
+		os.Exit(uninstall(os.Args[2:]))
+	}
 	updates := json.NewEncoder(os.Stdout)
 	if err := run(updates); err != nil {
 		_ = updates.Encode(output{Error: err.Error()})

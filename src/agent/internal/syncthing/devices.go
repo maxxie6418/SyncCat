@@ -15,6 +15,9 @@ type Device struct {
 	Name            string             `json:"name"`
 	Paused          bool               `json:"paused"`
 	Connected       *bool              `json:"connected,omitempty"`
+	TailnetBound    *bool              `json:"tailnetBound,omitempty"`
+	TailnetOnline   *bool              `json:"tailnetOnline,omitempty"`
+	TailnetProbe    string             `json:"tailnetProbe,omitempty"`
 	Path            string             `json:"path,omitempty"`
 	Paths           []string           `json:"paths,omitempty"`
 	Address         string             `json:"address,omitempty"`

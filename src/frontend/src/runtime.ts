@@ -36,7 +36,7 @@ export const desktop = {
   activityQueue: <T>() => invoke<T>('activity_queue'),
   activityConflicts: <T>() => invoke<T>('activity_conflicts'),
   exportActivity: (query: ActivityQuery) => invoke<number | null>('activity_export', { query }),
-  snapshot: () => invoke<Snapshot>('snapshot'),
+  snapshot: (probePeers = false) => invoke<Snapshot>('snapshot', { probePeers }),
   pauseSpaces: (paused: boolean) => invoke<Snapshot>('set_transfer_paused', { paused }),
   transferLimits: (deviceId?: string, limits?: RateLimits) => invoke<RateLimits>('transfer_limits', { deviceId, limits }),
   tailnetStatus: () => invoke<TailnetStatus>('tailnet_status'),

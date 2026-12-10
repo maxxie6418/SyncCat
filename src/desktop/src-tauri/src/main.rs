@@ -53,8 +53,10 @@ fn set_autostart(app: AppHandle, enabled: bool) -> Result<Option<bool>, String> 
 }
 
 #[tauri::command]
-async fn snapshot(backend: State<'_, Backend>) -> CommandResult {
-    backend.request(json!({"action":"snapshot"})).await
+async fn snapshot(probe_peers: Option<bool>, backend: State<'_, Backend>) -> CommandResult {
+    backend
+        .request(json!({"action":"snapshot","probePeers":probe_peers.unwrap_or(false)}))
+        .await
 }
 
 #[tauri::command]
@@ -474,7 +476,7 @@ fn main() {
             tray::take_tray_destination,
             autostart_status,
             set_autostart,
-            uninstall_available,
+            uninstall_directories,
             open_uninstaller,
             update::update_status,
             update::update_start,
@@ -532,53 +534,40 @@ fn installed_uninstaller() -> Option<PathBuf> {
     let folder = executable.parent()?;
     let target = folder.join("uninstall.exe");
     let marker = std::fs::read_to_string(folder.join(".synccat-installed")).ok()?;
-    (marker.trim() == "nsis" && target.symlink_metadata().ok()?.file_type().is_file()).then_some(target)
+    (marker.trim() == "nsis-manual-cleanup-v1" && target.symlink_metadata().ok()?.file_type().is_file()).then_some(target)
 }
 
 #[tauri::command]
-fn uninstall_available() -> bool {
+fn uninstall_directories(app: AppHandle) -> Result<Option<[PathBuf; 2]>, String> {
     #[cfg(windows)]
-    return installed_uninstaller().is_some();
+    {
+        if installed_uninstaller().is_none() {
+            return Ok(None);
+        }
+        let path_error = |_| "无法读取应用数据目录。".to_owned();
+        let roaming = app.path().app_data_dir().map_err(path_error)?;
+        let local = app.path().app_local_data_dir().map_err(path_error)?;
+        return Ok(Some([roaming, local]));
+    }
     #[cfg(not(windows))]
-    false
+    {
+        let _ = app;
+        Ok(None)
+    }
 }
 
 #[tauri::command]
-async fn open_uninstaller(app: AppHandle, backend: State<'_, Backend>) -> Result<(), String> {
+fn open_uninstaller(app: AppHandle) -> Result<(), String> {
     #[cfg(windows)]
     {
         let target = installed_uninstaller().ok_or("当前运行环境没有可用的安装程序。")?;
-        let configured = backend.request(json!({"action":"snapshot"})).await?;
-        if configured["engineState"] != "ready" {
-            return Err("请连接同步引擎以核对空间目录后重试。".into());
-        }
-        let normalized = |path: PathBuf| {
-            let canonical = path.canonicalize().unwrap_or(path);
-            let value = canonical.to_string_lossy();
-            let value = if let Some(unc) = value.strip_prefix(r"\\?\UNC\") {
-                format!(r"\\{unc}")
-            } else {
-                value.strip_prefix(r"\\?\").unwrap_or(&value).to_owned()
-            };
-            PathBuf::from(value.to_lowercase())
-        };
-        let roots = [app.path().app_data_dir(), app.path().app_local_data_dir()]
-            .into_iter().map(|path| path.map(&normalized)).collect::<Result<Vec<_>, _>>()
-            .map_err(|_| "无法核对应用配置目录。")?;
-        let spaces = configured["spaces"].as_array().ok_or("无法核对同步空间目录。")?;
-        for space in spaces {
-            let path = PathBuf::from(space["path"].as_str().ok_or("无法核对同步空间目录。")?);
-            if !path.is_absolute() || roots.iter().any(|root| normalized(path.clone()).starts_with(root)) {
-                return Err("有同步空间位于应用配置目录内，请先检查该空间的位置。".into());
-            }
-        }
         std::process::Command::new(target).spawn().map_err(|err| format!("无法打开卸载向导：{err}"))?;
         app.exit(0);
         Ok(())
     }
     #[cfg(not(windows))]
     {
-        let _ = (app, backend);
+        let _ = app;
         Err("当前平台没有 Windows 卸载向导。".into())
     }
 }

@@ -61,18 +61,18 @@ function AutostartSetting() {
   </Setting>;
 }
 
-function UninstallSetting() {
-  const [available, setAvailable] = useState<boolean>();
+function UninstallSetting({ copyValue }: { copyValue: Workspace['copyValue'] }) {
+  const [directories, setDirectories] = useState<[string, string] | null>();
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  useEffect(() => { void invoke<boolean>('uninstall_available').then(setAvailable, () => setAvailable(false)); }, []);
-  return <Card title="卸载"><Setting name="卸载 SyncCat" description={available === false ? '当前安装没有 Windows 卸载向导。' : undefined}>
-    <button className="btn" type="button" disabled={!available} onClick={() => setConfirming(true)}>卸载选项</button>
+  useEffect(() => { void invoke<[string, string] | null>('uninstall_directories').then(setDirectories, () => setDirectories(null)); }, []);
+  return <Card title="卸载"><Setting name="卸载 SyncCat" description={directories === null ? '当前安装没有支持保留数据的卸载向导。' : undefined}>
+    <button className="btn" type="button" disabled={!directories} onClick={() => setConfirming(true)}>卸载选项</button>
   </Setting>
-    {confirming && <Modal title="卸载 SyncCat" busy={busy} onCancel={() => setConfirming(false)} onSubmit={event => {
+    {confirming && directories ? <Modal title="卸载 SyncCat" busy={busy} onCancel={() => setConfirming(false)} onSubmit={event => {
       event.preventDefault();
-      if (busy || !available) return;
+      if (busy) return;
       setBusy(true);
       setError('');
       void invoke('open_uninstaller').catch(reason => { setError(String(reason)); setBusy(false); });
@@ -80,9 +80,16 @@ function UninstallSetting() {
       <button type="button" className="btn" data-dialog-focus disabled={busy} onClick={() => setConfirming(false)}>取消</button>
       <button type="submit" className="btn primary" disabled={busy}>打开卸载向导</button>
     </>}>
-      <p>卸载向导打开后，SyncCat 会退出后台同步。向导内可选择保留或清除应用配置与引擎数据，已同步到本机的文件会保留。</p>
+      <p>打开向导后，SyncCat 会退出后台同步。卸载会移除程序，同步文件和以下目录里的数据会保留。手动清理前请先查看目录内容。</p>
+      <dl className="facts settings-facts">
+        {['应用数据目录', '本机缓存目录'].map((label, index) => <div key={label}>
+          <dt>{label}</dt>
+          <dd><button className="setting-copy mono" type="button" title={`复制${label}`}
+            onClick={() => void copyValue(directories[index], label)}>{directories[index]}</button></dd>
+        </div>)}
+      </dl>
       {error && <p role="alert" className="app-modal-problem">{error}</p>}
-    </Modal>}
+    </Modal> : null}
   </Card>;
 }
 
@@ -148,7 +155,7 @@ export function SettingsView({ ws, theme, setTheme, openDiagnostics, showGuide }
               <button type="button" className="btn" disabled={!ws.connected || busy} onClick={() => setRestarting(true)}>重启引擎</button>
             </Setting>
           </Card>
-          {desktop && <UninstallSetting />}
+          {desktop && <UninstallSetting copyValue={ws.copyValue} />}
         </div>
       </> },
     ]} />

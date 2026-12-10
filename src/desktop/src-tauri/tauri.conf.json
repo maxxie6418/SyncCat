@@ -34,7 +34,9 @@
     "windows": {
       "nsis": {
         "installMode": "currentUser",
-        "installerHooks": "./windows/hooks.nsh"
+        "languages": ["English"],
+        "installerHooks": "./windows/hooks.nsh",
+        "customLanguageFiles": { "English": "./windows/English.nsh" }
       }
     }
   }

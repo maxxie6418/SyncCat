@@ -26,6 +26,9 @@ export interface Device {
   name: string;
   paused: boolean;
   connected?: boolean;
+  tailnetBound?: boolean;
+  tailnetOnline?: boolean;
+  tailnetProbe?: 'checking' | 'reachable' | 'unconfirmed';
   path?: 'tcp' | 'quic' | 'relay' | 'tailnet';
   selectedRoute?: 'native' | 'tailnet';
   lastConnectedAt?: string;
@@ -287,8 +290,22 @@ export interface Status {
 export function deviceStatus(device: Device): Status {
   if (device.paused) return { label: '已暂停', tone: 'warning' };
   if (device.connected === true) return { label: '已连接', tone: 'good' };
-  if (device.connected === false) return { label: '等待连接', tone: 'neutral' };
+  if (device.connected === false) return { label: '未连接', tone: 'neutral' };
   return { label: '连接状态未知', tone: 'neutral' };
+}
+
+export function deviceSyncStatus(device: Device): Status {
+  if (device.connected === true) return { label: '同步已连接', tone: 'good' };
+  if (device.connected === false) return { label: '同步未连接', tone: 'neutral' };
+  return { label: '同步状态未知', tone: 'neutral' };
+}
+
+export function tailnetPresenceStatus(device: Device): Status | null {
+  if (device.tailnetBound !== true) return null;
+  if (device.tailnetProbe === 'reachable') return { label: 'Tailnet 有回应', tone: 'good' };
+  if (device.tailnetOnline === true) return { label: 'Tailnet 在线', tone: 'good' };
+  if (device.tailnetOnline === false) return { label: 'Tailnet 离线', tone: 'neutral' };
+  return { label: 'Tailnet 状态未知', tone: 'neutral' };
 }
 
 export function nativePathLabel(path?: Device['path']) {

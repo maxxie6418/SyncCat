@@ -30,6 +30,8 @@ export function useWorkspace(web = false) {
   const busy = useRef(false);
   const polling = useRef(false);
   const revision = useRef(0);
+  const fastPollUntil = useRef(0);
+  const probeRequested = useRef(false);
   const unavailable = snapshot?.engineState === 'unavailable';
   const problem = readError || snapshot?.error || (unavailable ? '无法连接本机受管引擎。' : '');
   const capacity = maxNotices - Number(Boolean(problem)) - Number(Boolean(pending));
@@ -53,10 +55,12 @@ export function useWorkspace(web = false) {
     return () => window.clearTimeout(timer);
   }, [capacity, notices]);
 
-  const read = useCallback(async (generation: number) => {
+  const read = useCallback(async (generation: number, probePeers = false) => {
+    if (!web && probePeers) probeRequested.current = true;
     try {
-      const current = await commands.snapshot();
+      const current = await commands.snapshot(probeRequested.current);
       if (generation !== revision.current) return;
+      if (current.engineState === 'ready') probeRequested.current = false;
       setSnapshot(current);
       setReadError('');
     } catch (error) {
@@ -64,46 +68,58 @@ export function useWorkspace(web = false) {
       setReadError(messageOf(error));
       setSnapshot(null);
     }
-  }, [commands]);
+  }, [commands, web]);
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (probePeers = false) => {
     if (!connected || busy.current) return;
     busy.current = true;
+    if (probePeers) fastPollUntil.current = performance.now() + 20_000;
     setPending('刷新中');
     try {
-      await read(++revision.current);
+      await read(++revision.current, probePeers);
     } finally {
       busy.current = false;
       setPending('');
     }
   }, [connected, read]);
 
-  useEffect(() => { void refresh(); }, [refresh]);
+  useEffect(() => { void refresh(true); }, [refresh]);
   const engineState = snapshot?.engineState;
+  const probing = Boolean(snapshot?.devices?.some(device => device.tailnetProbe === 'checking'));
   useEffect(() => {
     if (!connected) return;
     let timer: number | undefined;
+    let active = true;
     async function poll() {
-      if (document.hidden || busy.current || polling.current) return;
-      polling.current = true;
-      try { await read(revision.current); }
-      finally { polling.current = false; }
+      if (!active) return;
+      if (!document.hidden && !busy.current && !polling.current) {
+        polling.current = true;
+        try { await read(revision.current); }
+        finally { polling.current = false; }
+      }
+      schedule();
     }
     function schedule() {
-      window.clearInterval(timer);
-      if (!document.hidden) timer = window.setInterval(poll, engineState === 'starting' ? 1500 : 5000);
+      window.clearTimeout(timer);
+      if (active && !document.hidden) {
+        const fast = probing || performance.now() < fastPollUntil.current || engineState === 'starting';
+        const interval = fast ? 1500 : 5000;
+        timer = window.setTimeout(() => void poll(), interval);
+      }
     }
     function visibilityChanged() {
-      schedule();
+      if (!active) return;
+      window.clearTimeout(timer);
       if (!document.hidden) void poll();
     }
     schedule();
     document.addEventListener('visibilitychange', visibilityChanged);
     return () => {
-      window.clearInterval(timer);
+      active = false;
+      window.clearTimeout(timer);
       document.removeEventListener('visibilitychange', visibilityChanged);
     };
-  }, [connected, engineState, read]);
+  }, [connected, engineState, probing, read]);
 
   async function run<T extends Snapshot | null>(
     label: string,
