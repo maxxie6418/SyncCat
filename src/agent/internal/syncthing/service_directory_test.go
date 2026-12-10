@@ -7,9 +7,18 @@ import (
 )
 
 func TestServiceStorageKeepsDefaultAndNASSeparate(t *testing.T) {
-	defaultRoot := t.TempDir()
-	nasRoot := t.TempDir()
-	m := &Manager{root: t.TempDir(), spaceRoot: defaultRoot}
+	realTempDir := func() string {
+		t.Helper()
+		dir, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	// The service constructs its roots from canonical paths. Windows runners
+	// can provide a short alias in TEMP even when the directory is not a link.
+	defaultRoot, nasRoot := realTempDir(), realTempDir()
+	m := &Manager{root: realTempDir(), spaceRoot: defaultRoot}
 
 	for _, invalid := range []string{filepath.Join(nasRoot, "missing"), m.root, filepath.Dir(defaultRoot)} {
 		if err := m.ConfigureNASStorage(invalid); err == nil {

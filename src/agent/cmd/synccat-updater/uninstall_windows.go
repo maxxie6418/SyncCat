@@ -46,11 +46,17 @@ func uninstall(args []string) int {
 }
 
 func checkUninstall(install string, profiles ...string) error {
-	resolved, err := filepath.EvalSymlinks(install)
-	if err != nil || !strings.EqualFold(filepath.Clean(install), resolved) {
+	info, err := os.Lstat(install)
+	if err != nil || !info.IsDir() || isReparsePoint(info) {
 		return errUnsafeUninstall
 	}
-	installChain, err := directoryChain(resolved)
+	// Windows can present the same directory with an 8.3 name or a junction
+	// above it. Verify its physical ancestors after rejecting a linked target.
+	install, err = filepath.EvalSymlinks(install)
+	if err != nil {
+		return err
+	}
+	installChain, err := directoryChain(install)
 	if err != nil {
 		return err
 	}
