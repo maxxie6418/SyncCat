@@ -20,18 +20,29 @@ import (
 )
 
 type backupTask struct {
-	ID           string `json:"id"`
-	Name         string `json:"name"`
-	Space        string `json:"space"`
-	Backend      string `json:"backend"`
-	Target       string `json:"target"`
-	Credential   string `json:"credential"`
-	EveryHours   int    `json:"everyHours"`
-	Keep         int    `json:"keep"`
-	Enabled      bool   `json:"enabled"`
-	LastRun      int64  `json:"lastRun,omitempty"`
-	LastStatus   string `json:"lastStatus,omitempty"`
-	LastRestored string `json:"lastRestored,omitempty"`
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	Space      string `json:"space"`
+	Backend    string `json:"backend"`
+	Target     string `json:"target"`
+	Credential string `json:"credential"`
+	EveryHours int    `json:"everyHours"`
+	Keep       int    `json:"keep"`
+	Enabled    bool   `json:"enabled"`
+	// LastRun is the legacy scheduling anchor. Before separate results were
+	// recorded, creation, checks and restores could look like a backup.
+	LastRun      int64         `json:"lastRun,omitempty"`
+	LastStatus   string        `json:"lastStatus,omitempty"`
+	LastRestored string        `json:"lastRestored,omitempty"`
+	LastAttempt  int64         `json:"lastAttempt,omitempty"`
+	LastSuccess  int64         `json:"lastSuccess,omitempty"`
+	LastCheck    *backupResult `json:"lastCheck,omitempty"`
+	LastRestore  *backupResult `json:"lastRestore,omitempty"`
+}
+
+type backupResult struct {
+	At     int64  `json:"at"`
+	Status string `json:"status"`
 }
 
 type backupSecret struct {
@@ -56,12 +67,14 @@ type Backups struct {
 	ctx                   context.Context
 	tasks                 []backupTask
 	running               string
+	saveFailed            bool
 	wg                    sync.WaitGroup
 }
 
 var backupName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$`)
 var errBackup = errors.New("冷备任务或仓库无法访问。")
 var errBackupBusy = errors.New("另一个备份操作正在运行。")
+var errBackupIdentity = errors.New("如需更换来源空间、备份目标或部署凭据名，请新建备份计划。")
 
 func NewBackups(ctx context.Context, console *Console, volume, secrets string) (*Backups, error) {
 	b := &Backups{ctx: ctx, console: console, file: filepath.Join(console.State, "web-backups.json"), volume: volume, secrets: secrets, tasks: []backupTask{}}
@@ -74,6 +87,18 @@ func NewBackups(ctx context.Context, console *Console, volume, secrets string) (
 	if data != nil && json.Unmarshal(data, &b.tasks) != nil {
 		return nil, errBackup
 	}
+	// A legacy nil slice encodes as null. Always serve an array without
+	// rewriting the user's file. Ambiguous Restic tags must never be scheduled.
+	if b.tasks == nil {
+		b.tasks = []backupTask{}
+	}
+	seen := make(map[string]bool, len(b.tasks))
+	for _, task := range b.tasks {
+		if !backupName.MatchString(task.ID) || seen[task.ID] {
+			return nil, errBackup
+		}
+		seen[task.ID] = true
+	}
 	return b, nil
 }
 
@@ -83,7 +108,8 @@ func (b *Backups) Close() {
 	b.wg.Wait()
 }
 
-func (b *Backups) persist(tasks []backupTask) error {
+func (b *Backups) persist(tasks []backupTask) (err error) {
+	defer func() { b.saveFailed = err != nil }()
 	data, err := json.Marshal(tasks)
 	if err != nil {
 		return err
@@ -147,6 +173,11 @@ func (b *Backups) secret(name string) (backupSecret, error) {
 func (b *Backups) validate(task backupTask) error {
 	if task.Name == "" || len(task.Name) > 160 || task.Space == "" || task.EveryHours < 1 || task.EveryHours > 720 || task.Keep < 1 || task.Keep > 365 {
 		return errors.New("请填写任务名、来源空间及有效的执行和保留设置。")
+	}
+	// An existing schedule must be pausable even after losing its source or credentials.
+	// save still checks identity under the lock, and enabling runs all checks again.
+	if task.ID != "" && !task.Enabled {
+		return nil
 	}
 	if b.restic == "" {
 		return errors.New("当前节点未安装 Restic。")
@@ -264,6 +295,14 @@ func (b *Backups) backup(ctx context.Context, repo string, env []string, task ba
 		return err
 	}
 	defer root.Close()
+	return b.backupRoot(ctx, repo, env, task, root)
+}
+
+func (b *Backups) backupRoot(ctx context.Context, repo string, env []string, task backupTask, root *os.Root) error {
+	source, err := filepath.Abs(root.Name())
+	if err != nil {
+		return errBackup
+	}
 	if err := b.run(ctx, repo, env, nil, "cat", "config"); err != nil {
 		if err := b.run(ctx, repo, env, nil, "init"); err != nil {
 			return err
@@ -274,7 +313,8 @@ func (b *Backups) backup(ctx context.Context, repo string, env []string, task ba
 		"--exclude", ".syncthing.*.tmp", "--", root.Name()); err != nil {
 		return err
 	}
-	return b.run(ctx, repo, env, nil, "forget", "--keep-last", strconv.Itoa(task.Keep), "--tag", tag, "--group-by", "tags")
+	// Older plans may have snapshots from multiple source paths under a single tag.
+	return b.run(ctx, repo, env, nil, "forget", "--keep-last", strconv.Itoa(task.Keep), "--tag", tag, "--path", source, "--group-by", "tags")
 }
 
 func (b *Backups) restore(ctx context.Context, repo string, env []string, task backupTask, snapshot string) (string, error) {
@@ -309,6 +349,10 @@ func (b *Backups) restore(ctx context.Context, repo string, env []string, task b
 func (b *Backups) start(id, action, snapshot string) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	return b.startLocked(id, action, snapshot)
+}
+
+func (b *Backups) startLocked(id, action, snapshot string) error {
 	if b.running != "" || b.ctx.Err() != nil {
 		return errBackupBusy
 	}
@@ -317,6 +361,7 @@ func (b *Backups) start(id, action, snapshot string) error {
 		return errBackup
 	}
 	task := b.tasks[index]
+	started := time.Now()
 	b.running = id
 	b.wg.Add(1)
 	go func() {
@@ -343,19 +388,48 @@ func (b *Backups) start(id, action, snapshot string) error {
 		if index < 0 {
 			return
 		}
-		if action == "run" {
-			next[index].LastRun = time.Now().UnixMilli()
+		next[index].record(action, started, time.Now(), restored, err)
+		if b.persist(next) != nil {
+			// Retain the attempt in memory so a full disk does not trigger a
+			// new backup on every scheduler tick. Health exposes the write failure.
+			b.tasks = next
 		}
-		next[index].LastStatus = "success"
-		if err != nil {
-			next[index].LastStatus = "failed"
-		}
-		if restored != "" {
-			next[index].LastRestored = restored
-		}
-		_ = b.persist(next)
 	}()
 	return nil
+}
+
+func (t *backupTask) record(action string, started, finished time.Time, restored string, err error) {
+	result := backupResult{At: finished.UnixMilli(), Status: "success"}
+	if err != nil {
+		result.Status = "failed"
+	}
+	switch action {
+	case "run":
+		t.LastAttempt, t.LastRun, t.LastStatus = started.UnixMilli(), result.At, result.Status
+		if err == nil {
+			t.LastSuccess = result.At
+		}
+	case "check":
+		t.LastCheck = &result
+	case "restore":
+		t.LastRestore = &result
+		if err == nil {
+			t.LastRestored = restored
+		}
+	}
+}
+
+// BackupHealth is restricted to component state, never plan names, paths or credentials.
+type BackupHealth struct {
+	Restic     bool `json:"restic"`
+	SaveFailed bool `json:"saveFailed"`
+	Busy       bool `json:"busy"`
+}
+
+func (b *Backups) Health() BackupHealth {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return BackupHealth{Restic: b.restic != "", SaveFailed: b.saveFailed, Busy: b.running != ""}
 }
 
 func (b *Backups) Schedule() {
@@ -365,17 +439,14 @@ func (b *Backups) Schedule() {
 		select {
 		case now := <-ticker.C:
 			b.mu.Lock()
-			var id string
 			for _, task := range b.tasks {
 				if task.Enabled && task.LastRun > 0 && now.Sub(time.UnixMilli(task.LastRun)) >= time.Duration(task.EveryHours)*time.Hour {
-					id = task.ID
+					// A pause or reschedule cannot slip between selection and launch.
+					_ = b.startLocked(task.ID, "run", "")
 					break
 				}
 			}
 			b.mu.Unlock()
-			if id != "" {
-				_ = b.start(id, "run", "")
-			}
 		case <-b.ctx.Done():
 			return
 		}
@@ -390,7 +461,7 @@ func (c *Console) backupsList(w http.ResponseWriter, _ *http.Request) {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	writeJSON(w, http.StatusOK, map[string]any{"tasks": b.tasks, "running": b.running, "restic": b.restic != "", "webdav": b.rclone != ""})
+	writeJSON(w, http.StatusOK, map[string]any{"tasks": b.tasks, "running": b.running, "restic": b.restic != "", "webdav": b.rclone != "", "saveFailed": b.saveFailed})
 }
 
 func (c *Console) backupsSave(w http.ResponseWriter, r *http.Request) {
@@ -408,19 +479,34 @@ func (c *Console) backupsSave(w http.ResponseWriter, r *http.Request) {
 		consoleError(w, http.StatusBadRequest, err)
 		return
 	}
-	var allowed bool
-	c.withManager(w, r, func(ctx context.Context) {
-		root, err := c.spaceRoot(ctx, task.Space)
-		if err == nil {
-			root.Close()
-			allowed = true
-		} else {
-			consoleError(w, http.StatusBadRequest, errPath)
+	if task.ID == "" || task.Enabled {
+		var allowed bool
+		c.withManager(w, r, func(ctx context.Context) {
+			root, err := c.spaceRoot(ctx, task.Space)
+			if err == nil {
+				root.Close()
+				allowed = true
+			} else {
+				consoleError(w, http.StatusBadRequest, errPath)
+			}
+		})
+		if !allowed {
+			return
 		}
-	})
-	if !allowed {
+	}
+	saved, err := b.save(task)
+	if errors.Is(err, errBackupBusy) || errors.Is(err, errBackupIdentity) {
+		consoleError(w, http.StatusConflict, err)
 		return
 	}
+	if err != nil {
+		consoleError(w, http.StatusServiceUnavailable, errBackup)
+		return
+	}
+	writeJSON(w, http.StatusOK, saved)
+}
+
+func (b *Backups) save(task backupTask) (backupTask, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	next := append([]backupTask{}, b.tasks...)
@@ -428,21 +514,24 @@ func (c *Console) backupsSave(w http.ResponseWriter, r *http.Request) {
 		task.ID = randomName()
 		task.LastRun = time.Now().UnixMilli()
 		task.LastStatus, task.LastRestored = "", ""
+		task.LastAttempt, task.LastSuccess, task.LastCheck, task.LastRestore = 0, 0, nil, nil
 		next = append(next, task)
 	} else {
 		index := b.index(task.ID)
 		if index < 0 || task.ID == b.running {
-			consoleError(w, http.StatusConflict, errBackupBusy)
-			return
+			return backupTask{}, errBackupBusy
 		}
-		task.LastRun, task.LastStatus, task.LastRestored = next[index].LastRun, next[index].LastStatus, next[index].LastRestored
-		next[index] = task
+		existing := &next[index]
+		if existing.Space != task.Space || existing.Backend != task.Backend || existing.Target != task.Target || existing.Credential != task.Credential {
+			return backupTask{}, errBackupIdentity
+		}
+		existing.Name, existing.EveryHours, existing.Keep, existing.Enabled = task.Name, task.EveryHours, task.Keep, task.Enabled
+		task = *existing
 	}
 	if err := b.persist(next); err != nil {
-		consoleError(w, http.StatusServiceUnavailable, errBackup)
-		return
+		return backupTask{}, err
 	}
-	writeJSON(w, http.StatusOK, task)
+	return task, nil
 }
 
 func (c *Console) backupsAction(w http.ResponseWriter, r *http.Request) {

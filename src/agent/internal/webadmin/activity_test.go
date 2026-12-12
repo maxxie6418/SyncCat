@@ -106,7 +106,12 @@ func TestActivityMigratesDeviceAndExportsOnlyMatchingRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	var output bytes.Buffer
-	if err := export.WriteCSV(&output); err != nil {
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := export.WriteCSV(cancelled, &output); err != context.Canceled || output.Len() != 0 {
+		t.Fatalf("cancelled CSV was still written: %v", err)
+	}
+	if err := export.WriteCSV(ctx, &output); err != nil {
 		t.Fatal(err)
 	}
 	rows, err := csv.NewReader(&output).ReadAll()

@@ -47,7 +47,7 @@ func (m *Manager) SpaceVersionSettings(ctx context.Context, id string, update *V
 		}
 	}
 	policy, err := m.Versioning(ctx, id)
-	view := VersionSettings{Editable: policy.canEdit()}
+	view := VersionSettings{Editable: policy.CanEdit()}
 	if policy.Type == "simple" {
 		var parseErr error
 		view.Count, parseErr = strconv.Atoi(policy.Params["keep"])
@@ -59,7 +59,8 @@ func (m *Manager) SpaceVersionSettings(ctx context.Context, id string, update *V
 	return view, err
 }
 
-func (v Versioning) canEdit() bool {
+// CanEdit reports whether SyncCat can adjust the existing versioning policy.
+func (v Versioning) CanEdit() bool {
 	return v.FSPath == "" && (v.FSType == "" || v.FSType == "basic") && (v.Type == "" || v.Type == "simple")
 }
 
@@ -74,7 +75,7 @@ func (m *Manager) setSimpleVersioning(ctx context.Context, id string, count int,
 	if err != nil {
 		return err
 	}
-	if !versioning.canEdit() {
+	if !versioning.CanEdit() {
 		return errors.New("此空间使用已有的自定义版本策略。")
 	}
 	if count == 0 {

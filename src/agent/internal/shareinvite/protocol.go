@@ -21,6 +21,7 @@ import (
 	"net/netip"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"synccat/agent/internal/syncthing"
@@ -29,8 +30,9 @@ import (
 const apiPath = "/api/invite/v1/"
 
 type endpoint struct {
-	Origin string `json:"origin"`
-	Pinned bool   `json:"pinned,omitempty"`
+	Origin     string `json:"origin"`
+	Pinned     bool   `json:"pinned,omitempty"`
+	viaTailnet bool   // only the actual inspect connection, never part of the link
 }
 
 type link struct {
@@ -212,8 +214,12 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	ip, _ := netip.ParseAddrPort(r.RemoteAddr)
 	tailPeer := netip.Addr{}
-	if r.Context().Value(tailnetListener{}) == true && isTailnet(ip.Addr()) {
-		tailPeer = ip.Addr()
+	if r.Context().Value(tailnetListener{}) == true {
+		if !isTailnet(ip.Addr()) {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		tailPeer = ip.Addr().Unmap()
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 7*time.Second)
 	defer cancel()
@@ -237,8 +243,11 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 type remoteInvite struct {
-	link link
-	dial func(context.Context, string, string) (net.Conn, error)
+	link           link
+	dial           func(context.Context, string, string) (net.Conn, error)
+	capture        func(context.Context, netip.Addr) context.Context
+	usedTailnet    *atomic.Bool
+	requireTailnet bool
 }
 
 func (s *Service) remote(ctx context.Context, input string) (remoteInvite, error) {
@@ -250,6 +259,14 @@ func (s *Service) remote(ctx context.Context, input string) (remoteInvite, error
 	if s.tailnet.Dialer != nil {
 		err = s.Local(ctx, func() error {
 			remote.dial = s.tailnet.Dialer(ctx)
+			if remote.dial != nil && s.tailnet.Capture != nil {
+				for _, e := range link.Endpoints {
+					if e.Pinned && isTailnet(e.ip()) {
+						remote.capture = s.tailnet.Capture(ctx, false)
+						break
+					}
+				}
+			}
 			return nil
 		})
 	}
@@ -259,8 +276,10 @@ func (s *Service) remote(ctx context.Context, input string) (remoteInvite, error
 func (r remoteInvite) call(ctx context.Context, action string, proof claim) (Info, endpoint, error) {
 	proof.Token = r.link.Token
 	for _, address := range r.link.Endpoints {
+		r.usedTailnet = new(atomic.Bool)
 		info, err := r.exchange(ctx, address, action, proof)
 		if !errors.Is(err, errNetwork) {
+			address.viaTailnet = r.usedTailnet.Load()
 			return info, address, err
 		}
 	}
@@ -268,6 +287,12 @@ func (r remoteInvite) call(ctx context.Context, action string, proof claim) (Inf
 }
 
 func (r remoteInvite) claim(ctx context.Context, address endpoint, proof claim) (Info, error) {
+	if address.Pinned && isTailnet(address.ip()) {
+		r.requireTailnet = address.viaTailnet
+		if !address.viaTailnet {
+			r.dial = nil
+		}
+	}
 	return r.exchange(ctx, address, "claim", proof)
 }
 
@@ -287,8 +312,21 @@ func (r remoteInvite) dialAddress(ctx context.Context, network, address string) 
 		target := net.JoinHostPort(ip.String(), port)
 		if isTailnet(ip) && r.dial != nil {
 			if connection, err := r.dial(ctx, network, target); err == nil {
+				if r.capture != nil {
+					peer, err := netip.ParseAddrPort(connection.RemoteAddr().String())
+					if err != nil || peer.Addr().Unmap() != ip.Unmap() {
+						_ = connection.Close()
+						return nil, errNetwork
+					}
+				}
+				if r.usedTailnet != nil {
+					r.usedTailnet.Store(true)
+				}
 				return connection, nil
 			}
+		}
+		if r.requireTailnet {
+			continue
 		}
 		dialer := net.Dialer{Timeout: 1100 * time.Millisecond}
 		if connection, err := dialer.DialContext(ctx, network, target); err == nil {

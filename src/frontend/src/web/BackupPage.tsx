@@ -4,15 +4,20 @@ import { Modal } from '../Modal';
 import { Badge, Blank, Card } from '../ui';
 import type { Workspace } from '../useWorkspace';
 import { api } from './requests';
-import { consoleURL, errorMessage, ResultNotice, useConsoleQuery, VerifyDialog, verifyAdministrator } from './consoleState';
+import { consoleURL, errorMessage, ResultNotice, useAdministratorVerification, useConsoleQuery, VerifyDialog } from './consoleState';
 
+type Outcome = { at: number; status: 'success' | 'failed' };
 type Task = { id: string; name: string; space: string; backend: 'local' | 's3' | 'webdav'; target: string; credential: string;
-  everyHours: number; keep: number; enabled: boolean; lastRun?: number; lastStatus?: 'success' | 'failed'; lastRestored?: string };
+  everyHours: number; keep: number; enabled: boolean; lastAttempt?: number; lastStatus?: Outcome['status']; lastRestored?: string;
+  lastSuccess?: number; lastCheck?: Outcome; lastRestore?: Outcome };
 type Snapshot = { id: string; time: string };
-type BackupState = { tasks: Task[]; running: string; restic: boolean; webdav: boolean };
+type BackupState = { tasks: Task[]; running: string; restic: boolean; webdav: boolean; saveFailed?: boolean };
 const backendLabels = { local: '独立磁盘', s3: 'S3 兼容存储', webdav: 'WebDAV' };
+const timeLabel = (at: number) => new Date(at).toLocaleString('zh-CN');
+const resultLabel = (result: Outcome) => `${result.status === 'success' ? '成功' : '失败'} · ${timeLabel(result.at)}`;
 
 function TaskEditor({ ws, task, webdav, close, saved }: { ws: Workspace; task?: Task; webdav: boolean; close: () => void; saved: () => void }) {
+  const verifyAdministrator = useAdministratorVerification();
   const spaces = ws.snapshot?.spaces ?? [];
   const [backend, setBackend] = useState<Task['backend']>(task?.backend ?? 'local');
   const [busy, setBusy] = useState(false);
@@ -24,10 +29,10 @@ function TaskEditor({ ws, task, webdav, close, saved }: { ws: Workspace; task?: 
     setError('');
     setBusy(true);
     try {
-      await verifyAdministrator(values.get('password'));
+      if (!await verifyAdministrator(values.get('password'))) return;
       await api<Task>(consoleURL('backups'), {
-        id: task?.id ?? '', name: values.get('name'), space: values.get('space'), backend,
-        target: values.get('target'), credential: values.get('credential'), everyHours: Number(values.get('everyHours')),
+        id: task?.id ?? '', name: values.get('name'), space: task?.space ?? values.get('space'), backend: task?.backend ?? backend,
+        target: task?.target ?? values.get('target'), credential: task?.credential ?? values.get('credential'), everyHours: Number(values.get('everyHours')),
         keep: Number(values.get('keep')), enabled: values.has('enabled'),
       });
       saved();
@@ -38,18 +43,20 @@ function TaskEditor({ ws, task, webdav, close, saved }: { ws: Workspace; task?: 
   }
   return <Modal title={task ? '编辑备份计划' : '新建备份计划'} busy={busy} size="medium" onCancel={close} onSubmit={event => void submit(event)} actions={<>
     <button type="button" className="btn" onClick={close} disabled={busy}>取消</button>
-    <button type="submit" className="btn primary" disabled={busy || !spaces.length}>保存计划</button>
+    <button type="submit" className="btn primary" disabled={busy || (!task && !spaces.length)}>保存计划</button>
   </>}>
+    {task && <p className="muted">如需更换来源空间、备份目标或部署凭据名，请新建计划。旧计划仍可用于恢复快照。</p>}
     <div className="console-form-grid">
       <label className="app-modal-field">任务名称<input name="name" required autoFocus defaultValue={task?.name} /></label>
-      <label className="app-modal-field">来源空间<select name="space" defaultValue={task?.space} required>
+      <label className="app-modal-field">来源空间<select name="space" defaultValue={task?.space} required disabled={!!task}>
+        {task && !spaces.some(space => space.id === task.space) && <option value={task.space}>{task.space}</option>}
         {spaces.map(space => <option key={space.id} value={space.id}>{space.label || space.id}</option>)}
       </select></label>
-      <label className="app-modal-field">备份目标<select value={backend} onChange={event => setBackend(event.target.value as Task['backend'])}>
+      <label className="app-modal-field">备份目标<select value={backend} disabled={!!task} onChange={event => setBackend(event.target.value as Task['backend'])}>
         {Object.entries(backendLabels).map(([key, label]) => <option key={key} value={key} disabled={key === 'webdav' && !webdav}>{label}</option>)}
       </select></label>
-      <label className="app-modal-field">{backend === 'local' ? '仓库目录名' : '仓库 HTTPS 地址'}<input name="target" required defaultValue={task?.target} /></label>
-      <label className="app-modal-field">部署凭据名<input name="credential" required defaultValue={task?.credential} autoComplete="off" /></label>
+      <label className="app-modal-field">{backend === 'local' ? '仓库目录名' : '仓库 HTTPS 地址'}<input name="target" required readOnly={!!task} defaultValue={task?.target} /></label>
+      <label className="app-modal-field">部署凭据名<input name="credential" required readOnly={!!task} defaultValue={task?.credential} autoComplete="off" /></label>
       <label className="app-modal-field">每隔多少小时<input name="everyHours" type="number" required min="1" max="720" defaultValue={task?.everyHours ?? 24} /></label>
       <label className="app-modal-field">保留快照数量<input name="keep" type="number" required min="1" max="365" defaultValue={task?.keep ?? 10} /></label>
       <label className="app-modal-field">管理员密码<input name="password" type="password" required autoComplete="current-password" /></label>
@@ -80,24 +87,36 @@ export function BackupPage({ ws }: { ws: Workspace }) {
   const [selected, setSelected] = useState('');
   const [action, setAction] = useState<{ id: string; kind: string; snapshot?: string }>();
   const canCreate = value?.restic && !!ws.snapshot?.spaces.length;
+  const [managing, setManaging] = useState<string>();
   const task = value?.tasks.find(item => item.id === selected);
   return <section className="console-page">
     <header className="page-header"><h1>容灾与备份</h1><button className="btn primary" disabled={!canCreate} onClick={() => setEditing('new')}>新建备份计划</button></header>
     <ResultNotice error={error} pending={!value} />
+    {value?.saveFailed && <p role="alert" className="app-modal-problem">备份状态写入失败，重启后可能丢失最近记录。请检查服务节点存储。</p>}
     <Card title="独立冷备计划">
       {value && !value.restic && <Blank title="此节点未安装 Restic" />}
       {value?.restic && !value.tasks.length && <Blank title="暂无备份计划" detail="为已有同步空间配置独立加密仓库。" />}
       <ul className="console-list">{value?.tasks.map(item => <li className="console-backup-task" key={item.id}>
         <div className="console-row"><strong>{item.name}</strong><Badge status={value.running === item.id ? { tone: 'warning', label: '运行中' }
-          : item.lastStatus === 'failed' ? { tone: 'error', label: '上次失败' } : { tone: item.enabled ? 'good' : 'neutral', label: item.enabled ? '已启用' : '已暂停' }} /></div>
-        <small>{backendLabels[item.backend]} · {ws.snapshot?.spaces.find(space => space.id === item.space)?.label ?? item.space}
-          {item.lastStatus && item.lastRun ? ` · 上次备份 ${new Date(item.lastRun).toLocaleString('zh-CN')}` : ''}</small>
-        <div className="console-actions">
-          <button className="btn" onClick={() => setEditing(item)} disabled={value.running === item.id}>编辑</button>
+          : { tone: item.enabled ? 'good' : 'neutral', label: item.enabled ? '已启用' : '已暂停' }} /></div>
+        <small>{backendLabels[item.backend]} · {ws.snapshot?.spaces.find(space => space.id === item.space)?.label ?? item.space}</small>
+        {item.lastAttempt && item.lastStatus && <small className={item.lastStatus === 'failed' ? 'app-modal-problem' : undefined}>
+          最近备份尝试{resultLabel({ at: item.lastAttempt, status: item.lastStatus })}
+        </small>}
+        <small>最近备份成功 · {item.lastSuccess ? timeLabel(item.lastSuccess) : '暂无可确认记录'}</small>
+        {item.lastCheck && <small>最近验证{resultLabel(item.lastCheck)}</small>}
+        {item.lastRestore && <small>最近恢复{resultLabel(item.lastRestore)}</small>}
+        <div className="result-tools">
+          <button className="btn" aria-expanded={managing === item.id} onClick={() => setManaging(managing === item.id ? undefined : item.id)}>
+            {managing === item.id ? '收起维护' : '维护'}
+          </button>
           <button className="btn" onClick={() => setSelected(item.id)}>查看快照</button>
-          <button className="btn" disabled={!!value.running} onClick={() => setAction({ id: item.id, kind: 'check' })}>验证仓库</button>
           <button className="btn primary" disabled={!!value.running} onClick={() => setAction({ id: item.id, kind: 'run' })}>立即备份</button>
         </div>
+        {managing === item.id && <div className="console-actions">
+          <button className="btn" onClick={() => setEditing(item)} disabled={value.running === item.id}>编辑</button>
+          <button className="btn" disabled={!!value.running} onClick={() => setAction({ id: item.id, kind: 'check' })}>验证仓库</button>
+        </div>}
       </li>)}</ul>
     </Card>
     {task && <TaskDetails key={task.id} task={task} busy={!!value?.running} run={(kind, snapshot) => setAction({ id: task.id, kind, snapshot })} />}
@@ -113,6 +132,7 @@ export function ExtensionsPage({ ws, navigate }: { ws: Workspace; navigate: (pag
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState('');
   const [status, setStatus] = useState('');
+  const [expanded, setExpanded] = useState(false);
   const categories = { storage: '备份与存储', activity: '日志与诊断' };
   const statuses = { available: '可用', unavailable: '当前不可用', unknown: '状态未知' };
   const entries = [
@@ -127,18 +147,35 @@ export function ExtensionsPage({ ws, navigate }: { ws: Workspace; navigate: (pag
     (!term || `${item.title} ${item.detail}`.toLowerCase().includes(term)) && (!category || category === item.category) && (!status || status === item.state));
   return <section className="console-page">
     <header className="page-header"><h1>功能拓展</h1></header>
-    <div className="console-actions">
+    <div className="filter-bar">
       <input className="setting-select" type="search" aria-label="搜索功能拓展" placeholder="搜索拓展" value={search} onChange={event => setSearch(event.target.value)} />
+      <button className="btn" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+        {expanded ? '收起筛选' : category || status ? '已筛选' : '筛选'}
+      </button>
+      {(category || status || search) && <button className="text-btn" onClick={() => {
+        setStatus(''); setCategory(''); setSearch('');
+      }}>清空筛选</button>}
+    </div>
+    {expanded && <div className="filter-fields">
       <select className="setting-select" aria-label="拓展分类" value={category} onChange={event => setCategory(event.target.value)}>
         <option value="">全部分类</option>{Object.entries(categories).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
       </select>
       <select className="setting-select" aria-label="拓展状态" value={status} onChange={event => setStatus(event.target.value)}>
         <option value="">全部状态</option>{Object.entries(statuses).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
       </select>
-    </div>
+    </div>}
     {!visible.length && <Blank title="没有符合筛选条件的拓展" />}
-    <div className="console-two-columns">{visible.map(item => <Card key={item.title} title={item.title} action={
-      <Badge status={{ tone: item.state === 'available' ? 'good' : 'neutral', label: statuses[item.state] }} />
-    }><p className="muted">{item.detail}</p><div className="console-actions"><button className="btn" onClick={() => navigate(item.id)}>查看管理</button></div></Card>)}</div>
+    {Object.entries(categories).map(([id, label]) => {
+      const group = visible.filter(item => item.category === id);
+      return group.length > 0 && <section key={id} className="extension-group">
+        <h2>{label}</h2>
+        <div className="console-two-columns">{group.map(item => <Card key={item.title} title={item.title} action={
+          <Badge status={{ tone: item.state === 'available' ? 'good' : 'neutral', label: statuses[item.state] }} />
+        }>
+          <p className="muted">{item.detail}</p>
+          <button className="text-btn" onClick={() => navigate(item.id)}>查看管理</button>
+        </Card>)}</div>
+      </section>;
+    })}
   </section>;
 }

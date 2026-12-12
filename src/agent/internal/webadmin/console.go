@@ -27,6 +27,7 @@ type Console struct {
 	Observation  *observe.Service
 	Activity     *Activity
 	Backups      *Backups
+	export       *localExport
 	State        string
 	Gate         chan struct{}
 }
@@ -108,16 +109,17 @@ func (c *Console) peerPolicy(w http.ResponseWriter, r *http.Request) {
 	}
 	c.withManager(w, r, func(ctx context.Context) {
 		device := r.URL.Query().Get("device")
-		if update != nil && c.Tailnet != nil {
-			id, err := c.Manager.DeviceID(device)
+		if update != nil {
+			id, err := connectivity.NativeAddressDevice(c.Manager, c.Tailnet, device)
+			if errors.Is(err, connectivity.ErrAddressRoute) {
+				consoleError(w, http.StatusConflict, err)
+				return
+			}
 			if err != nil {
 				consoleError(w, http.StatusBadRequest, err)
 				return
 			}
-			if c.Tailnet.SelectedRoute(id) == "tailnet" {
-				consoleError(w, http.StatusConflict, errors.New("切回原生通道后可修改固定同步地址。"))
-				return
-			}
+			device = id
 		}
 		result, err := c.Manager.ServicePeerPolicy(ctx, device, update)
 		if err != nil {
@@ -236,9 +238,7 @@ func (c *Console) spaceIgnores(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	c.withSpace(w, r, func(ctx context.Context, space string, _ *os.Root) {
-		mode, err := c.accessMode(ctx, space)
-		if r.Method == http.MethodPost && (mode != "write" || err != nil) {
-			consoleError(w, http.StatusForbidden, errors.New("此空间未开放网页写入。"))
+		if r.Method == http.MethodPost && !c.mayWrite(ctx, w, space) {
 			return
 		}
 		result, err := c.Manager.Action(ctx, syncthing.Request{Action: "space_ignores", ID: space, Ignore: input.Ignore, Previous: input.Previous})
@@ -272,7 +272,10 @@ func (c *Console) spaceVersionSettings(w http.ResponseWriter, r *http.Request) {
 			consoleError(w, http.StatusBadRequest, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, result)
+		settings := result.(syncthing.VersionSettings)
+		mode, err := c.accessMode(ctx, space)
+		settings.Editable = settings.Editable && err == nil && mode == "write"
+		writeJSON(w, http.StatusOK, settings)
 	})
 }
 

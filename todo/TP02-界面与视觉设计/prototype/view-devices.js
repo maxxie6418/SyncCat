@@ -160,12 +160,12 @@
     });
   }
 
-  function renderDevicesPage(containerId, { onPairingChange, onPair } = {}) {
+  function renderDevicesPage(containerId, { onPairingChange, onPair, sharedSpaces, openSharedSpace, onNameChange } = {}) {
     const host = document.getElementById(containerId);
     let platform = 'pc';
     let selectedCategory = 'profile';
-    let tailnetEnabled = true;
-    let retainsAuthorization = true;
+    const hostnames = { pc: profiles.pc.name, web: profiles.web.name };
+    const tailnet = { pc: { enabled: true, retains: true }, web: { enabled: true, retains: true } };
     const defaultRoutes = { pc: 'Tailscale 优先', web: 'Tailscale 优先' };
     host.innerHTML = ui.pageHeader({
       title: '设备管理',
@@ -188,7 +188,8 @@
     const cloudTab = host.querySelector('#tabCloudDevices');
     let selectProxyConnection;
     const peers = global.renderDevicePeers(host.querySelector('.device-peers-host'), profiles.pc.id,
-      defaultRoutes.pc, profiles.pc.deviceId, { onPairingChange, onPair, tailnetAvailable: () => tailnetEnabled });
+      defaultRoutes.pc, profiles.pc.deviceId, { profiles, onPairingChange, onPair, sharedSpaces, openSharedSpace,
+        onNameChange: () => onNameChange?.(profiles[platform]), tailnetAvailable: () => tailnet[platform].enabled });
     bindDeviceTabs(host.querySelector('.device-scope-switch'), selected => {
       functions.hidden = platform !== 'pc' || selected !== localTab;
       if (selected === localTab) peers.closeEditor(false);
@@ -197,9 +198,8 @@
     function renderLocal() {
       const isDesktop = platform === 'pc';
       const profile = profiles[platform];
-      addPeer.hidden = !isDesktop;
       functions.hidden = !isDesktop || localTab.getAttribute('aria-selected') !== 'true';
-      const details = deviceDetails(profile, isDesktop);
+      const details = deviceDetails(profile, isDesktop) + tailnetCard(profile, tailnet[platform].enabled, tailnet[platform].retains);
       if (!isDesktop) {
         functions.replaceChildren();
         local.innerHTML = summary(profile, false) + `<div class="device-settings-content">${details}</div>`;
@@ -208,7 +208,7 @@
       }
 
       const categories = [
-        { id: 'profile', label: '本机资料', content: details + tailnetCard(profile, tailnetEnabled, retainsAuthorization) },
+        { id: 'profile', label: '本机资料', content: details },
         { id: 'proxy', label: '代理与 TUN', content: '' }
       ];
       const menu = categories.map(({ id, label }) =>
@@ -235,27 +235,25 @@
         const profile = profiles[platform];
         ui.previewAction({
           title: '修改本机名称', size: 's', actionLabel: '保存',
-          bodyHtml: `<label class="preview-field"><span>设备名称</span><input name="name" required maxlength="80" value="${ui.esc(profile.name)}"></label>`
+          bodyHtml: `<label class="preview-field"><span>本机名称</span><input name="name" maxlength="80" value="${ui.esc(profile.name)}"></label>
+            <p class="preview-note">留空恢复系统主机名。对端收到新名称后仍优先显示各自的备注。</p>`
         }, form => {
-          const next = form.elements.name.value.trim();
-          if (!next) return false;
-          profile.name = next;
+          profile.name = form.elements.name.value.trim() || hostnames[platform];
           renderLocal();
+          onNameChange?.(profile);
         });
       }
       const field = event.target.closest('[data-device-copy]');
       if (field) ui.copyRawText(field.dataset.deviceCopy, `已复制${field.dataset.copyLabel}`);
       if (event.target.closest('[data-tailnet-auth-preview]')) openTailnetAuthPreview((_form, dialog) => {
-        tailnetEnabled = true;
-        retainsAuthorization = true;
+        tailnet[platform] = { enabled: true, retains: true };
         dialog.addEventListener('close', renderLocal, { once: true });
       });
       if (event.target.closest('[data-tailnet-stop]')) ui.previewAction({
         title: '停用 Tailnet 接入', size: 's', actionLabel: '确认停用',
         bodyHtml: '<label><input type="checkbox" name="retain" checked> 保留本机授权</label><p>仍可从设备策略中选择原生通道。</p>'
       }, (form, dialog) => {
-        tailnetEnabled = false;
-        retainsAuthorization = form.elements.retain.checked;
+        tailnet[platform] = { enabled: false, retains: form.elements.retain.checked };
         dialog.addEventListener('close', renderLocal, { once: true });
       });
     });
@@ -265,11 +263,14 @@
       closePeerPolicy: () => peers.closeEditor(false),
       openAdd: () => { cloudTab.click(); peers.addDevice(); },
       openPeers: () => cloudTab.click(),
+      displayName: peers.displayName,
+      searchDevices: peers.searchDevices,
+      openLocal() { localTab.click(); host.querySelector('#local-tab-profile')?.click(); },
+      openDetails(name) { cloudTab.click(); peers.showDetails(name); },
       openPeer(name) { cloudTab.click(); peers.openPeer(name); },
       openTailnet: () => { localTab.click(); host.querySelector('#local-tab-profile')?.click(); local.querySelector('[data-tailnet-auth-preview]')?.click(); },
       getPairingNotice: () => peers.getPairingNotice(),
       focusPairingRequest() {
-        if (platform !== 'pc') return;
         cloudTab.click();
         peers.focusPairingRequest();
       },

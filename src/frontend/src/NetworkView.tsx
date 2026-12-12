@@ -1,10 +1,10 @@
-import { useCallback, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { linkTrafficRate, RateChart, SpeedReadings, trafficRates } from './EngineActivity';
+import { RateChart, SpeedReadings, trafficRates } from './EngineActivity';
 import type { useTrafficHistory } from './EngineActivity';
-import { currentNetworkLinks, deviceStatus, displayTime, elapsedTime, engineStatus, engineUptime, exitLabel, formatBytes, isCurrentExitObservation, nativePathLabel } from './model';
+import { deviceEvidence, displayTime, elapsedTime, engineStatus, engineUptime, exitLabel, formatBytes, isCurrentExitObservation, scopedTransfers } from './model';
 import type { ExitCheck, ObservationRecord } from './model';
-import { ObservationHistory, observationReason, observedPathLabel } from './ObservationHistory';
+import { ObservationHistory, observationReason } from './ObservationHistory';
 import { peerName, Topology } from './Topology';
 import { Badge, Card, Tabs, Tip } from './ui';
 import { desktop } from './runtime';
@@ -22,40 +22,53 @@ const pathGroups = [
   { label: '未知路径', paths: ['unknown', 'tailnet-unknown'], tone: 'neutral' },
 ] as const;
 
-function NetworkTable({ columns, empty, rows }: {
-  columns: string[]; empty: string; rows?: { id: string; cells: ReactNode[] }[];
+function NetworkTable({ columns, empty, rows, visible = columns.length }: {
+  columns: string[]; empty: string; visible?: number; rows?: { id: string; cells: ReactNode[] }[];
 }) {
+  const [expanded, setExpanded] = useState('');
+  const details = columns.length > visible;
+  const span = visible + Number(details);
   return <div className="network-table-scroll"><table className="network-table">
-    <thead><tr>{columns.map(label => <th key={label} scope="col">{label}</th>)}</tr></thead>
-    <tbody>{rows?.length ? rows.map(row => <tr key={row.id}>{row.cells.map((cell, index) => <td key={columns[index]}>{cell}</td>)}</tr>)
-      : <tr><td className="network-empty" colSpan={columns.length}>{empty}</td></tr>}</tbody>
+    <thead><tr>{columns.slice(0, visible).map(label => <th key={label} scope="col">{label}</th>)}{details && <th scope="col">详情</th>}</tr></thead>
+    <tbody>{rows?.length ? rows.map(row => <Fragment key={row.id}>
+      <tr>{row.cells.slice(0, visible).map((cell, index) => <td key={columns[index]} data-label={columns[index]}>{cell}</td>)}
+        {details && <td className="network-toggle"><button className="text-btn" type="button" aria-expanded={expanded === row.id}
+          onClick={() => setExpanded(expanded === row.id ? '' : row.id)}>{expanded === row.id ? '收起' : '展开'}</button></td>}
+      </tr>
+      {details && expanded === row.id && <tr><td colSpan={span}><dl className="network-details">
+        {columns.slice(visible).map((label, index) => <div key={label}><dt>{label}</dt><dd>{row.cells[visible + index]}</dd></div>)}
+      </dl></td></tr>}
+    </Fragment>) : <tr><td className="network-empty" colSpan={span}>{empty}</td></tr>}</tbody>
   </table></div>;
 }
 
-function RecentFiles({ ws }: { ws: Workspace }) {
+function RecentFiles({ ws, deviceId }: { ws: Workspace; deviceId?: string }) {
   const snapshot = ws.snapshot;
   const queue = useFileQueue(ws.web, ws.connected && snapshot?.engineState === 'ready');
   const [search, setSearch] = useState('');
   const [space, setSpace] = useState('');
   const [status, setStatus] = useState('');
   const names = new Map(snapshot?.spaces.map(item => [item.id, item.label || item.id]));
+  const devices = new Map(snapshot?.devices?.map(item => [item.id, peerName(item)]));
+  const scope = scopedTransfers(queue.value?.items ?? [], queue.value?.recent ?? [], deviceId);
   const match = (path: string, folder: string, state: string) =>
     (!search.trim() || path.toLowerCase().includes(search.trim().toLowerCase())) && (!space || space === folder) && (!status || status === state);
   const rows = [
-    ...(queue.value?.items ?? []).filter(item => match(item.path, item.space, item.state)).map(item => ({
+    ...scope.items.filter(item => match(item.path, item.space, item.state)).map(item => ({
       id: `${item.space}/${item.direction}/${item.device ?? ''}/${item.path}`,
-      cells: [item.path, names.get(item.space) ?? item.space, item.direction === 'receive' ? '接收' : '发送',
+      cells: [item.path, names.get(item.space) ?? item.space, item.device ? devices.get(item.device) ?? item.device : '本机范围',
+        item.direction === 'receive' ? '接收' : '发送',
         item.size == null ? '未知' : formatBytes(item.size),
         item.done != null && item.size ? `${Math.floor(item.done * 100 / item.size)}%` : '未知',
         item.state === 'syncing' ? '传输中' : '等待中', '—'],
     })),
-    ...(queue.value?.recent ?? []).filter(item => match(item.path, item.space, 'complete')).map(item => ({
+    ...scope.recent.filter(item => match(item.path, item.space, 'complete')).map(item => ({
       id: `${item.space}/complete/${item.path}`,
-      cells: [item.path, names.get(item.space) ?? item.space, '接收', '未知', '已应用', '本机完成', displayTime(item.at) || '—'],
+      cells: [item.path, names.get(item.space) ?? item.space, '本机范围', '接收', '未知', '已应用', '本机完成', displayTime(item.at) || '—'],
     })),
   ];
   return <>
-    <div className="console-actions">
+    <div className="network-filters">
       <input className="setting-select" type="search" aria-label="筛选最近传输文件" placeholder="文件名或路径"
         value={search} onChange={event => setSearch(event.target.value)} />
       <select className="setting-select" aria-label="筛选传输空间" value={space} onChange={event => setSpace(event.target.value)}>
@@ -67,7 +80,8 @@ function RecentFiles({ ws }: { ws: Workspace }) {
       <button type="button" className="btn" onClick={queue.refresh}>刷新</button>
       {queue.value?.partial && <span className="muted" role="status">部分队列未读取</span>}
     </div>
-    <NetworkTable columns={['文件', '空间', '方向', '大小', '进度', '状态', '应用时间']} rows={rows}
+    <small className="muted">{deviceId && scope.localCount > 0 ? '已隐藏无法归属具体设备的本机记录。' : ''}本机已应用的文件，对端送达状态未知。</small>
+    <NetworkTable columns={['文件', '空间', '对端或范围', '方向', '大小', '进度', '状态', '应用时间']} rows={rows}
       empty={queue.error ?? (queue.value ? '暂无符合条件的传输' : '等待读取本机传输')} />
   </>;
 }
@@ -105,11 +119,25 @@ function ReadingsComparison({ ws, deviceId }: { ws: Workspace; deviceId?: string
   </>;
 }
 
-export function NetworkView({ ws, samples, openExit, exitRecords }: {
+export function NetworkView({ ws, samples, openExit, exitRecords, initialTopology }: {
   ws: Workspace; samples: ReturnType<typeof useTrafficHistory>; openExit: (id: string) => void;
-  exitRecords: Record<string, ExitCheck | undefined>;
+  exitRecords: Record<string, ExitCheck | undefined>; initialTopology?: boolean;
 }) {
   const [selected, setSelected] = useState('');
+  const graph = useRef<HTMLDivElement>(null);
+  const [compact] = useState(() => window.matchMedia('(max-width: 1059px), (max-height: 720px)'));
+  const [expanded, setExpanded] = useState(() => initialTopology || !compact.matches);
+  useEffect(() => {
+    const resize = () => setExpanded(!compact.matches);
+    compact.addEventListener('change', resize);
+    return () => compact.removeEventListener('change', resize);
+  }, [compact]);
+  useEffect(() => {
+    if (initialTopology) {
+      graph.current?.querySelector<HTMLButtonElement>('.text-btn')?.focus({ preventScroll: true });
+      graph.current?.scrollIntoView({ block: 'start' });
+    }
+  }, [initialTopology]);
   const snapshot = ws.snapshot;
   const ready = snapshot?.engineState === 'ready';
   const peers = ready ? snapshot.devices ?? [] : [];
@@ -118,7 +146,6 @@ export function NetworkView({ ws, samples, openExit, exitRecords }: {
   const current = peer?.id ?? (selected && selected === local?.id ? selected : '');
   const scope = [{ id: '', label: '本机链路' }, ...(local ? [local] : []), ...peers.map(item => ({ id: item.id, label: peerName(item) }))];
   const scopedPeers = peer ? [peer] : peers;
-  const connected = scopedPeers.filter(item => item.connected);
   const commands = ws.web ? webNetwork : desktop;
   const peerId = peer?.id;
   const readTailnetAddress = useCallback(async () => {
@@ -131,33 +158,35 @@ export function NetworkView({ ws, samples, openExit, exitRecords }: {
   }, [commands, peerId]);
   const tailnetAddress = useResourceQuery(ready && (ws.web || ws.desktopConnected) ? readTailnetAddress : null, 10000);
   const observation = snapshot?.observation;
-  const activeLinks = connected.map(item => ({ item, links: currentNetworkLinks(item, observation, snapshot?.observedAt) }));
+  const activeLinks = scopedPeers.map(item => ({ item, ...deviceEvidence(item, snapshot, samples) }));
   const paths = activeLinks.flatMap(({ links }) => links.map(({ path, transport }) =>
     path === 'tailnet' ? `tailnet-${transport ?? 'unknown'}` : path || 'unknown'));
   const rates = trafficRates(snapshot, samples, peer?.id, 60_000);
-  const nodes = scopedPeers.map(item => ({
+  const nodes = activeLinks.map(({ item, sync, presence, route, paths, activity, pathAt, trafficAt }) => ({
     id: item.id,
     cells: [<button className="text-btn" type="button" onClick={() => setSelected(item.id)}>{peerName(item)}</button>,
-      <Badge status={deviceStatus(item)} />, '未知', item.id === peerId ? (tailnetAddress.value ?? '未知') : '未知',
+      <Badge status={sync} />, paths, route, activity, presence?.label ?? (item.tailnetBound === false ? '未绑定' : '未知'), displayTime(pathAt) || '未知', displayTime(trafficAt) || '未知',
+      '未知', item.id === peerId ? (tailnetAddress.value ?? '未知') : '未知',
       item.lastConnectedAt ? new Date(item.lastConnectedAt).toLocaleString('zh-CN') : '未知',
-      item.connected ? nativePathLabel(item.path) : '未知'],
+    ],
   }));
   if (local && !peer) nodes.unshift({
     id: local.id,
     cells: [<button className="text-btn" type="button" onClick={() => setSelected(local.id)}>{local.label} · 本机</button>,
-      <Badge status={engineStatus(snapshot, ws.readError, ws.connected)} />, ws.web ? 'Docker 服务节点' : '桌面节点', tailnetAddress.value ?? '未知',
-      engineUptime(snapshot), '—'],
+      <Badge status={engineStatus(snapshot, ws.readError, ws.connected)} />, '—', '—', '—', '—', '—', '—',
+      ws.web ? 'Docker 服务节点' : '桌面节点', tailnetAddress.value ?? '未知', engineUptime(snapshot)],
   });
 
   return <div className="network-view">
     <header className="page-header">
       <div className="page-title-wrap"><h1>网络状态</h1><Tip text="数据来自本机同步引擎。实际路径和本机出口分别观测。" /></div>
-      <div className="segmented network-scopes" role="group" aria-label="网络观测范围">
-        {scope.map(item => <button key={item.id} type="button" aria-pressed={current === item.id} onClick={() => setSelected(item.id)}>{item.label}</button>)}
-      </div>
+      {scope.length <= 7 && <div className="segmented network-scopes" role="group" aria-label="网络观测范围">
+        {scope.map(item => <button key={item.id} type="button" title={item.label} aria-pressed={current === item.id} onClick={() => setSelected(item.id)}>{item.label}</button>)}
+      </div>}
+      <select className="setting-select network-scope-select" aria-label="网络观测范围" value={current} onChange={event => setSelected(event.target.value)}>
+        {scope.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+      </select>
     </header>
-    <div className="network-workspace">
-      <Topology ws={ws} samples={samples} title="设备拓扑" selected={current} onSelect={setSelected} />
       <div className="network-metrics">
         <Card title="传输速率" action={<small>近 60 秒</small>}>
           <SpeedReadings rates={rates} />
@@ -177,37 +206,37 @@ export function NetworkView({ ws, samples, openExit, exitRecords }: {
           </ul>
         </Card>
       </div>
-    </div>
     <section className="card network-records" aria-label="网络观测记录">
       <Tabs label="观测记录类型" items={[
-        { id: 'transfers', label: '最近传输', content: <RecentFiles ws={ws} /> },
+        { id: 'transfers', label: '最近传输', content: <RecentFiles ws={ws} deviceId={peerId} /> },
         { id: 'events', label: '观测历史', content: <>
           <p className="muted observation-empty">常规观测按 7 天、32 MiB 双重上限留存。</p>
           {observation?.gap && <p className="muted observation-empty" role="status">采样中断 · {observationReason(observation.gap)}</p>}
           {observation?.writeGap && <p className="muted observation-empty" role="status">记录写入中断，部分时段缺少记录。</p>}
           <ObservationHistory mode="regular" available={ws.connected} commands={ws.commands} deviceId={peer?.id} />
         </> },
-        { id: 'nodes', label: '节点状态', content: <NetworkTable columns={['节点', '状态', '角色', 'Tailnet IP', '本机运行时长／对端最近连接', '实际路径']} rows={nodes} empty="暂无节点数据" /> },
-        { id: 'links', label: '链路明细', content: <NetworkTable columns={['对端设备', '所选通道', '实际链路', '连接时长', '接收', '发送', 'RTT', '本机出口', '采样时间']} empty="暂无已连接链路"
-          rows={activeLinks.flatMap(({ item, links }) => {
-            return links.map(({ link, path, transport }, index) => {
-              const label = path === 'tailnet' ? observedPathLabel('tailnet', transport) : nativePathLabel(path);
-              const rate = link && linkTrafficRate(snapshot, samples, item.id, link);
-              const at = transport && observation?.at ? new Date(observation.at).toISOString() : snapshot?.observedAt;
+        { id: 'nodes', label: '节点状态', content: <NetworkTable visible={6} columns={['节点', '同步状态', '实际路径', '所选通道', '活跃路径', 'Tailnet 状态', '路径采样', '流量采样', '角色', 'Tailnet IP', '本机运行时长／对端最近连接']} rows={nodes} empty="暂无节点数据" /> },
+        { id: 'links', label: '链路明细', content: <NetworkTable visible={7} columns={['对端设备', '所选通道', '实际链路', '流量状态', '接收', '发送', '本机出口', '连接时长', 'RTT', '路径采样', '流量采样']} empty="暂无已连接链路"
+          rows={activeLinks.flatMap(({ item, route, links, trafficAt }) => {
+            return links.map(({ link, label, active, rate, at }, index) => {
               const record = exitRecords[item.id];
               const check = index === 0 && isCurrentExitObservation(record, item, observation) ? record : undefined;
               const exit = check ? exitLabel(check) : '出口未知';
-              return { id: `${item.id}/${index}`, cells: [peerName(item), item.selectedRoute === 'tailnet' ? 'Tailnet' : item.selectedRoute === 'native' ? '原生' : '未知',
-                label, elapsedTime(link?.startedAt, snapshot?.observedAt), rate ? formatBytes(rate.incoming) + '/s' : '未知',
-                rate ? formatBytes(rate.outgoing) + '/s' : '未知', '未知',
+              return { id: `${item.id}/${index}`, cells: [peerName(item), route, label, active ? '活跃' : rate ? '无流量' : '未知',
+                rate ? formatBytes(rate.incoming) + '/s' : '未知', rate ? formatBytes(rate.outgoing) + '/s' : '未知',
                 index > 0 || !ws.desktopConnected ? exit : <button className="text-btn" type="button" onClick={() => openExit(item.id)}>
                   {exit}{check && <time className="mono" dateTime={check.observedAt}> · {displayTime(check.observedAt)}</time>} · 核对
                 </button>,
-                <time className="mono" dateTime={at}>{displayTime(at) || '未知'}</time>] };
+                elapsedTime(link?.startedAt, snapshot?.observedAt), '未知', <time className="mono" dateTime={at}>{displayTime(at) || '未知'}</time>,
+                rate ? displayTime(trafficAt) : '未知'] };
             });
           })} /> },
         { id: 'compare', label: '通道对比', content: <ReadingsComparison key={peer?.id} ws={ws} deviceId={peer?.id} /> },
       ]} />
     </section>
+    <div ref={graph} className="network-graph">
+      <Topology ws={ws} samples={samples} title="设备拓扑" selected={current} onSelect={setSelected}
+        expanded={expanded} onToggle={() => setExpanded(!expanded)} />
+    </div>
   </div>;
 }

@@ -54,7 +54,8 @@
       const nav = [...document.querySelectorAll('[data-main-view]:not(.hidden)')].map(button =>
         ({ text: button.firstElementChild?.textContent.trim() || button.textContent.trim(), type: '页面', open: () => openView(button.dataset.mainView) }));
       const all = [...nav, ...spaces().map(name => ({ text: name, type: '空间', open: () => openSpace(name) })),
-        ...peers.map(peer => ({ text: peer, type: '设备', open: () => openPeer(peer) })),
+        ...peers().map(peer => ({ text: peer.name, type: peer.local ? '本机设备' : peer.name === peer.reported ? '设备' : '设备 · ' + peer.reported,
+          id: peer.deviceId, open: () => openPeer(peer) })),
         ...[...new Map(events().map(item => [item.space + '/' + item.path, item])).values()].map(item =>
           ({ text: item.path, type: item.space + ' · 活动', open: () => openActivity(item.space, item.path) }))];
       const dialog = ui.previewDialog({ title: '快速检索', size: 'm',
@@ -64,7 +65,7 @@
       let matches;
       function render() {
         const query = input.value.trim().toLowerCase();
-        matches = all.filter(item => (item.text + ' ' + item.type).toLowerCase().includes(query)).slice(0, 12);
+        matches = all.filter(item => [item.text, item.type, item.id].join(' ').toLowerCase().includes(query)).slice(0, 12);
         result.innerHTML = matches.length ? `<ul class="quick-results">${matches.map((item, i) => `<li><button type="button" class="recovery-item" data-quick-result="${i}"><strong>${ui.esc(item.text)}</strong><small>${ui.esc(item.type)}</small></button></li>`).join('')}</ul>` : '<p class="records-empty">没有找到匹配项</p>';
       }
       function open(index) {

@@ -102,7 +102,24 @@ func TestNativePeerLifecycle(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	guardCalls := 0
+	a.SetPeerRegistrationGuard(func(id string) error {
+		guardCalls++
+		if id != b.device || guardCalls != 2 {
+			return errors.New("stale binding could not be cleared")
+		}
+		return nil
+	})
+	addB := Request{Action: "add_device", DeviceID: b.device}
+	if _, err := a.Action(ctx, addB); err == nil || len(a.Snapshot(ctx).Devices) != 0 {
+		t.Fatal("failed cleanup allowed a new pairing")
+	}
 	register(a, b, bAddr)
+	action(a, addB)
+	if guardCalls != 2 {
+		t.Fatal("re-registering an existing peer touched its binding")
+	}
+	a.SetPeerRegistrationGuard(nil)
 	waitForPeer(t, "one-sided registration settles without an authenticated connection", func() bool {
 		snapshot := a.Snapshot(ctx)
 		return len(snapshot.Devices) == 1 && snapshot.Devices[0].Connected != nil && !*snapshot.Devices[0].Connected
@@ -232,10 +249,21 @@ func TestNativePeerLifecycle(t *testing.T) {
 		}
 	}
 	copyFile(filepath.Join(aPath, spaceMarker), "only-on-a.txt", "local marker payload")
+	for _, dir := range []string{".git", ".obsidian"} {
+		if err := os.Mkdir(filepath.Join(aPath, dir), 0700); err != nil {
+			t.Fatal(err)
+		}
+		copyFile(aPath, filepath.Join(dir, "sample.txt"), "ordinary dot directory")
+	}
 	copyFile(aPath, "after-marker.txt", "ordinary file")
 	action(a, Request{Action: "scan", ID: shared})
 	waitForPeer(t, "A to B transfer", func() bool { return fileIs(bPath, "a.txt", "from A") })
 	waitForPeer(t, "ordinary transfer after writing marker payload", func() bool { return fileIs(bPath, "after-marker.txt", "ordinary file") })
+	for _, dir := range []string{".git", ".obsidian"} {
+		waitForPeer(t, "transfer of "+dir, func() bool {
+			return fileIs(bPath, filepath.Join(dir, "sample.txt"), "ordinary dot directory")
+		})
+	}
 	if _, err := os.Stat(filepath.Join(bPath, spaceMarker, "only-on-a.txt")); !os.IsNotExist(err) {
 		t.Fatalf("local marker content appeared on the peer: %v", err)
 	}
@@ -243,9 +271,7 @@ func TestNativePeerLifecycle(t *testing.T) {
 	action(b, Request{Action: "scan", ID: shared})
 	waitForPeer(t, "B to A transfer", func() bool { return fileIs(aPath, "b.txt", "from B") })
 
-	if err := a.rest(ctx, "PATCH", "config/options", map[string]any{
-		"maxSendKbps": 128, "limitBandwidthInLan": true,
-	}, nil); err != nil {
+	if _, err := a.TransferLimits(ctx, "", &RateLimits{Upload: 128}); err != nil {
 		t.Fatal(err)
 	}
 	if err := b.rest(ctx, "PATCH", "config/options", map[string]int{"progressUpdateIntervalS": 1}, nil); err != nil {
@@ -282,7 +308,7 @@ func TestNativePeerLifecycle(t *testing.T) {
 	if err != nil || slices.ContainsFunc(hidden.Items, func(item QueueFile) bool { return item.Space == shared }) {
 		t.Fatalf("excluded space appeared in queue: %v, %v", hidden, err)
 	}
-	if err := a.rest(ctx, "PATCH", "config/options", map[string]int{"maxSendKbps": 0}, nil); err != nil {
+	if _, err := a.TransferLimits(ctx, "", &RateLimits{}); err != nil {
 		t.Fatal(err)
 	}
 	waitForPeer(t, "queued file completed", func() bool { return fileIs(bPath, "queue.bin", string(queued)) })
@@ -297,6 +323,89 @@ func TestNativePeerLifecycle(t *testing.T) {
 		return false
 	})
 	t.Logf("2 MiB transfer verified byte-for-byte, SHA-256 %x, peer completion 100%%", sha256.Sum256(queued))
+
+	// Use the same API as the desktop and server. In particular the fixture
+	// must not enable LAN limiting itself. Each file uses unique blocks.
+	var options struct{ LimitBandwidthInLan bool }
+	if err := a.rest(ctx, "GET", "config/options", nil, &options); err != nil || !options.LimitBandwidthInLan {
+		t.Fatalf("limits do not cover the loopback bridge: %v", err)
+	}
+	for _, sample := range []struct {
+		name           string
+		global, device int
+		download       bool
+	}{
+		{"global", 256, 0, false}, {"peer", 0, 256, false}, {"both", 512, 256, false},
+		{"receive-global", 256, 0, true}, {"receive-peer", 0, 256, true}, {"receive-both", 512, 256, true},
+		{"unlimited", 0, 0, false},
+	} {
+		global, device := RateLimits{Upload: sample.global}, RateLimits{Upload: sample.device}
+		sender, receiver := a, b
+		src, dst := aPath, bPath
+		if sample.download {
+			global, device = RateLimits{Download: sample.global}, RateLimits{Download: sample.device}
+			sender, receiver = b, a
+			src, dst = bPath, aPath
+		}
+		if rates, err := a.TransferLimits(ctx, "", &global); err != nil || rates != global {
+			t.Fatalf("global rate: %v %v", rates, err)
+		}
+		if sample.global > 0 && sample.device > 0 {
+			if policy, err := a.ServicePeerPolicy(ctx, b.device, &PeerPolicy{Address: bAddr, RateLimits: device}); err != nil || policy.RateLimits != device {
+				t.Fatalf("service peer rate: %v %v", policy, err)
+			}
+		} else if rates, err := a.TransferLimits(ctx, b.device, &device); err != nil || rates != device {
+			t.Fatalf("peer rate: %v %v", rates, err)
+		}
+		if _, err := rand.Read(queued); err != nil {
+			t.Fatal(err)
+		}
+		path := sample.name + ".bin"
+		before, err := sender.connections(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		start := time.Now()
+		copyFile(src, path, string(queued))
+		action(sender, Request{Action: "scan", ID: shared})
+		waitForPeer(t, path, func() bool { return fileIs(dst, path, string(queued)) })
+		elapsed := time.Since(start)
+		after, err := sender.connections(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		peer := after.Connections[receiver.device]
+		delta := peer.OutBytes - before.Connections[receiver.device].OutBytes
+		t.Logf("%s global=%d peer=%d KiB/s via %s sent=%d elapsed=%v sha256=%x", path, sample.global, sample.device, peer.Type, delta, elapsed, sha256.Sum256(queued))
+		// Allow an initial burst, but reject the ~4 s expected from a 512-only limit.
+		if delta < int64(len(queued)) || (sample.global+sample.device > 0 && elapsed < 5*time.Second) {
+			t.Fatalf("unexpected transfer volume or limits not applied to %s", path)
+		}
+	}
+
+	// Engine history applies to incoming changes. It must not depend on an
+	// application archive or an open management window.
+	if err := b.SetSimpleVersioning(ctx, shared, 1); err != nil {
+		t.Fatal(err)
+	}
+	for i, content := range []string{"first", "second revision", "third revision data"} {
+		copyFile(aPath, "history.txt", content)
+		action(a, Request{Action: "scan", ID: shared})
+		waitForPeer(t, "versioned transfer", func() bool { return fileIs(bPath, "history.txt", content) })
+		if i == 0 {
+			continue
+		}
+		want := []int64{0, 5, 15}[i]
+		waitForPeer(t, "only the previous incoming revision retained", func() bool {
+			history, err := b.FileVersions(ctx, shared)
+			items := history["history.txt"]
+			return err == nil && len(items) == 1 && items[0].Size == want
+		})
+	}
+	t.Log("engine keep=1 retained one 15-byte revision after two replacements")
+	if err := b.SetSimpleVersioning(ctx, shared, 0); err != nil {
+		t.Fatal(err)
+	}
 
 	rejected := newOffer(blank("rejected"))
 	action(b, Request{Action: "reject_space", ID: rejected, DeviceID: a.device})

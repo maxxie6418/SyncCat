@@ -38,6 +38,9 @@ func (m *Manager) TransferLimits(ctx context.Context, device string, update *Rat
 		if !update.valid() {
 			return rates, errors.New("请输入有效的收发限速。")
 		}
+		if err := m.prepareNetwork(ctx); err != nil {
+			return rates, err
+		}
 		if err := m.rest(ctx, "PATCH", endpoint, update, nil); err != nil {
 			return rates, err
 		}
@@ -62,6 +65,9 @@ func (m *Manager) ServicePeerPolicy(ctx context.Context, device string, update *
 		}
 		addresses, err := ServiceAddresses(update.Address)
 		if err != nil {
+			return policy, err
+		}
+		if err := m.prepareNetwork(ctx); err != nil {
 			return policy, err
 		}
 		body := struct {

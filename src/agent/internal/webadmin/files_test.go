@@ -1,8 +1,11 @@
 package webadmin
 
 import (
+	"context"
 	"errors"
 	"io/fs"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -10,6 +13,32 @@ import (
 	"testing"
 	"time"
 )
+
+func TestPermissionOutageIsNotRevocation(t *testing.T) {
+	a, err := OpenActivity(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := Console{Activity: a, Gate: make(chan struct{}, 1)}
+	w := httptest.NewRecorder()
+	if c.mayWrite(t.Context(), w, "s") || w.Code != http.StatusForbidden {
+		t.Fatal("read-only access did not reject the write")
+	}
+	if err := a.Close(); err != nil {
+		t.Fatal(err)
+	}
+	w = httptest.NewRecorder()
+	if c.mayWrite(t.Context(), w, "s") || w.Code != http.StatusServiceUnavailable {
+		t.Fatal("unavailable permissions must block writes without revoking drafts")
+	}
+	w = httptest.NewRecorder()
+	c.withSpace(w, httptest.NewRequest("GET", "/file?space=s", nil), func(context.Context, string, *os.Root) {
+		t.Fatal("read allowed with unavailable permissions")
+	})
+	if w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("unexpected status %d", w.Code)
+	}
+}
 
 func TestFileWriteRequiresMatchingVersionAndKeepsArchive(t *testing.T) {
 	space := t.TempDir()
@@ -26,7 +55,8 @@ func TestFileWriteRequiresMatchingVersionAndKeepsArchive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	oldTag, err := fileTag(old)
+	original, err := readEditableText(old)
+	oldTag := original.tag
 	old.Close()
 	if err != nil {
 		t.Fatal(err)

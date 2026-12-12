@@ -1,6 +1,6 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { Device, DeviceNetwork } from './model';
-import { formatBytes, nativePathLabel } from './model';
+import { displayTime, formatBytes, type deviceEvidence } from './model';
 import { DisabledAction } from './ui';
 import { DesktopRateLimits } from './RateLimits';
 import { desktop } from './runtime';
@@ -9,8 +9,9 @@ import { VerifyDialog } from './web/consoleState';
 import { webNetwork } from './web/requests';
 import { ServerPeerSettings } from './web/ServerSettings';
 
-export function DeviceNetworkDialog({ device, web, dismiss, refresh, busy, setBusy }: {
+export function DeviceNetworkDialog({ device, evidence, web, dismiss, refresh, busy, setBusy }: {
   device: Device;
+  evidence: ReturnType<typeof deviceEvidence>;
   web: boolean;
   dismiss: () => void;
   refresh: () => Promise<void>;
@@ -26,22 +27,35 @@ export function DeviceNetworkDialog({ device, web, dismiss, refresh, busy, setBu
   const commands = web ? webNetwork : desktop;
   const close = useRef<HTMLButtonElement>(null);
   const title = useId();
+  const revision = useRef(0);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    close.current?.closest('section')?.scrollIntoView({ block: 'nearest' });
     close.current?.focus({ preventScroll: true });
-    let cancelled = false;
+  }, [id]);
+  // Peers can become associated while this panel is open. Refresh the choices
+  // without writing a route or keeping a confirmation for the previous binding.
+  useEffect(() => {
+    const generation = ++revision.current;
+    setVerifying(undefined);
+    setNode('');
+    setCurrent(undefined);
+    setError('');
     void commands.deviceNetwork({ action: 'device_network', deviceId: id }).then(
-      value => { if (!cancelled) setCurrent(value); },
-      reason => { if (!cancelled) setError(String(reason)); },
+      value => { if (generation === revision.current) setCurrent(value); },
+      reason => { if (generation === revision.current) setError(String(reason)); },
     );
-    return () => { cancelled = true; };
-  }, [commands, id]);
+    return () => { revision.current++; };
+  }, [commands, id, device.tailnetBound, device.tailnetAutoBound, device.tailnetAutoBlocked, device.selectedRoute]);
 
   async function execute(request: DeviceNetworkRequest) {
+    const generation = ++revision.current;
     setBusy(true);
     setError('');
     try {
-      setCurrent(await commands.deviceNetwork(request));
+      const result = await commands.deviceNetwork(request);
+      if (generation !== revision.current) return;
+      setCurrent(result);
       setNode('');
       await refresh();
     } finally {
@@ -58,10 +72,11 @@ export function DeviceNetworkDialog({ device, web, dismiss, refresh, busy, setBu
     void execute(request).catch(reason => setError(reason instanceof Error ? reason.message : String(reason)));
   }
 
-  const paths = device.paths ?? (device.path ? [device.path] : []);
+  const paths = evidence.links.map(item => item.path);
+  const native = (current?.route ?? device.selectedRoute) === 'native';
   const tailnetConnected = paths.includes('tailnet');
   const pending = current?.route === 'tailnet' && !tailnetConnected;
-  const onlyTailnet = paths.length === 1 && tailnetConnected;
+  const onlyTailnet = tailnetConnected && paths.every(path => path === 'tailnet');
   const peers = current?.peers ?? [];
   const boundPeer = current?.bound ? peers.find(peer => peer.id === current.node) : undefined;
   const waitingMessage = device.paused ? '设备已暂停。' : !current?.authorized
@@ -70,18 +85,25 @@ export function DeviceNetworkDialog({ device, web, dismiss, refresh, busy, setBu
       : '等待 Tailnet 连接。请确认对端已绑定本机。';
   return <section id="device-policy-panel" className="device-policy" role="dialog" aria-labelledby={title} aria-busy={busy}
     onKeyDown={event => {
-      if (event.key === 'Escape' && !event.defaultPrevented && !busy) { event.preventDefault(); dismiss(); }
+      if (event.key === 'Escape' && !event.defaultPrevented && !busy && !verifying) { event.preventDefault(); dismiss(); }
     }}>
-    <header><div><small>设备策略</small><h3 id={title}>{device.name || device.id.split('-')[0]}</h3></div>
+    <header><div><small>设备策略</small><h3 id={title} title={device.name || device.id}>{device.name || device.id.split('-')[0]}</h3></div>
       <button ref={close} type="button" className="win-btn" aria-label="关闭策略面板" disabled={busy} onClick={dismiss}>×</button>
     </header>
     <div className="device-policy-body">
     {!current && !error && <p role="status">正在读取设备通道</p>}
     {current && <>
       <dl className="device-tailnet-facts">
-        <div><dt>实际路径</dt><dd>{paths.length ? paths.map(nativePathLabel).join(' / ') : device.connected ? '未知' : '未连接'}</dd></div>
+        <div><dt>同步连接</dt><dd>{evidence.sync.label} · {displayTime(evidence.syncAt)}</dd></div>
+        {evidence.presence && <div><dt>Tailnet</dt><dd>{evidence.presence.label}</dd></div>}
+        <div><dt>实际路径</dt><dd>{evidence.paths}{evidence.pathAt && ' · ' + displayTime(evidence.pathAt)}</dd></div>
+        <div><dt>活跃路径</dt><dd>{evidence.activity}{evidence.trafficAt && ' · ' + displayTime(evidence.trafficAt)}</dd></div>
         {current.name && <div><dt>绑定节点</dt><dd>{current.name}</dd></div>}
       </dl>
+      {current.tailnetAutoBlocked ? <small role="status">已手动解除绑定。本机将保留此选择，如需恢复请手动绑定。</small>
+        : current.node && !current.bound ? <small role="status">已保存的绑定在当前 Tailnet 中不可用。</small>
+        : current.tailnetAutoBound ? <small role="status">Tailnet 已自动关联。传输通道可单独选择。</small>
+        : !current.bound ? <small>双方在 SyncCat 授权同一 Tailnet 并核验身份后可自动关联，也可以手动绑定。</small> : null}
       <div className="device-tailnet-actions">
         <span className="device-network-selection-label">所选通道</span>
         <div className="device-segment device-route-segment" role="group" aria-label="所选通道">
@@ -97,11 +119,11 @@ export function DeviceNetworkDialog({ device, web, dismiss, refresh, busy, setBu
       </div>
       {pending && <small role="status">{waitingMessage}</small>}
       {current.route === 'native' && onlyTailnet && <small role="status">当前仍经 Tailnet 连接。可以在对端也选择原生通道。</small>}
-      {device.connections && device.connections.length > 1 && <details>
+      {evidence.links.length > 1 && <details>
         <summary>各连接收发流量</summary>
         <dl className="device-tailnet-facts">
-          {device.connections.map((connection, index) => <div key={index}>
-            <dt>{nativePathLabel(connection.path) || '未知'} · {index === 0 ? '主连接' : `次连接 ${index}`}</dt>
+          {evidence.links.map(({ link: connection, label }, index) => connection && <div key={index}>
+            <dt>{label} · {index === 0 ? '主连接' : `次连接 ${index}`}</dt>
             <dd className="mono">收 {formatBytes(connection.inBytesTotal)} · 发 {formatBytes(connection.outBytesTotal)}</dd>
           </div>)}
         </dl>
@@ -124,15 +146,17 @@ export function DeviceNetworkDialog({ device, web, dismiss, refresh, busy, setBu
         </label> : null}
       </> : <small>{current.authorized ? '当前 Tailnet 没有可见的对端节点。' : '请先在本机资料中完成 Tailnet 授权。'}</small>}
       {(node || current.node) && <div className="device-tailnet-actions">
-        {node && <button type="button" className="btn" disabled={busy}
+        {node && <button type="button" className="btn" disabled={busy || current.route === 'tailnet'}
           onClick={() => void apply({ action: 'tailnet_bind', deviceId: id, node })}>确认绑定</button>}
         {current.node && <button type="button" className="btn" disabled={busy}
           onClick={() => void apply({ action: 'tailnet_unbind', deviceId: id })}>解除绑定</button>}
       </div>}
+      {current.node && <small>{current.route === 'tailnet' && '解绑会切回原生通道。'}解除后，本机将停止自动关联此设备。</small>}
     </>}
     <details className="device-rate-limits">
-      <summary>{web && current?.route === 'native' ? '收发限速与固定地址' : '收发限速'}</summary>
-      {web ? <ServerPeerSettings deviceId={id} native={current?.route === 'native'} refresh={refresh} />
+      <summary>{web && native ? '收发限速与固定地址' : '收发限速'}</summary>
+      <small className="muted">适用于该设备的全部连接，包括局域网与 Tailnet。输入 0 表示不限速。</small>
+      {web ? <ServerPeerSettings deviceId={id} native={native} refresh={refresh} />
         : <DesktopRateLimits deviceId={id} enabled disabled={busy} />}
     </details>
     {!web && <div className="device-policy-option"><span>设备冻结</span><DisabledAction>冻结设备</DisabledAction></div>}

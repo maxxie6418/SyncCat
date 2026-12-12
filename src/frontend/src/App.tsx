@@ -14,6 +14,7 @@ import { Sidebar } from './Sidebar';
 import { SpacesView } from './SpacesView';
 import { NetworkView } from './NetworkView';
 import { BrowserView } from './BrowserView';
+import { FileDrafts } from './FileDrafts';
 import { SettingsView } from './SettingsView';
 import type { Theme } from './SettingsView';
 import { useWorkspace } from './useWorkspace';
@@ -34,14 +35,17 @@ export function App({ web = false, toolbar, initialInvite }: { web?: boolean; to
     catch { return undefined; }
   });
   const [exitRecords, setExitRecords] = useState<Record<string, ExitCheck | undefined>>({});
-  const [trayNavigation, setTrayNavigation] = useState(0);
+  const [spaceNavigation, setSpaceNavigation] = useState(0);
+  const [deviceNavigation, setDeviceNavigation] = useState(0);
   const [destination, setDestination] = useState<{
     invites?: boolean; create?: boolean; pairing?: boolean; exitDevice?: string; queue?: boolean; activitySpace?: string; file?: string;
     recoveryView?: 'conflicts' | 'versions';
     recoveryPath?: string;
     deviceDetails?: string;
+    joinedSpace?: string;
     activityPath?: string;
     activityAction?: string;
+    topology?: boolean;
   }>({});
   const [theme, setTheme] = useState<Theme>(() => {
     try {
@@ -112,7 +116,7 @@ export function App({ web = false, toolbar, initialInvite }: { web?: boolean; to
       const id = await desktop.takeTrayDestination();
       if (!active || !id) return;
       setSelected(id);
-      setTrayNavigation(current => current + 1);
+      setSpaceNavigation(current => current + 1);
       setDestination({});
       setPage('spaces');
     }
@@ -144,12 +148,14 @@ export function App({ web = false, toolbar, initialInvite }: { web?: boolean; to
   }
 
   function showSpaces(id?: string, invites = false) {
+    setSpaceNavigation(current => current + 1);
     setSelected(id ?? null);
     setDestination({ invites });
     setPage('spaces');
   }
 
   function showDevices(target: typeof destination) {
+    setDeviceNavigation(current => current + 1);
     setDestination(target);
     setPage('devices');
   }
@@ -171,19 +177,22 @@ export function App({ web = false, toolbar, initialInvite }: { web?: boolean; to
 
   const views = {
     overview: <Overview ws={data} open={showSpaces} createSpace={startSpace}
+      showNetwork={() => { setDestination({ topology: true }); setPage('network'); }}
       showPairing={() => showDevices({ pairing: true })} samples={samples}
       guide={showGuide ? <FirstRunGuide ws={data} create={startSpace} pair={() => showDevices({ pairing: true })}
         network={() => showDevices({})} share={showSpaces} dismiss={dismissGuide} /> : undefined}
       showActivity={() => navigate('activity')}
       showConflict={showConflict}
       showQueue={activitySpace => { setDestination({ queue: true, activitySpace }); setPage('activity'); }} />,
-    spaces: <SpacesView showConflict={showConflict} key={trayNavigation} ws={data} selectedId={selected} onSelect={setSelected} focusInvitations={destination.invites} startCreating={destination.create}
+    spaces: <SpacesView showConflict={showConflict} key={spaceNavigation} ws={data} selectedId={selected} onSelect={setSelected} focusInvitations={destination.invites} startCreating={destination.create}
+      joinedSpace={destination.joinedSpace} openDevice={id => showDevices(id ? { deviceDetails: id } : { pairing: true })}
+      openQueue={activitySpace => { setDestination({ queue: true, activitySpace }); setPage('activity'); }}
       onJoinLink={() => { setInvite(''); setInviteRevision(current => current + 1); }}
       openBrowser={id => { setSelected(id); navigate('browser'); }}
       openActivity={(activitySpace, activityAction, activityPath) => { setDestination({ activitySpace, activityAction, activityPath }); setPage('activity'); }} />,
-    network: <NetworkView ws={data} samples={samples} exitRecords={exitRecords} openExit={id => showDevices({ exitDevice: id })} />,
-    browser: <BrowserView ws={data} selectedId={selected} initialPath={destination.file} showRecovery={showRecovery} />,
-    devices: <DevicesView key={destination.deviceDetails} ws={data} samples={samples} showPairing={destination.pairing}
+    network: <NetworkView ws={data} samples={samples} initialTopology={destination.topology} exitRecords={exitRecords} openExit={id => showDevices({ exitDevice: id })} />,
+    browser: <BrowserView ws={data} selectedId={selected} onSelect={setSelected} initialPath={destination.file} showRecovery={showRecovery} />,
+    devices: <DevicesView key={deviceNavigation} ws={data} samples={samples} showPairing={destination.pairing} openSpace={showSpaces}
       exitDevice={destination.exitDevice} initialDevice={destination.deviceDetails}
       exitRecords={exitRecords} saveExitRecord={(id, record) => setExitRecords(current => ({ ...current, [id]: record }))} />,
     diagnostics: <DeveloperTools ws={data} />,
@@ -205,12 +214,21 @@ export function App({ web = false, toolbar, initialInvite }: { web?: boolean; to
     <WindowChrome desktop={desktopConnected} web={web} appVersion={snapshot?.appVersion} engineVersion={snapshot?.expectedEngineVersion} reportError={data.reportError} toolbar={toolbar} />
     <div className="app-body">
       <Sidebar ws={data} page={page} navigate={navigate} />
-      <main key={page} className={page === 'spaces' ? 'main-content is-flush' : 'main-content'}>
-        {views[page]}
-      </main>
+      <FileDrafts web={web} snapshot={snapshot} reportError={data.reportError}>
+        <main key={page} className={page === 'spaces' ? 'main-content is-flush' : 'main-content'}>
+          {views[page]}
+        </main>
+      </FileDrafts>
     </div>
     {invite !== null ? <JoinLinkInvite key={inviteRevision} initial={invite} ws={data} onClose={() => setInvite(null)}
-      onJoined={id => { setInvite(null); showSpaces(id); void data.refresh(); }} /> : null}
+      onJoined={id => {
+        setInvite(null);
+        setSelected(id);
+        setDestination({ joinedSpace: id });
+        setSpaceNavigation(current => current + 1);
+        setPage('spaces');
+        void data.refresh();
+      }} /> : null}
     <div className="notification-stack">
       {data.problem ? <div className="feedback error" role="alert"><span>{data.problem}</span>
         <button className="btn" disabled={Boolean(pending)} onClick={() => void (unavailable ? data.restart() : data.refresh())}>

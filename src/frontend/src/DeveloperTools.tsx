@@ -48,21 +48,11 @@ export function DeveloperTools({ ws }: { ws: Workspace }) {
     <header className="page-header">
       <div className="page-title-wrap"><h1>网络诊断</h1></div>
     </header>
-    <Card title="深度网络诊断" action={session ? <RemainingTime key={session.expiresAt} expiresAt={session.expiresAt} /> : null}>
-      <p className="muted">选择一台对端，采集连接、切换及本机进程资源数据。诊断最多运行 15 分钟，采样期间会增加后台开销。</p>
-      <div className="console-row">
-        <Badge status={sessionStatus} />
-        {session && observation?.gap && <span role="status">{observationReason(observation.gap)}</span>}
-        {observation?.at ? <span className="muted">{observation.gap ? '最近尝试' : '最近采样'} {displayTime(new Date(observation.at).toISOString())}</span> : null}
-        {!session && lastEnd ? <span className="muted">结束于 {displayTime(new Date(lastEnd.at).toISOString())}</span> : null}
-      </div>
-      {version ? <dl className="device-facts">
-        <div><dt>SyncCat</dt><dd>{version.appVersion}</dd></div>
-        <div><dt>Syncthing</dt><dd>{version.engineVersion || '未知'}</dd></div>
-        {version.tailnetVersion ? <div><dt>tsnet</dt><dd>{version.tailnetVersion}</dd></div> : null}
-      </dl> : null}
-      <div className="observation-actions">
-        <select className="setting-select" aria-label="诊断对端" value={session?.deviceId ?? picked?.id ?? ''}
+    <Card title="深度网络诊断" tip="采集所选设备的连接、通道切换及本机进程资源数据。可随时结束诊断。"
+      action={session ? <RemainingTime key={session.expiresAt} expiresAt={session.expiresAt} /> : null}>
+      <div className="diagnostic-controls">
+        <label htmlFor="diagnostic-peer">诊断对端</label>
+        <select className="setting-select" id="diagnostic-peer" value={session?.deviceId ?? picked?.id ?? ''}
           disabled={Boolean(session) || busy} onChange={event => setSelected(event.target.value)}>
           <option value="">选择对端设备</option>
           {session && !activeDevice ? <option value={session.deviceId}>当前诊断对端</option> : null}
@@ -72,11 +62,25 @@ export function DeveloperTools({ ws }: { ws: Workspace }) {
           : <button className="btn primary" type="button" disabled={busy || !picked || !observation || observation.disabled || ws.snapshot?.engineState !== 'ready'}
             onClick={() => { if (picked) void change(picked.id); }}>开始诊断</button>}
       </div>
+      <small className="muted">{!session && (ws.snapshot?.engineState !== 'ready' ? '等待同步引擎就绪。'
+        : !observation || observation.disabled ? '网络观测暂不可用。' : !devices.length ? '暂无可选对端。' : '')}
+        诊断最长 15 分钟，采样会增加后台开销。</small>
+      <div className="diagnostic-status">
+        <Badge status={sessionStatus} />
+        {session && observation?.gap && <span role="status">{observationReason(observation.gap)}</span>}
+        {observation?.at ? <span className="muted">{observation.gap ? '最近尝试' : '最近采样'} {displayTime(new Date(observation.at).toISOString())}</span> : null}
+        {!session && lastEnd ? <span className="muted">结束于 {displayTime(new Date(lastEnd.at).toISOString())}</span> : null}
+      </div>
       {observation?.writeGap ? <p className="muted" role="status">存储暂不可用，部分诊断记录可能缺失。</p> : null}
     </Card>
-    <Card title="诊断记录" tip="CPU 与磁盘数值为观测时的进程累计值。">
+    <Card title="诊断记录" tip="CPU 与磁盘数值为观测时的进程累计值。导出时按所选时长回溯，缺失时段会写入导出摘要。">
       <ObservationHistory mode="diagnostic" available={ws.connected} commands={ws.commands}
         deviceId={session?.deviceId ?? picked?.id} sessionStart={session?.startedAt} sessionEnd={lastEnd?.at} />
     </Card>
+    {version ? <dl className="diagnostic-versions muted">
+      <div><dt>SyncCat</dt><dd>{version.appVersion}</dd></div>
+      <div><dt>Syncthing</dt><dd>{version.engineVersion || '未知'}</dd></div>
+      {version.tailnetVersion ? <div><dt>tsnet</dt><dd>{version.tailnetVersion}</dd></div> : null}
+    </dl> : null}
   </div>;
 }

@@ -16,13 +16,16 @@ import (
 	"strconv"
 	"time"
 
+	"synccat/agent/internal/connectivity"
 	"synccat/agent/internal/syncthing"
+	"synccat/agent/internal/tailnet"
 )
 
 const controlHelp = `ctl [--socket PATH] COMMAND
-  health | status | update-ready
+  health | health-detail | status | update-ready
   pairing open | pairing close
   device add DEVICE_ID | device confirm DEVICE_ID | device remove DEVICE_ID
+  device pause DEVICE_ID | device resume DEVICE_ID
   device address DEVICE_ID tcp://HOST:PORT
   space add DIRECTORY
   space accept FOLDER_ID DEVICE_ID DIRECTORY
@@ -82,7 +85,7 @@ func control(args []string) error {
 	return err
 }
 
-func newControlHandler(manager *syncthing.Manager, spaces string, port uint16, gate chan struct{}) http.Handler {
+func newControlHandler(manager *syncthing.Manager, spaces string, port uint16, gate chan struct{}, network *tailnet.Manager, health func() any) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /control", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -91,6 +94,10 @@ func newControlHandler(manager *syncthing.Manager, spaces string, port uint16, g
 		var args []string
 		if err := decoder.Decode(&args); err != nil || decoder.Decode(new(any)) != io.EOF {
 			_ = encoder.Encode(reply{Error: "无效的容器管理命令。"})
+			return
+		}
+		if len(args) == 1 && args[0] == "health-detail" {
+			_ = encoder.Encode(reply{Result: health()})
 			return
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 22*time.Second)
@@ -102,7 +109,7 @@ func newControlHandler(manager *syncthing.Manager, spaces string, port uint16, g
 			_ = encoder.Encode(reply{Error: "管理服务繁忙，请重试。"})
 			return
 		}
-		result, err := execute(ctx, manager, spaces, port, args)
+		result, err := execute(ctx, manager, spaces, port, network, args)
 		if err != nil {
 			_ = encoder.Encode(reply{Error: err.Error()})
 			return
@@ -112,7 +119,7 @@ func newControlHandler(manager *syncthing.Manager, spaces string, port uint16, g
 	return mux
 }
 
-func execute(ctx context.Context, manager *syncthing.Manager, spaces string, port uint16, args []string) (any, error) {
+func execute(ctx context.Context, manager *syncthing.Manager, spaces string, port uint16, network *tailnet.Manager, args []string) (any, error) {
 	switch {
 	case len(args) == 1 && args[0] == "health":
 		if err := manager.Health(ctx); err != nil {
@@ -126,15 +133,20 @@ func execute(ctx context.Context, manager *syncthing.Manager, spaces string, por
 		_ = conn.Close()
 		return "ready", nil
 	case len(args) == 1 && args[0] == "status":
-		return manager.Snapshot(ctx), nil
+		snapshot := manager.Snapshot(ctx)
+		connectivity.Decorate(ctx, &snapshot, network)
+		return snapshot, nil
 	case len(args) == 1 && args[0] == "update-ready":
 		return manager.UpdateIdle(ctx)
 	case len(args) == 2 && args[0] == "pairing" && (args[1] == "open" || args[1] == "close"):
 		return manager.Action(ctx, syncthing.Request{Action: args[1] + "_pairing"})
 	case len(args) == 3 && args[0] == "device" && (args[1] == "add" || args[1] == "confirm" || args[1] == "remove"):
-		return manager.Action(ctx, syncthing.Request{Action: args[1] + "_device", DeviceID: args[2]})
+		return connectivity.PeerAction(ctx, manager, network, syncthing.Request{Action: args[1] + "_device", DeviceID: args[2]})
+	case len(args) == 3 && args[0] == "device" && (args[1] == "pause" || args[1] == "resume"):
+		paused := args[1] == "pause"
+		return connectivity.PeerAction(ctx, manager, network, syncthing.Request{Action: "set_device_paused", DeviceID: args[2], Paused: &paused})
 	case len(args) == 4 && args[0] == "device" && args[1] == "address":
-		return setAddress(ctx, manager, args[2], args[3])
+		return setAddress(ctx, manager, network, args[2], args[3])
 	case len(args) == 3 && args[0] == "space":
 		switch args[1] {
 		case "add":
@@ -164,12 +176,12 @@ func execute(ctx context.Context, manager *syncthing.Manager, spaces string, por
 	return nil, errors.New("管理命令或参数无效。请使用 synccat-server ctl --help 查看用法。")
 }
 
-func setAddress(ctx context.Context, manager *syncthing.Manager, device, address string) (syncthing.Snapshot, error) {
+func setAddress(ctx context.Context, manager *syncthing.Manager, network *tailnet.Manager, device, address string) (syncthing.Snapshot, error) {
 	addresses, err := syncthing.ServiceAddresses(address)
 	if err != nil {
 		return syncthing.Snapshot{}, err
 	}
-	id, err := manager.DeviceID(device)
+	id, err := connectivity.NativeAddressDevice(manager, network, device)
 	if err != nil {
 		return syncthing.Snapshot{}, err
 	}

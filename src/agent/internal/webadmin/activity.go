@@ -27,6 +27,7 @@ const activityRows = 25000
 type Activity struct {
 	db        *sql.DB
 	retention observe.RetentionLimit
+	desktop   bool
 }
 
 type activityEntry struct {
@@ -37,6 +38,16 @@ type activityEntry struct {
 	Action     string `json:"action"`
 	Device     string `json:"device,omitempty"`
 	BatchTotal int    `json:"batchTotal,omitempty"`
+}
+
+// The Web service always uses OpenActivity. Only the local desktop agent
+// may store dot paths for diagnostics, without making them browsable.
+func OpenDesktopActivity(state string) (*Activity, error) {
+	a, err := OpenActivity(state)
+	if err == nil {
+		a.desktop = true
+	}
+	return a, err
 }
 
 func OpenActivity(state string) (*Activity, error) {
@@ -109,13 +120,15 @@ func (a *Activity) RecentTransfers(ctx context.Context, spaces []syncthing.Space
 	ctx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
 	defer cancel()
 	now := time.Now()
-	args := []any{now.Add(-7 * 24 * time.Hour).UnixMilli(), now.UnixMilli()}
+	args := []any{now.Add(-7 * 24 * time.Hour).UnixMilli(), now.UnixMilli(), a.desktop}
 	for _, space := range spaces {
 		args = append(args, space.ID)
 	}
 	placeholders := strings.Repeat("?,", len(spaces)-1) + "?"
 	rows, err := a.db.QueryContext(ctx, `SELECT space, path, MAX(at) FROM activity
- WHERE action = 'applied' AND at BETWEEN ? AND ? AND space IN (`+placeholders+`)
+ WHERE action = 'applied' AND at BETWEEN ? AND ? AND (? OR instr('/' || path, '/.') = 0)
+ AND NOT EXISTS (SELECT 1 FROM space_access WHERE space_access.space = activity.space AND mode = 'hidden')
+ AND space IN (`+placeholders+`)
  GROUP BY space, path ORDER BY MAX(at) DESC, MAX(id) DESC LIMIT 12`, args...)
 	if err != nil {
 		return nil
@@ -174,7 +187,7 @@ func (a *Activity) Record(ctx context.Context, read syncthing.ActivityReader) {
 				}
 				defer tx.Rollback()
 				for _, row := range batch.Files {
-					if _, err := relativePath(row.Path, false); err != nil || len(row.Path) > 1024 {
+					if _, err := validatePath(row.Path, a.desktop); err != nil {
 						continue
 					}
 					action := row.Action
@@ -206,7 +219,10 @@ func (a *Activity) Record(ctx context.Context, read syncthing.ActivityReader) {
 }
 
 func (c *Console) logFileAction(ctx context.Context, space, path, action string) {
-	if c.Activity != nil && len(path) <= 1024 {
+	if c.Activity == nil {
+		return
+	}
+	if _, err := validatePath(path, c.Activity.desktop); err == nil {
 		_, _ = c.Activity.db.ExecContext(ctx, `INSERT INTO activity(at,space,path,action) VALUES(?,?,?,?)`, time.Now().UnixMilli(), space, path, action)
 	}
 }
@@ -243,9 +259,10 @@ func (a *Activity) Query(ctx context.Context, query ActivityQuery, export bool) 
 	rows, err := a.db.QueryContext(ctx, `SELECT id,at,space,path,action,device FROM activity
  WHERE at >= ? AND at <= ? AND (? = '' OR space = ?) AND (? = '' OR action = ?) AND instr(lower(path), lower(?)) > 0
  AND (? = '' OR device = ? OR (? = 'unknown' AND device = ''))
+ AND (? OR instr('/' || path, '/.') = 0)
  AND NOT EXISTS (SELECT 1 FROM space_access WHERE space_access.space = activity.space AND mode = 'hidden')
 ORDER BY at DESC, id DESC LIMIT ? OFFSET ?`, query.From, query.To, query.Space, query.Space, query.Action, query.Action, query.Term,
-		query.Device, query.Device, query.Device, limit, offset)
+		query.Device, query.Device, query.Device, a.desktop, limit, offset)
 	if err != nil {
 		return ActivityPage{}, errors.New("无法读取文件活动。")
 	}
@@ -331,32 +348,37 @@ func groupedActivity(rows *sql.Rows, offset int) (ActivityPage, error) {
 	return result, nil
 }
 
-func (p ActivityPage) WriteCSV(destination io.Writer) error {
+func (p ActivityPage) WriteCSV(ctx context.Context, destination io.Writer) error {
 	writer := csv.NewWriter(destination)
 	_ = writer.Write([]string{"时间", "空间", "路径", "操作", "关联设备"})
 	for _, row := range p.Items {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		_ = writer.Write([]string{time.UnixMilli(row.At).Format(time.RFC3339), csvCell(row.Space), csvCell(row.Path), row.Action, csvCell(row.Device)})
 	}
 	writer.Flush()
 	return writer.Error()
 }
 
-func (a *Activity) Export(ctx context.Context, query ActivityQuery, target string) (int, error) {
-	if !filepath.IsAbs(target) {
-		return 0, errors.New("导出路径无效。")
-	}
-	page, err := a.Query(ctx, query, true)
+func (c *Console) ExportActivity(ctx context.Context, query ActivityQuery, target, tag string) (int, error) {
+	page, err := c.Activity.Query(ctx, query, true)
 	if err != nil {
 		return 0, err
 	}
-	file, err := os.CreateTemp(filepath.Dir(target), ".synccat-activity-*.csv")
+	err = c.startExportJob(ctx, target, tag, func(worker context.Context) error {
+		return exportToPath(worker, target, func(out io.Writer) error {
+			if err := page.WriteCSV(worker, out); err != nil {
+				if worker.Err() != nil {
+					return worker.Err()
+				}
+				return errExportWrite
+			}
+			return nil
+		}, nil)
+	})
 	if err != nil {
-		return 0, errors.New("无法创建导出文件。")
-	}
-	defer os.Remove(file.Name())
-	writeErr := page.WriteCSV(file)
-	if errors.Join(writeErr, file.Sync(), file.Close()) != nil || os.Rename(file.Name(), target) != nil {
-		return 0, errors.New("无法保存导出文件。")
+		return 0, err
 	}
 	return len(page.Items), nil
 }
@@ -378,7 +400,7 @@ func (c *Console) activityList(w http.ResponseWriter, r *http.Request) {
 	if export {
 		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 		w.Header().Set("Content-Disposition", "attachment; filename=synccat-activity.csv")
-		_ = page.WriteCSV(w)
+		_ = page.WriteCSV(r.Context(), w)
 		return
 	}
 	writeJSON(w, http.StatusOK, page)

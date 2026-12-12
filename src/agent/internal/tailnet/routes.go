@@ -6,9 +6,13 @@ import (
 	"slices"
 )
 
-type RouteEngine interface {
-	PeerRouting(context.Context, string) ([]string, bool, error)
+type peerWriter interface {
 	WritePeerRouting(context.Context, string, []string, *bool) error
+}
+
+type RouteEngine interface {
+	peerWriter
+	PeerRouting(context.Context, string) ([]string, bool, error)
 	BridgeTargets(context.Context) (string, []string, error)
 }
 
@@ -25,16 +29,32 @@ func (m *Manager) SetRoute(ctx context.Context, engine RouteEngine, device, targ
 	if err != nil {
 		return err
 	}
-	entry, found := m.bindings[device]
-	if target == "native" {
-		if entry.Route == nil {
+	entry, found := m.activeBinding(device)
+	if !found {
+		if target == "native" {
 			return nil
 		}
-		return m.restoreNative(ctx, engine, device, entry, addresses, paused, true)
-	}
-	if !found {
 		return errors.New("请先绑定对端的 Tailnet 节点。")
 	}
+	if target == "native" && entry.Route != nil {
+		// Persist the explicit selection with the restore journal in one write.
+		return m.restoreNative(ctx, engine, device, entry, addresses, paused, true)
+	}
+	// An explicit selection takes ownership from an earlier invitation,
+	// even when the requested native route already matches the engine.
+	if entry.InvitePending {
+		entry.InvitePending = false
+		if err := m.saveBinding(device, &entry); err != nil {
+			return err
+		}
+	}
+	if target == "native" {
+		return nil
+	}
+	return m.selectTailnet(ctx, engine, device, entry, addresses, paused)
+}
+
+func (m *Manager) selectTailnet(ctx context.Context, engine RouteEngine, device string, entry binding, addresses []string, paused bool) error {
 	engineAddress, peers, err := engine.BridgeTargets(ctx)
 	if err != nil {
 		return err
@@ -45,7 +65,7 @@ func (m *Manager) SetRoute(ctx context.Context, engine RouteEngine, device, targ
 	return m.applyTailnet(ctx, engine, device, entry, addresses, paused, true)
 }
 
-func (m *Manager) applyTailnet(ctx context.Context, engine RouteEngine, device string, entry binding, addresses []string, paused, explicit bool) error {
+func (m *Manager) applyTailnet(ctx context.Context, engine peerWriter, device string, entry binding, addresses []string, paused, explicit bool) error {
 	var selected route
 	if entry.Route != nil {
 		selected = *entry.Route
@@ -88,7 +108,10 @@ func (m *Manager) applyTailnet(ctx context.Context, engine RouteEngine, device s
 	if err := applyPeerConfig(ctx, engine, device, addresses, desired, paused, selected.Resume, explicit); err != nil {
 		return err
 	}
-	selected.Resume, selected.Previous, selected.Pending = false, "", false
+	// The pending journal is still live if the final save fails.
+	settled := selected
+	settled.Resume, settled.Previous, settled.Pending = false, "", false
+	entry.Route, entry.InvitePending = &settled, false
 	return m.saveBinding(device, &entry)
 }
 
@@ -97,13 +120,14 @@ func (r route) owns(addresses []string) bool {
 		r.Previous != "" && slices.Equal(addresses, bridgeAddress(r.Previous))
 }
 
-func (m *Manager) restoreNative(ctx context.Context, engine RouteEngine, device string, entry binding, addresses []string, paused, explicit bool) error {
+func (m *Manager) restoreNative(ctx context.Context, engine peerWriter, device string, entry binding, addresses []string, paused, explicit bool) error {
 	selected := *entry.Route
 	desired := addresses
 	if selected.owns(addresses) {
 		desired = selected.Native
 	}
 	selected.Restore = true
+	entry.InvitePending = false
 	selected.Resume = selected.Resume || !paused && !slices.Equal(addresses, desired)
 	entry.Route = &selected
 	if err := m.saveBinding(device, &entry); err != nil {
@@ -119,7 +143,7 @@ func (m *Manager) restoreNative(ctx context.Context, engine RouteEngine, device 
 
 // Temporary pauses are journaled before either write. A restart completes the
 // transaction without changing a device that was already paused by its user.
-func applyPeerConfig(ctx context.Context, engine RouteEngine, device string, from, to []string, paused, resume, retry bool) error {
+func applyPeerConfig(ctx context.Context, engine peerWriter, device string, from, to []string, paused, resume, retry bool) error {
 	different := !slices.Equal(from, to)
 	if resume && !paused && (different || retry) {
 		hold := true

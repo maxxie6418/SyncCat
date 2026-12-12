@@ -1,0 +1,60 @@
+import type { Device, PeerProgress, Space, Status } from './model';
+
+const percent = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 1 });
+
+export function shareStatus(peer: PeerProgress) {
+  const label = { valid: '已共享', paused: '对端已暂停', notSharing: '等待对端共享', unknown: '共享状态未知' }[peer.state];
+  return peer.stale ? '上次观测 · ' + label : label;
+}
+
+export function progressText(peer: PeerProgress) {
+  const value = peer.completion;
+  if (value == null || !Number.isFinite(value) || value < 0 || value > 100) return '进度未知';
+  const progress = value < 100 && value >= 99.95 ? '<100%' : percent.format(value) + '%';
+  const items = peer.needItems == null ? '待同步数未知' : peer.needItems.toLocaleString('zh-CN') + ' 项待同步';
+  const deletes = peer.needDeletes == null ? '删除进度未知'
+    : peer.needDeletes > 0 ? '待删除 ' + peer.needDeletes.toLocaleString('zh-CN') + ' 项' : '';
+  return [progress, items, deletes].filter(Boolean).join(' · ');
+}
+
+// Compare timestamps from the same engine, never the browser and server clocks.
+// The snapshot starts before the per-device reads, which share a 700 ms budget.
+export function peerProgress(space: Space, peer: PeerProgress, device: Device | undefined, observedAt?: string) {
+  if (space.paused || device?.paused) return 'paused';
+  if (device?.id !== peer.deviceId || !device.connected || peer.stale) return 'unknown';
+  const offset = Date.parse(peer.observedAt ?? '') - Date.parse(observedAt ?? '');
+  if (!Number.isFinite(offset) || offset < 0 || offset >= 15000) return 'unknown';
+  if (peer.state === 'notSharing') return 'invited';
+  if (peer.state === 'paused') return 'paused';
+  if (space.issue || !space.state || space.state === 'error' || space.state === 'unknown') return 'unknown';
+  const { completion, needItems, needDeletes } = peer;
+  if (peer.state !== 'valid' || completion == null || needItems == null || needDeletes == null ||
+      !Number.isFinite(completion) || completion < 0 || completion > 100 ||
+      !Number.isSafeInteger(needItems) || needItems < 0 || !Number.isSafeInteger(needDeletes) || needDeletes < 0) return 'unknown';
+  return space.state === 'idle' && completion === 100 && needItems === 0 && needDeletes === 0 ? 'complete' : 'pending';
+}
+
+export function syncCheck(space: Space, target: string, devices: Device[] | null | undefined, observedAt: string | undefined,
+  conflicts: { count: number; partial: boolean } | undefined): Status & { reason: string } {
+  const peer = space.peers?.find(item => item.deviceId === target);
+  const device = devices?.find(item => item.id === target);
+  const unknown = (reason: string): Status & { reason: string } => ({ label: '证据不足', tone: 'neutral', reason });
+  const waiting = (reason: string): Status & { reason: string } => ({ label: '仍在等待', tone: 'warning', reason });
+  if (!peer) return unknown('目标设备已不在此空间的分享列表中。');
+  if (space.issue || space.state === 'error') return { label: '空间异常', tone: 'error', reason: space.issue || '请检查空间目录和引擎状态。' };
+  if (space.paused) return waiting('本机空间已暂停，请恢复后再检测。');
+  if (device?.paused) return waiting('已暂停与目标设备同步，请在设备管理中恢复。');
+  if (device?.connected !== true) return unknown(device?.connected === false
+    ? '目标设备未建立同步连接，请检查设备状态和所选通道。' : '暂时无法读取目标设备的连接状态。');
+  const progress = peerProgress(space, peer, device, observedAt);
+  if (progress === 'invited') return waiting('请在目标设备接受此空间的分享。');
+  if (progress === 'paused') return waiting('目标设备已暂停此空间。');
+  if (!space.state || space.state === 'unknown') return unknown('本机空间状态尚未读到。');
+  if (progress === 'unknown') return unknown('缺少本轮有效进度，请重新检测。');
+  if (space.state !== 'idle') return waiting('本机空间仍在处理变更，完成后将自动更新。');
+  if (progress === 'pending') return waiting('目标设备尚未追平，请查看待同步项和待删除项。');
+  if (conflicts?.count) return waiting('本机发现近期冲突副本，请先核对。');
+  if (!conflicts || conflicts.partial) return unknown('近期冲突记录未完整读取。');
+  return { label: '对端索引已追平', tone: 'good', reason: space.type === 'receiveonly'
+    ? '本机仅接收，本地修改不会发送到目标设备。' : '本次观测没有待同步或待删除项。' };
+}

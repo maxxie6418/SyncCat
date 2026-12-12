@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -15,25 +16,54 @@ import (
 
 // CertificateMatchesDevice compares the certificate fingerprint used by Syncthing.
 func CertificateMatchesDevice(certificate []byte, device string) bool {
+	return DeviceFingerprint(certificate).Matches(device)
+}
+
+type Fingerprint string
+
+// DeviceFingerprint hashes a presented certificate once even when several
+// paired devices could be eligible for an initial association.
+func DeviceFingerprint(certificate []byte) Fingerprint {
+	fingerprint := sha256.Sum256(certificate)
+	return Fingerprint(base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(fingerprint[:]))
+}
+
+func (f Fingerprint) Matches(device string) bool {
 	canonical, err := normalizeDeviceID(device)
 	if err != nil {
 		return false
 	}
 	id := strings.ReplaceAll(canonical, "-", "")
-	fingerprint := sha256.Sum256(certificate)
-	encoded := base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(fingerprint[:])
-	return id[0:13]+id[14:27]+id[28:41]+id[42:55] == encoded
+	return id[0:13]+id[14:27]+id[28:41]+id[42:55] == string(f)
 }
 
 func (m *Manager) InviteIdentity(ctx context.Context) (string, tls.Certificate, error) {
 	if state, _ := m.status(ctx); state != "ready" {
 		return "", tls.Certificate{}, errUnavailable
 	}
-	pair, err := tls.LoadX509KeyPair(filepath.Join(m.home, "cert.pem"), filepath.Join(m.home, "key.pem"))
-	if err != nil || len(pair.Certificate) != 1 || !CertificateMatchesDevice(pair.Certificate[0], m.device) {
-		return "", tls.Certificate{}, errors.New("无法核验本机同步设备证书。")
+	pair, err := m.IdentityCertificate()
+	if err != nil {
+		return "", tls.Certificate{}, err
 	}
 	return m.device, pair, nil
+}
+
+// IdentityCertificate requires a successful Health or status check under the
+// same manager gate. Cached results are valid only for this engine generation.
+func (m *Manager) IdentityCertificate() (tls.Certificate, error) {
+	if !m.verified || m.cmd == nil {
+		return tls.Certificate{}, errUnavailable
+	}
+	select {
+	case <-m.done:
+		return tls.Certificate{}, errUnavailable
+	default:
+	}
+	pair, err := tls.LoadX509KeyPair(filepath.Join(m.home, "cert.pem"), filepath.Join(m.home, "key.pem"))
+	if err != nil || len(pair.Certificate) != 1 || !CertificateMatchesDevice(pair.Certificate[0], m.device) {
+		return tls.Certificate{}, errors.New("无法核验本机同步设备证书。")
+	}
+	return pair, nil
 }
 
 func (m *Manager) InviteSpace(ctx context.Context, id string) (Space, uint16, error) {
@@ -123,6 +153,29 @@ func (m *Manager) AuthorizeLinkInvite(ctx context.Context, folder, device, mode 
 		return false, err
 	}
 	return added, nil
+}
+
+// LinkShareActive only checks the original grant. A binding retry must never
+// add back a device or folder membership that the user has removed.
+func (m *Manager) LinkShareActive(ctx context.Context, folder, device, mode string) (bool, error) {
+	space, err := m.find(ctx, folder)
+	if errors.Is(err, errSpaceAbsent) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !supportedMode(space.Mode) || space.MarkerName == pendingMarker || mode == modeTwoWay && space.Mode != modeTwoWay {
+		return false, nil
+	}
+	if !slices.Contains(space.Members, folderMember{DeviceID: device}) {
+		return false, nil
+	}
+	_, err = m.deviceConfig(ctx, device)
+	if errors.Is(err, errDeviceAbsent) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 func (m *Manager) CheckLinkDestination(ctx context.Context, req Request) (string, error) {

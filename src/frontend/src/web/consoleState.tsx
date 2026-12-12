@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { Modal } from '../Modal';
 import { api } from './requests';
@@ -42,13 +42,24 @@ export function useResourceQuery<T>(read: ((signal: AbortSignal) => Promise<T>) 
   return { value: result?.read === read ? result.value : undefined, error: result?.read === read ? result.error : undefined, refresh };
 }
 
-export function verifyAdministrator(password: FormDataEntryValue | null) {
-  return api<{ verifiedUntil: number }>(consoleURL('verify'), { password });
+// Navigation, a lost workspace or a session change can dismiss any privileged
+// form while password verification is pending. Never resume its write afterwards.
+export function useAdministratorVerification() {
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  return async (password: FormDataEntryValue | null) => {
+    await api(consoleURL('verify'), { password });
+    return mounted.current;
+  };
 }
 
 export function VerifyDialog({ title, children, run, close, verify = true }: { title: string; children?: ReactNode; run: () => Promise<void>; close: () => void; verify?: boolean }) {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState('');
+  const verifyAdministrator = useAdministratorVerification();
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy) return;
@@ -56,7 +67,7 @@ export function VerifyDialog({ title, children, run, close, verify = true }: { t
     setBusy(true);
     setProblem('');
     try {
-      if (verify) await verifyAdministrator(password);
+      if (verify && !await verifyAdministrator(password)) return;
       await run();
       close();
     } catch (reason) {

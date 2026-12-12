@@ -21,10 +21,12 @@ type nodeScope struct {
 }
 
 type binding struct {
-	Scope nodeScope `json:"scope"`
-	Node  string    `json:"node"`
-	Name  string    `json:"name"`
-	Route *route    `json:"route,omitempty"`
+	Scope         nodeScope `json:"scope"`
+	Node          string    `json:"node"`
+	Name          string    `json:"name"`
+	Auto          bool      `json:"auto,omitempty"`
+	InvitePending bool      `json:"invitePending,omitempty"`
+	Route         *route    `json:"route,omitempty"`
 }
 
 // route journals the last native configuration and the listener configured in Syncthing.
@@ -45,29 +47,42 @@ type Peer struct {
 }
 
 type DeviceNetwork struct {
-	Authorized bool   `json:"authorized"`
-	Node       string `json:"node,omitempty"`
-	Name       string `json:"name,omitempty"`
-	Bound      bool   `json:"bound"`
-	Route      string `json:"route"`
-	Peers      []Peer `json:"peers"`
+	TailnetAutoBound   bool   `json:"tailnetAutoBound,omitempty"`
+	TailnetAutoBlocked bool   `json:"tailnetAutoBlocked,omitempty"`
+	Authorized         bool   `json:"authorized"`
+	Node               string `json:"node,omitempty"`
+	Name               string `json:"name,omitempty"`
+	Bound              bool   `json:"bound"`
+	Route              string `json:"route"`
+	Peers              []Peer `json:"peers"`
 }
 
 type PeerPresence struct {
-	Bound  bool
-	Online *bool
-	Probe  string
+	AutoBound   bool
+	AutoBlocked bool
+	Bound       bool
+	Online      *bool
+	Probe       string
 }
 
-// DevicePresence reads explicitly bound peers. True entries are eligible for a
+// Keep an interrupted removal available for cleanup, but never present it
+// to a bridge or observer as an active binding.
+func (m *Manager) activeBinding(device string) (binding, bool) {
+	entry, found := m.bindings[device]
+	return entry, found && !m.autoBlocked[device]
+}
+
+// DevicePresence reads bound peers. True entries are eligible for a
 // pending reachability probe. A missing Online value means presence is unknown.
 func (m *Manager) DevicePresence(ctx context.Context, devices map[string]bool) map[string]PeerPresence {
 	result := make(map[string]PeerPresence)
 	bound := make(map[string]binding)
 	for device := range devices {
-		if entry, found := m.bindings[device]; found {
-			result[device] = PeerPresence{Bound: true}
+		if entry, found := m.activeBinding(device); found {
+			result[device] = PeerPresence{Bound: true, AutoBound: entry.Auto}
 			bound[device] = entry
+		} else if m.autoBlocked[device] {
+			result[device] = PeerPresence{AutoBlocked: true}
 		}
 	}
 	if len(bound) == 0 || m.bindingError != nil || m.client == nil {
@@ -97,7 +112,7 @@ func (m *Manager) DevicePresence(ctx context.Context, devices map[string]bool) m
 			continue
 		}
 		online := peer.Online
-		result[device] = PeerPresence{Bound: true, Online: &online}
+		result[device] = PeerPresence{Bound: true, AutoBound: entry.Auto, Online: &online}
 		if devices[device] {
 			targets[device] = presenceTarget{scope: scope, node: entry.Node, address: peer.TailscaleIPs[0]}
 		}
@@ -200,10 +215,15 @@ func (m *Manager) SelectedRoute(device string) string {
 	if m.bindingError != nil {
 		return ""
 	}
-	if entry, found := m.bindings[device]; found && entry.Route != nil && !entry.Route.Restore {
+	if entry, found := m.activeBinding(device); found && entry.Route != nil && !entry.Route.Restore {
 		return "tailnet"
 	}
 	return "native"
+}
+
+// A native restore can still be pending even after SelectedRoute says native.
+func (m *Manager) CanEditNativeAddress(device string) bool {
+	return m.bindingError == nil && m.bindings[device].Route == nil
 }
 
 func (m *Manager) DeviceNetwork(ctx context.Context, device string) (DeviceNetwork, error) {
@@ -216,9 +236,12 @@ func (m *Manager) DeviceNetwork(ctx context.Context, device string) (DeviceNetwo
 	}
 	current, authorized := scopeOf(snapshot)
 	result := DeviceNetwork{Authorized: authorized, Route: m.SelectedRoute(device), Peers: []Peer{}}
-	if entry, found := m.bindings[device]; found {
+	if entry, found := m.activeBinding(device); found {
 		result.Node, result.Name = entry.Node, entry.Name
 		result.Bound = authorized && entry.Scope == current
+		result.TailnetAutoBound = entry.Auto
+	} else {
+		result.TailnetAutoBlocked = m.autoBlocked[device]
 	}
 	if authorized {
 		for _, peer := range snapshot.Peer {
@@ -238,10 +261,6 @@ func (m *Manager) DeviceNetwork(ctx context.Context, device string) (DeviceNetwo
 }
 
 func (m *Manager) Bind(ctx context.Context, device, node string) error {
-	previous := m.bindings[device]
-	if previous.Route != nil {
-		return errors.New("请先将该设备切回原生通道，再修改绑定。")
-	}
 	snapshot, err := m.peerStatus(ctx)
 	if err != nil {
 		return err
@@ -250,32 +269,50 @@ func (m *Manager) Bind(ctx context.Context, device, node string) error {
 	if !ready {
 		return errors.New("请先完成本机 Tailnet 授权。")
 	}
-	peer := knownPeer(snapshot, node)
-	if node == "" || node == scope.Self || peer == nil {
+	return m.bindPeer(device, scope, knownPeer(snapshot, node), false)
+}
+
+// Use the same snapshot that resolved the node or invitation address.
+func (m *Manager) bindPeer(device string, scope nodeScope, peer *ipnstate.PeerStatus, invited bool) error {
+	previous := m.bindings[device]
+	if previous.Route != nil {
+		return errors.New("请先将该设备切回原生通道，再修改绑定。")
+	}
+	if peer == nil || peer.ID == "" || string(peer.ID) == scope.Self {
 		return errors.New("请选择当前 Tailnet 中可见的对端节点。")
 	}
+	node := string(peer.ID)
 	for id, entry := range m.bindings {
 		if id != device && entry.Scope == scope && entry.Node == node {
 			return errors.New("该 Tailnet 节点已绑定其他设备。")
 		}
 	}
-	if err := m.saveBinding(device, &binding{Scope: scope, Node: node, Name: peerName(peer)}); err != nil {
+	entry := binding{Scope: scope, Node: node, Name: peerName(peer), Auto: invited, InvitePending: invited}
+	if err := m.saveBinding(device, &entry); err != nil {
 		return err
 	}
 	if previous.Scope != scope || previous.Node != node {
 		m.closeDeviceBridge(device)
 	}
-	return nil
+	return m.setIdentityBlocked(device, false)
 }
 
 func (m *Manager) Forget(device string) error {
+	if err := m.forgetBinding(device); err != nil {
+		return err
+	}
+	return m.setIdentityBlocked(device, false)
+}
+
+func (m *Manager) forgetBinding(device string) error {
 	if _, found := m.bindings[device]; !found {
 		return m.bindingError
 	}
+	// Even if persisting the removal fails, revoke any live bridge session.
+	m.closeDeviceBridge(device)
 	if err := m.saveBinding(device, nil); err != nil {
 		return err
 	}
-	m.closeDeviceBridge(device)
 	if len(m.bindings) == 0 {
 		m.closeInbound()
 	}

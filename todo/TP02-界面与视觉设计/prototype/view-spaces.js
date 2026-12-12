@@ -153,7 +153,7 @@
     return `<label class="preview-field"><span>同步模式</span><select name="mode"><option value="sendreceive">双向同步</option>${joining ? '<option value="receiveonly">固定只读接收</option>' : ''}</select></label>`;
   }
 
-  function renderSpacesPage(containerId, { activityPreview, openBrowser, openActivity, openConflict, onInvitationChange } = {}) {
+  function renderSpacesPage(containerId, { activityPreview, openBrowser, openActivity, openConflict, openDevice, onInvitationChange } = {}) {
     const host = document.getElementById(containerId);
     if (!host) return { setPlatform() {}, openCreate() {}, getInvitationNotice: () => null, focusIncomingInvitation() {} };
 
@@ -167,6 +167,9 @@
     let searchQuery = '';
     let invitationPending = true;
     const pairedDevices = [...PAIRED_DEVICES];
+    const peerKey = name => platform === 'web' && name === 'HomeLab-Hub' ? 'Office-PC-A' : name;
+    let displayName = key => key;
+    const peerName = name => displayName(peerKey(name));
     const stoppedShares = new Map();
     const resolvedConflicts = { pc: new Set(), web: new Set() };
     const pendingConflict = record => record.type === 'conflict' && !resolvedConflicts[platform].has(record);
@@ -219,7 +222,7 @@
         size: 's',
         bodyHtml: `<p class="preview-note">同步空间 · ${ui.esc(space.name)}</p>` + (available.length
           ? `<label class="preview-field"><span>已配对设备</span><select name="peer">
-              ${available.map(name => `<option>${ui.esc(name)}</option>`).join('')}
+              ${available.map(name => `<option value="${ui.esc(name)}">${ui.esc(peerName(name))}</option>`).join('')}
             </select></label>`
           : '<p class="preview-note">已配对设备都已加入该空间或已收到邀请。</p>')
       };
@@ -232,33 +235,60 @@
 
     function openLinkSettings() {
       const space = getActiveSpace();
+      let view = 'edit';
       const dialog = ui.previewAction({
         title: '空间邀请链接', size: 'm', actionLabel: '生成并复制',
-        bodyHtml: `<p class="preview-note">${ui.esc(space.name)} · 15 分钟内可供一台设备加入</p>
+        bodyHtml: `<p class="preview-note">${ui.esc(space.name)} · 15 分钟内可供一台设备加入。重新生成将替换未使用的旧链接。</p>
+          <div data-link-edit>
           <label class="preview-field"><span>同步模式</span><select name="mode"><option value="sendreceive">双向同步</option><option value="receiveonly">接收端仅接收</option></select></label>
           <label class="preview-field"><span>邀请口令（可选）</span><input type="password" name="password" inputmode="numeric" pattern="[0-9]{4,12}" maxlength="12" placeholder="4 至 12 位数字" /></label>
-          <label class="preview-field"><span>接收方 Docker 管理地址（可选）</span><input type="url" name="receiveAt" /></label>
+          <label class="preview-field"><span>接收方 Docker 管理地址（可选）</span><input type="url" name="receiveAt" /></label></div>
           <p class="kpi-sub" role="status" data-link-status></p>
-          <label class="preview-field"><span>已生成的示例链接</span><input name="issued" readonly value="${ui.esc(linkInvites.get(space.id)?.active ? linkInvites.get(space.id).url : '')}" /></label>`
+          <div data-link-result hidden><label class="preview-field"><span>已生成的示例链接</span><input name="issued" readonly /></label></div>`
       }, form => {
-        const url = 'https://synccat.example/join?invite=' + encodeURIComponent(`preview-${space.id}-${++linkIssueCount}`);
-        linkInvites.set(space.id, { url, name: space.name, mode: form.elements.mode.value, password: form.elements.password.value, active: true });
-        form.elements.issued.value = url;
-        form.querySelector('[data-link-status]').textContent = '已生成示例邀请。';
-        ui.copyRawText(url, '已复制示例邀请链接');
+        if (view === 'revoke') {
+          linkInvites.delete(space.id);
+          form.elements.issued.value = '';
+          form.elements.password.value = '';
+          show('edit', '此空间已无未使用的邀请链接。');
+          return false;
+        }
+        if (view === 'edit') {
+          const address = form.elements.receiveAt.value.trim();
+          const target = address ? new URL(address) : null;
+          if (target && (target.protocol !== 'https:' && !(target.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(target.hostname))
+            || target.pathname !== '/' || target.username || target.password || target.search || target.hash)) {
+            show('edit', '请填写接收方 Docker 管理端的源地址。');
+            return false;
+          }
+          const url = (target ? target.origin + '/#join=' : 'synccat://join/') + encodeURIComponent(`preview-${space.id}-${++linkIssueCount}`);
+          const mode = form.elements.mode.value, password = form.elements.password.value;
+          linkInvites.set(space.id, { url, name: space.name, mode, password, active: true });
+          form.elements.issued.value = url;
+          form.elements.password.value = '';
+          show('result', (mode === 'receiveonly' ? '接收端仅接收' : '双向同步') + (password ? ' · 已设口令' : ' · 无口令'));
+        }
+        ui.copyRawText(form.elements.issued.value, '已复制示例邀请链接');
         return false;
       });
       const footer = dialog.querySelector('footer');
+      const primary = footer.querySelector('.btn-primary');
       const revoke = Object.assign(document.createElement('button'), { type: 'button', className: 'btn', textContent: '撤销未使用链接' });
-      footer.insertBefore(revoke, footer.lastElementChild);
-      revoke.addEventListener('click', () => {
-        const entry = linkInvites.get(space.id);
-        const active = entry?.active;
-        if (entry) entry.active = false;
-        const form = dialog.querySelector('form');
-        form.elements.issued.value = '';
-        form.querySelector('[data-link-status]').textContent = active ? '已撤销未使用链接。' : '暂无未使用链接。';
-      });
+      const reset = Object.assign(document.createElement('button'), { type: 'button', className: 'btn', textContent: '重新设置', hidden: true });
+      primary.before(revoke, reset);
+      revoke.addEventListener('click', () => show('revoke', '撤销未使用链接？已加入的设备不受影响。'));
+      reset.addEventListener('click', () => show('edit', ''));
+      function show(next, status) {
+        view = next;
+        const edit = dialog.querySelector('[data-link-edit]');
+        edit.hidden = next !== 'edit';
+        edit.querySelectorAll('input,select').forEach(input => { input.disabled = edit.hidden; });
+        dialog.querySelector('[data-link-result]').hidden = next !== 'result';
+        dialog.querySelector('[data-link-status]').textContent = status;
+        revoke.hidden = next === 'revoke';
+        reset.hidden = next !== 'result';
+        primary.textContent = { edit: '生成并复制', revoke: '确认撤销', result: '再次复制' }[next];
+      }
     }
 
     function openJoinLink() {
@@ -310,7 +340,7 @@
         title: '拒绝空间分享',
         actionLabel: '确认拒绝',
         size: 's',
-        bodyHtml: description + '<p class="preview-note">拒绝后，此空间不会加入本机。</p>'
+        bodyHtml: description + '<p class="preview-note">本机会持续忽略该设备对同一空间的邀请。仅想稍后处理，请取消。</p>'
       }, form => {
         if (accept && form.elements.directoryState.value !== 'empty') {
           form.querySelector('[data-directory-error]').textContent = '此目录已有文件，请改选新建或空目录。';
@@ -328,31 +358,33 @@
       const title = peer.share === '邀请已发出' ? '撤回邀请' : '停止分享';
       ui.previewAction({
         title, size: 's', actionLabel: title,
-        bodyHtml: `<p>${ui.esc(space.name)} · ${ui.esc(name)}</p><p>双方已有的文件及其他设备的共享关系继续保留。</p>`
+        bodyHtml: `<p>${ui.esc(space.name)} · ${ui.esc(peerName(name))}</p><p>双方已有的文件及其他设备的共享关系继续保留。</p>`
       }, () => {
         space.peers.splice(space.peers.indexOf(peer), 1);
-        stoppedShares.set(space.id, `${title}完成 · ${name}`);
+        stoppedShares.set(space.id, `${title}完成 · ${peerName(name)}`);
         refreshDetailOnly();
       });
     }
 
     function openVerification() {
       const space = getActiveSpace();
-      const dialog = ui.previewDialog({ title: '切换设备前核验', size: 'm',
-        bodyHtml: `<p><strong>${ui.esc(space.name)}</strong> · 核验整个空间</p>
-          <label class="preview-field"><span>目标设备</span><select data-verify-target>${pairedDevices.map(name => `<option>${ui.esc(name)}</option>`).join('')}</select></label>
-          <div data-verify-result role="status"></div>` });
+      const dialog = ui.previewDialog({ title: '同步检测', size: 'm',
+        bodyHtml: `<p><strong>${ui.esc(space.name)}</strong> · 切换设备前核验整个空间</p>
+          <label class="preview-field"><span>目标设备</span><select data-verify-target>${space.peers.map(({ name }) => `<option value="${ui.esc(name)}">${ui.esc(peerName(name))}</option>`).join('')}</select></label>
+          <div data-verify-result role="status"></div>
+          <p class="preview-note">样例仅展示对端索引及近期可见冲突，单个文件是否落盘仍需另行核对。</p>` });
       const target = dialog.querySelector('[data-verify-target]');
       const update = () => {
         const peer = space.peers.find(item => item.name === target.value);
         const stale = !peer || peer.link === '离线' || peer.link === '未连接' || peer.pct == null;
         const conflicts = space.history.some(pendingConflict);
-        const state = stale ? ['证据不足', 'gray', '目标离线或缺少可确认的观测，连通后可重试。']
+        const state = peer?.share === '邀请已发出' ? ['仍在等待', 'amber', '请在目标设备上接受分享。']
+          : stale ? ['证据不足', 'gray', '目标离线或缺少可确认的观测，连通后可重试。']
           : conflicts || spPending(peer) ? ['仍在等待', 'amber', '当前仍有同步项或冲突需要处理。']
-            : ['可接续', 'green', '该目标的空间进度已完成，当前没有待处理冲突。'];
+            : ['对端索引已追平', 'green', '本次观测没有待同步或待删除项。'];
         dialog.querySelector('[data-verify-result]').innerHTML = `<div class="card">${ui.statusBadge(state[0], state[1])}<span>${state[2]}</span>${peer?.last ? `<span class="kpi-sub">最近观测 · ${ui.esc(peer.last)}</span>` : ''}</div>`;
       };
-      const spPending = peer => peer.pct < 100 || space.paused;
+      const spPending = peer => peer.pct < 100 || space.paused || space.progress < 100;
       target.addEventListener('change', update);
       update();
     }
@@ -458,15 +490,20 @@
           </div>`
       });
 
-      const visiblePeers = sp.peers.filter(peer => platform !== 'web' || !peer.share);
-      const peersRowsHtml = visiblePeers.map(p => `
+      function progressLabel(peer) {
+        if (peer.link === '离线' || peer.link === '未连接') return '待核对';
+        if (peer.pct == null) return '等待接受';
+        if (sp.paused) return '已暂停';
+        return peer.pct === 100 && sp.progress === 100 ? '已追平' : '同步中';
+      }
+      const peersRowsHtml = sp.peers.map(p => `
         <tr>
           <td>
-            <strong>${ui.esc(p.name)}</strong>
-            ${p.tag ? ` <span class="badge badge-gray" style="font-size:10px;padding:1px 6px;">${ui.esc(p.tag)}</span>` : ''}
+            <button type="button" class="btn btn-sm" data-share-peer="${ui.esc(peerKey(p.name))}">${ui.esc(peerName(p.name))}</button>
+            ${p.tag && peerKey(p.name) === p.name ? ` <span class="badge badge-gray" style="font-size:10px;padding:1px 6px;">${ui.esc(p.tag)}</span>` : ''}
           </td>
-          ${platform === 'pc' ? `<td>${ui.statusBadge(p.share || '已接受', p.share === '邀请已发出' ? 'amber' : 'green')}
-            <button type="button" class="btn btn-sm" data-stop-share="${ui.esc(p.name)}">${p.share === '邀请已发出' ? '撤回邀请' : '停止分享'}</button></td>` : ''}
+          <td>${ui.statusBadge(p.share || '已共享', p.share === '邀请已发出' ? 'amber' : 'green')}
+            <button type="button" class="btn btn-sm" data-stop-share="${ui.esc(p.name)}">${p.share === '邀请已发出' ? '撤回邀请' : '停止分享'}</button></td>
           <td>
             <span style="display:inline-flex;align-items:center;gap:6px;">
               <span class="legend-dot" style="background:${p.linkColor};margin:0;"></span>
@@ -475,9 +512,9 @@
           </td>
           <td style="min-width:130px;">
             <div style="display:flex;align-items:center;gap:7px;">
-              ${p.pct == null ? '' : `<div style="flex:1;" title="${p.pct}%">${ui.progressBar(p.pct, p.pct === 100)}</div>
+              ${p.pct == null ? '' : `<div style="flex:1;" title="${p.pct}%">${ui.progressBar(p.pct, progressLabel(p) === '已追平')}</div>
                 ${platform === 'pc' ? `<span class="kpi-sub mono">${p.pct}%</span>` : ''}`}
-              <span class="kpi-sub mono" style="${platform === 'web' ? 'width:68px;' : ''}text-align:right;">${ui.esc(p.pct === 100 ? '已追平' : p.link === '离线' ? '待核对' : p.pct == null ? '等待接受' : '同步中')}</span>
+              <span class="kpi-sub mono" style="text-align:right;">${progressLabel(p)}</span>
             </div>
           </td>
           <td class="kpi-sub mono">${p.link === '离线' || p.link === '未连接' ? '最近观测 · ' : ''}${ui.esc(p.last)}</td>
@@ -497,7 +534,7 @@
             <td class="kpi-sub mono" style="white-space:nowrap;">${ui.esc(h.at.slice(5, 16).replace('T', ' '))}</td>
             <td>${ui.esc(types[historyType(h)])}</td>
             <td style="max-width:240px;overflow-wrap:anywhere;"><button type="button" class="btn btn-sm" data-space-event="${ui.esc(h.path)}" data-type="${historyType(h)}">${ui.esc(h.path)}</button></td>
-            <td class="kpi-sub">${ui.esc(h.device || '未知')}</td>
+            <td class="kpi-sub">${ui.esc(h.device ? displayName(h.device) : '未知')}</td>
             <td class="kpi-sub">${conflict ? `<button type="button" class="btn btn-sm" data-space-conflict="${ui.esc(h.path)}">查看冲突</button>` : ui.esc(h.summary || '已记录')}</td>
           </tr>`;
         }).join('')
@@ -506,13 +543,13 @@
       const syncInfoCardHtml = ui.panelCard({
         title: '同步信息',
         tip: '查看共享此空间的设备连接状态与已观测的文件活动记录。同目录的短时批量变动会合并显示。',
-        rightHtml: `<div class="header-actions">${platform === 'pc' ? '<button type="button" class="btn btn-sm" id="btnSpaceVerify">切换前核验</button>' : ''}
+        rightHtml: `<div class="header-actions">${sp.peers.length ? '<button type="button" class="btn btn-sm" id="btnSpaceVerify">同步检测</button>' : ''}
           <button type="button" class="btn btn-sm" id="btnSpaceInvite">邀请设备</button>
-          <button type="button" class="btn btn-sm" id="btnSpaceLink">链接设置</button></div>`,
+          <button type="button" class="btn btn-sm" id="btnSpaceLink">邀请链接</button></div>`,
         bodyHtml: `
           <div class="tbl-scroll">
             <table>
-              <thead><tr><th>关联设备</th>${platform === 'pc' ? '<th>分享状态</th>' : ''}<th>连接方式</th><th>对端进度</th><th>最近观测</th></tr></thead>
+              <thead><tr><th>关联设备</th><th>分享状态</th><th>连接方式</th><th>对端进度</th><th>最近观测</th></tr></thead>
               <tbody>${peersRowsHtml}</tbody>
             </table>
           </div>
@@ -657,6 +694,9 @@
       detailEl.querySelector('#btnSpaceLink')?.addEventListener('click', openLinkSettings);
       detailEl.querySelector('#btnSpaceBrowse')?.addEventListener('click', () => openBrowser?.(getActiveSpace().name));
       detailEl.querySelector('#btnSpaceVerify')?.addEventListener('click', openVerification);
+      detailEl.querySelectorAll('[data-share-peer]').forEach(button => {
+        button.addEventListener('click', () => openDevice?.(button.dataset.sharePeer));
+      });
       detailEl.querySelector('[data-space-activity]')?.addEventListener('click', () => openActivity?.(getActiveSpace().name, '', historyFilter === 'all' ? '' : historyFilter));
       detailEl.querySelectorAll('[data-stop-share]').forEach(button => {
         button.addEventListener('click', () => stopSharing(getActiveSpace(), button.dataset.stopShare));
@@ -788,6 +828,12 @@
 
     return {
       openCreate, openVerify: openVerification,
+      setDeviceNames(resolve) { displayName = resolve; refreshListAndDetail(); },
+      sharedSpaces: key => SPACES_DATA.filter(space => space.peers.some(peer => peerKey(peer.name) === key)),
+      openById(id) {
+        host.querySelector('#spaceSearchInput').value = searchQuery = '';
+        selectSpace(id);
+      },
       addPairedDevice(name) { if (!pairedDevices.includes(name)) pairedDevices.push(name); },
       getNames: () => SPACES_DATA.map(space => space.name),
       markConflictResolved(file) {

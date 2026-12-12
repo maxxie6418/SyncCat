@@ -28,6 +28,7 @@
   .home-lab .setting-select { min-width: 0; max-width: 100%; }
   .home-lab :is(.btn, .segmented > button, .tab-list > button, .setting-select, .app-modal-field :is(input, select)) { min-height: 44px; }
   .home-lab :is(.icon-btn, .spaces-view .sp-square) { min-width: 44px; min-height: 44px; }
+  .home-lab .spaces-view :is(.sp-search input, .sp-master-top .text-btn) { min-height: 44px; }
   .home-lab :is(input:not([type='checkbox']), select, textarea) { font-size: 16px; }
   .home-lab .tabs-bar { flex-wrap: wrap; }
   .home-lab :is(.tab-list, .settings-tabs .tab-list) { gap: 12px; }
@@ -45,7 +46,6 @@
   .home-lab .signin-table :is(th, td) { padding-inline: 4px; }
   .home-lab .signin-table th:first-child { width: 34%; }
   .home-lab .signin-table .badge { padding-inline: 4px; white-space: normal; }
-  .home-lab .spaces-view .sp-master { max-height: min(300px, 40dvh); }
 }
 
 .web-gate { width: min(100% - 32px, 416px); margin: clamp(28px, 14vh, 145px) auto 36px; font-size: 14px; line-height: 1.5; }

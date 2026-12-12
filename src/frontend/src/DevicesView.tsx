@@ -1,13 +1,14 @@
-import { useEffect, useRef, useState } from 'react';
-import type { FormEvent } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import type { FormEvent, ReactNode } from 'react';
 import { Modal } from './Modal';
 import { DeviceExitView } from './DeviceExitView';
 import { DeviceNetworkDialog } from './DeviceNetworkDialog';
 import { resourceRates } from './EngineActivity';
 import type { useTrafficHistory } from './EngineActivity';
-import { deviceSyncStatus, deviceStatus, engineStatus, engineUptime, formatBytes, nativePathLabel, tailnetPresenceStatus } from './model';
+import { deviceEvidence, deviceSyncStatus, displayTime, engineStatus, engineUptime, formatBytes, tailnetPresenceStatus } from './model';
 import type { Device, ExitCheck, PendingDevice, ResourceHour } from './model';
-import { PeerConfirm } from './PeerConfirm';
+import { PeerConfirm, useInvalidation } from './PeerConfirm';
+import { shareStatus } from './spaceProgress';
 import { TailnetCard } from './TailnetCard';
 import { Badge, Blank, Card, Icon, Tip } from './ui';
 import type { Workspace } from './useWorkspace';
@@ -16,10 +17,12 @@ import './devices.css';
 
 function TailnetPresenceBadge({ device }: { device: Device }) {
   const status = tailnetPresenceStatus(device);
-  if (!status) return null;
+  if (device.tailnetAutoBlocked) return <small>Tailnet 已手动解绑</small>;
+  if (!status) return device.tailnetBound === false ? <small>Tailnet 未绑定</small> : null;
   const probe = device.tailnetProbe;
   return <>
     <Badge status={status} />
+    {device.tailnetAutoBound && <small>Tailnet 已自动关联</small>}
     {probe === 'checking' ? <span role="status">Tailnet 探查中</span> : null}
     {probe === 'unconfirmed' ? <span>Tailnet 探查未确认可达</span> : null}
   </>;
@@ -60,22 +63,31 @@ function ResourceTrends({ ws }: { ws: Workspace }) {
   </Card>;
 }
 
-function DeviceSummary({ ws, samples }: { ws: Workspace; samples: ReturnType<typeof useTrafficHistory> }) {
+function DeviceSummary({ ws, samples, rename }: { ws: Workspace; samples: ReturnType<typeof useTrafficHistory>; rename: ReactNode }) {
   const { snapshot } = ws;
+  const name = snapshot?.deviceName;
   const memory = snapshot?.engineState === 'ready' ? snapshot.engineMemoryBytes : undefined;
   const usage = resourceRates(snapshot, samples);
   const rate = (value?: number) => value == null ? '未知' : formatBytes(value) + '/s';
   return <section className="card device-summary" aria-label="当前设备与资源用量">
     <div className="device-identity">
       <span className="folder-mark"><Icon name="monitor" /></span>
-      <div><div className="device-summary-caption"><small>当前设备</small><Badge status={engineStatus(snapshot, ws.readError, ws.connected)} /></div>
-        <h2>{snapshot?.deviceName || '本机设备'}</h2><small>{ws.web ? 'HomeLab 服务节点' : ws.desktopConnected ? '桌面节点' : '网页预览'}</small>
+      <div>
+        <div className="device-local-name">
+          <h2>{name ? <button type="button" title="复制设备名称" className="device-copy-name"
+            onClick={() => void ws.copyValue(name, '设备名称')}>{name}</button> : '本机设备'}</h2>
+          {rename}
+        </div>
+        <div className="device-summary-caption">
+          <small>{ws.web ? 'HomeLab 服务节点' : ws.desktopConnected ? '桌面节点' : '网页预览'} · 同步引擎</small>
+          <Badge status={engineStatus(snapshot, ws.readError, ws.connected)} />
+        </div>
       </div>
     </div>
     <dl className="device-metrics">
       <div><dt>CPU</dt><dd className="mono">{usage.cpu == null ? '未知' : usage.cpu.toFixed(1) + '%'}</dd></div>
       <div><dt>引擎内存</dt><dd className="mono">{memory == null ? '—' : formatBytes(memory)}</dd></div>
-      <div><dt>{ws.web ? '磁盘 I/O' : '进程 I/O'}</dt><dd className="mono">读 {rate(usage.read)} · 写 {rate(usage.write)}</dd></div>
+      <div><dt>{ws.web ? '磁盘 I/O' : '进程 I/O'}</dt><dd className="mono device-io"><span>读 {rate(usage.read)}</span><span>写 {rate(usage.write)}</span></dd></div>
     </dl>
   </section>;
 }
@@ -83,12 +95,11 @@ function DeviceSummary({ ws, samples }: { ws: Workspace; samples: ReturnType<typ
 function LocalDeviceId({ id, copy }: { id: string; copy: () => Promise<boolean> }) {
   const [showFull, setShowFull] = useState(false);
   const dismiss = () => setShowFull(false);
-  const shortId = id.length > 7 ? `${id.slice(0, 7)}…` : id;
 
   return <>
     <span className="device-id-actions">
       <button type="button" className="sp-copy mono" aria-label="复制本机设备 ID" title="复制完整设备 ID"
-        onClick={() => void copy()}>{shortId}</button>
+        onClick={() => void copy()}>{id}</button>
       <button type="button" className="text-btn" aria-haspopup="dialog" onClick={() => setShowFull(true)}>查看完整 ID</button>
     </span>
     {showFull ? <Modal title="本机设备 ID" busy={false} onCancel={dismiss} onSubmit={async event => {
@@ -103,23 +114,50 @@ function LocalDeviceId({ id, copy }: { id: string; copy: () => Promise<boolean> 
   </>;
 }
 
-function DeviceForm({ ws, initial, pairingOpen, dismiss, onAdded }: {
-  ws: Workspace; initial: PendingDevice | null; pairingOpen: boolean; dismiss: () => void; onAdded: () => void;
+function PairingIdentity({ ws }: { ws: Workspace }) {
+  const [copied, setCopied] = useState<boolean>();
+  const id = ws.snapshot?.deviceId;
+  useEffect(() => {
+    if (copied === undefined) return;
+    const timer = window.setTimeout(() => setCopied(undefined), 3600);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
+  return <div className="pairing-identity">
+    <div>
+      <button className="btn" type="button" disabled={!id} onClick={async () => setCopied(await ws.copyDeviceId())}>
+        复制本机设备 ID
+      </button>
+      <small role="status">{copied === undefined ? '' : copied ? '已复制' : '请手动复制下方 ID'}</small>
+    </div>
+    <code className="mono device-id-value">{id || '本机设备 ID 待读取'}</code>
+  </div>;
+}
+
+function DeviceForm({ ws, initial, requests, dismiss, onAdded }: {
+  ws: Workspace; initial: PendingDevice | null; requests?: PendingDevice[]; dismiss: () => void; onAdded: () => void;
 }) {
+  const { snapshot } = ws;
+  const [windowEnd] = useState(snapshot?.pairingClosesAt);
+  const [localId] = useState(snapshot?.deviceId);
   const [id, setId] = useState(initial?.id ?? '');
-  const [name, setName] = useState(initial?.name ?? '');
+  const [alias, setAlias] = useState('');
   const [error, setError] = useState('');
   const busy = Boolean(ws.pending);
-  const closed = Boolean(initial) && !pairingOpen;
-  const blocked = busy || closed || !id.trim() || ws.snapshot?.engineState !== 'ready';
+  const current = initial && requests?.find(item => item.id === initial.id);
+  const invalid = useInvalidation(!initial ? ''
+    : !windowEnd || snapshot?.pairingClosesAt !== windowEnd || Date.now() >= windowEnd
+      ? '配对窗口已关闭或已更换，请关闭弹窗后重新核对。'
+    : snapshot.deviceId !== localId || !snapshot.devices || !current || current.name !== initial.name
+      ? '配对请求已变化或暂时无法确认，请关闭弹窗后重新核对。' : '');
+  const blocked = busy || Boolean(invalid) || !id.trim() || snapshot?.engineState !== 'ready';
   const actionLabel = initial ? '确认配对' : '添加设备';
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (blocked) return;
+    if (blocked || (initial && (!windowEnd || Date.now() >= windowEnd))) return;
     setError('');
     const result = initial
-      ? await ws.confirmDevice(initial.id, name.trim())
-      : await ws.addDevice(id.trim(), name.trim());
+      ? await ws.confirmDevice(initial.id, alias.trim())
+      : await ws.addDevice(id.trim(), alias.trim());
     if (result.ok) onAdded();
     else setError(result.error);
   }
@@ -129,45 +167,111 @@ function DeviceForm({ ws, initial, pairingOpen, dismiss, onAdded }: {
     <button type="submit" className="btn primary" disabled={blocked}>{initial ? '确认配对' : '添加'}</button>
   </>}>
     <label className="app-modal-field">
-      设备 ID
-      <input className="mono" autoComplete="off" spellCheck={false} autoFocus value={id}
+      对端设备 ID
+      <input className="mono" autoComplete="off" spellCheck={false} data-dialog-focus value={id}
         onChange={event => setId(event.target.value)} required disabled={busy} readOnly={Boolean(initial)} />
     </label>
+    {initial && <p>对端上报名称　{initial.name || '暂未收到'}</p>}
     <label className="app-modal-field">
-      设备名称（可选）
-      <input value={name} onChange={event => setName(event.target.value)} maxLength={80} disabled={busy} />
+      本机备注（可选）
+      <input value={alias} onChange={event => setAlias(event.target.value)} maxLength={80} disabled={busy}
+        placeholder="仅本机可见，留空使用对端名称" />
     </label>
-    <small>{initial ? '确认前请核对对方的完整设备 ID。' : '请让对方允许配对，然后确认本机的请求。'}</small>
-    {closed || error ? <p className="app-modal-problem" role="alert">{error || '配对已关闭，请关闭此窗口后重新允许配对。'}</p> : null}
+    {!initial && <PairingIdentity key={ws.snapshot?.deviceId} ws={ws} />}
+    <small>{initial ? '确认前请核对对方的完整设备 ID。' : '请对方开启 10 分钟配对窗口，收到请求后核对本机设备 ID 并确认。'}</small>
+    {invalid || error ? <p className="app-modal-problem" role="alert">{invalid || error}</p> : null}
   </Modal>;
 }
 
+function DeviceRemoval({ ws, device, busy, dismiss }: {
+  ws: Workspace; device: Device; busy: boolean; dismiss: () => void;
+}) {
+  const { snapshot } = ws;
+  const current = snapshot?.devices?.find(item => item.id === device.id);
+  // Membership includes pending shares. Connection and progress samples can change independently.
+  const spaces = snapshot?.spaces.filter(space => space.peers?.some(peer => peer.deviceId === device.id))
+    .map(space => [space.id, space.label, space.path]).sort(([a], [b]) => a.localeCompare(b));
+  const scope = JSON.stringify([snapshot?.deviceId, spaces]);
+  const [original] = useState(scope);
+  const invalid = snapshot?.engineState !== 'ready' || !current || current.name !== device.name
+    ? '设备已变化或暂时无法确认，请关闭弹窗后重新核对。'
+    : scope !== original ? '设备关联的空间已变化，请关闭弹窗后重新核对。' : '';
+  return <PeerConfirm title="移除设备"
+    detail={`与「${device.name || device.id.split('-')[0]}」的共享将停止。双方已有文件保留。`}
+    busy={busy} invalidReason={invalid} onCancel={dismiss} onConfirm={async () => {
+      const result = await ws.removeDevice(device.id);
+      if (result.ok) dismiss();
+      return result;
+    }} />;
+}
+
+function DeviceSyncConfirm({ ws, device, dismiss }: { ws: Workspace; device: Device; dismiss: () => void }) {
+  const [error, setError] = useState('');
+  const current = ws.snapshot?.devices?.find(item => item.id === device.id);
+  const invalid = useInvalidation(!current || current.name !== device.name || current.paused !== device.paused ||
+    ws.snapshot?.engineState !== 'ready' || ws.readError ? '设备状态已变化或暂时无法确认，请关闭后重新核对。' : '');
+  const busy = Boolean(ws.pending);
+  const title = device.paused ? '恢复同步' : '暂停同步';
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (busy || invalid) return;
+    setError('');
+    const result = await ws.setDevicePaused(device.id, !device.paused);
+    if (result.ok) dismiss();
+    else setError(result.error);
+  }
+  return <Modal title={title} busy={busy} onCancel={dismiss} onSubmit={submit} actions={<>
+    <button type="button" className="btn" data-dialog-focus disabled={busy} onClick={dismiss}>取消</button>
+    <button type="submit" className="btn primary" disabled={busy || !!invalid}>{title}</button>
+  </>}>
+    <p>确认{device.paused ? '恢复' : '暂停'}本机与「{device.name || device.id.split('-')[0]}」之间所有共享空间的同步？</p>
+    <code className="mono device-id-value">{device.id}</code>
+    {invalid || error ? <p role="alert" className="app-modal-problem">{invalid || error}</p> : null}
+  </Modal>;
+}
+
+// A legacy snapshot has a single, locally configured name. Do not prefill
+// a new alias from an effective name that came from the other device.
+function localAlias(device: Device) {
+  return device.alias ?? (device.reportedName ? '' : device.name);
+}
+
+type NameTarget = { id: string; name: string; local: boolean };
+
 function DeviceNameForm({ ws, device, dismiss }: {
-  ws: Workspace; device: { id: string; name: string; local: boolean }; dismiss: () => void;
+  ws: Workspace; device: NameTarget; dismiss: () => void;
 }) {
   const [name, setName] = useState(device.name);
   const [error, setError] = useState('');
+  const { snapshot } = ws;
+  const [localId] = useState(snapshot?.deviceId);
+  const peer = snapshot?.devices?.find(item => item.id === device.id);
+  const currentName = device.local ? snapshot?.deviceName ?? '' : peer && localAlias(peer);
+  const invalid = useInvalidation(snapshot?.engineState !== 'ready' || snapshot.deviceId !== localId || currentName !== device.name
+    ? '设备信息已变化或暂时无法确认，请关闭后重新核对。' : '');
   const busy = Boolean(ws.pending);
-  const disabled = busy || ws.snapshot?.engineState !== 'ready';
+  const disabled = busy || !!invalid || name.trim() === device.name;
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (disabled) return;
     setError('');
-    const result = await ws.renameDevice(device.id, name);
+    const result = await ws.renameDevice(device.id, name.trim());
     if (result.ok) dismiss();
     else setError(result.error);
   }
 
-  return <Modal title={device.local ? '修改本机名称' : '修改设备名称'} busy={busy} onCancel={dismiss} onSubmit={submit} actions={<>
+  return <Modal title={device.local ? '修改本机名称' : '修改本机备注'} busy={busy} onCancel={dismiss} onSubmit={submit} actions={<>
     <button type="button" className="btn" disabled={busy} onClick={dismiss}>取消</button>
     <button type="submit" className="btn primary" disabled={disabled}>保存</button>
   </>}>
+    {!device.local && <p>对端上报名称　{peer?.reportedName || '暂未收到'} · {device.id.split('-')[0]}</p>}
     <label className="app-modal-field">
-      自定义名称
-      <input autoFocus value={name} onChange={event => setName(event.target.value)} maxLength={80} disabled={busy} />
+      {device.local ? '本机名称' : '本机备注'}
+      <input data-dialog-focus value={name} onChange={event => setName(event.target.value)} maxLength={80} disabled={busy || !!invalid} />
     </label>
-    <small>{device.local ? '留空恢复系统主机名。' : '名称保存在当前节点。留空使用默认显示名。'}</small>
-    {error ? <p className="app-modal-problem" role="alert">{error}</p> : null}
+    <small>{device.local ? '留空恢复系统主机名。对端收到新名称后仍优先显示各自的备注。'
+      : '备注只在本机显示。清空后使用对端最近上报的名称，未收到时显示设备 ID。'}</small>
+    {invalid || error ? <p className="app-modal-problem" role="alert">{invalid || error}</p> : null}
   </Modal>;
 }
 
@@ -179,34 +283,114 @@ function ConnectionTime({ value, short }: { value?: string; short?: boolean }) {
   const at = new Date(value);
   if (!Number.isFinite(at.getTime())) return '暂无记录';
   const full = fullConnectionDate.format(at);
-  return <time dateTime={value} title={short ? full : undefined}>{short ? shortConnectionDate.format(at) : full}</time>;
+  return <time className="mono" dateTime={value} title={short ? full : undefined}>{short ? shortConnectionDate.format(at) : full}</time>;
 }
 
-function PeerDetails({ device, dismiss, copy }: { device: Device; dismiss: () => void; copy: () => Promise<boolean> }) {
-  return <Modal title={device.name || '设备 ' + device.id.split('-')[0]} busy={false} onCancel={dismiss}
+function PeerDetails({ ws, device, samples, dismiss, openSpace }: {
+  ws: Workspace; device: Device; samples: ReturnType<typeof useTrafficHistory>; dismiss: () => void; openSpace: (id: string) => void;
+}) {
+  const snapshot = ws.snapshot;
+  const ready = !ws.readError && snapshot?.engineState === 'ready';
+  const current = ready ? snapshot.devices?.find(item => item.id === device.id) : undefined;
+  const evidence = current && deviceEvidence(current, snapshot, samples);
+  const spaces = ready ? snapshot.spaces.flatMap(space => {
+    const peer = space.peers?.find(item => item.deviceId === device.id);
+    return peer ? [{ space, peer }] : [];
+  }) : undefined;
+  return <Modal className="peer-details" title={device.name || '设备 ' + device.id.split('-')[0]} size="medium" busy={false} onCancel={dismiss}
     onSubmit={event => { event.preventDefault(); dismiss(); }} actions={<>
-      <button type="button" className="btn" onClick={() => void copy()}>复制完整 ID</button>
+      <button type="button" className="btn" onClick={() => void ws.copyValue(device.id, '设备 ID')}>复制完整 ID</button>
       <button type="button" className="btn primary" autoFocus onClick={dismiss}>关闭</button>
     </>}>
+    <div className="peer-details-status">{current ? <>
+      <Badge status={deviceSyncStatus(current)} /><TailnetPresenceBadge device={current} />
+    </> : <small>当前设备连接状态未知</small>}</div>
     <dl className="device-facts peer-details-facts">
       <div><dt>设备 ID</dt><dd><code className="mono device-id-value">{device.id}</code></dd></div>
-      <div><dt>同步引擎版本</dt><dd>{device.engineVersion ? `Syncthing ${device.engineVersion}` : '暂无记录'}</dd></div>
-      <div><dt>资料更新时间</dt><dd><ConnectionTime value={device.engineVersionAt} /></dd></div>
+      <div><dt>对端上报名称</dt><dd>{device.reportedName || '暂未收到'}</dd></div>
+      <div><dt>本机备注</dt><dd>{localAlias(device) || '未设置'}</dd></div>
+      <div><dt>同步引擎版本</dt><dd className="mono">{device.engineVersion ? `Syncthing ${device.engineVersion}` : '暂无记录'}</dd></div>
+      <div><dt>引擎资料更新时间</dt><dd><ConnectionTime value={device.engineVersionAt} /></dd></div>
       <div><dt>最近连接</dt><dd><ConnectionTime value={device.lastConnectedAt} /></dd></div>
+      {evidence && <>
+        <div><dt>所选通道</dt><dd>{evidence.route}</dd></div>
+        <div><dt>同步状态观测时间</dt><dd className="mono">{displayTime(evidence.syncAt) || '暂无记录'}</dd></div>
+        <div><dt>实际路径</dt><dd>{evidence.paths}{evidence.pathAt && <> · <time className="mono">{displayTime(evidence.pathAt)}</time></>}</dd></div>
+        <div><dt>活跃路径</dt><dd>{evidence.activity}{evidence.trafficAt && <> · <time className="mono">{displayTime(evidence.trafficAt)}</time></>}</dd></div>
+      </>}
     </dl>
+    <section className="peer-spaces">
+      <h3>本机已登记的同步空间</h3>
+      {spaces?.length ? <ul>{spaces.map(({ space, peer }) =>
+        <li key={space.id}>
+          <button type="button" className="text-btn" title={space.id} onClick={() => { dismiss(); openSpace(space.id); }}>
+            {space.label || space.id}
+          </button>
+          <small>{space.paused && '本机已暂停 · '}{shareStatus(!current?.connected && peer.observedAt ? { ...peer, stale: true } : peer)}</small>
+        </li>)}</ul> : <small>{spaces ? '暂无与此设备关联的同步空间' : '空间状态待读取'}</small>}
+    </section>
   </Modal>;
 }
 
-export function DevicesView({ ws, showPairing, exitDevice, initialDevice, samples, exitRecords, saveExitRecord }: {
+function PeerMore({ disabled, children }: { disabled: boolean; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const close = () => {
+    setOpen(false);
+    trigger.current?.focus({ preventScroll: true });
+  };
+  useLayoutEffect(() => {
+    const anchor = trigger.current;
+    const menu = panel.current;
+    if (!open || !anchor || !menu) return;
+    if (disabled) { setOpen(false); return; }
+    const position = () => {
+      const rect = anchor.getBoundingClientRect();
+      const height = menu.offsetHeight;
+      const top = rect.bottom + height + 12 <= innerHeight ? rect.bottom + 4 : rect.top - height - 4;
+      menu.style.top = Math.max(8, Math.min(top, innerHeight - height - 8)) + 'px';
+      menu.style.left = Math.max(8, rect.right - menu.offsetWidth) + 'px';
+    };
+    const outside = (event: Event) => {
+      if (event.target instanceof Node && !anchor.contains(event.target) && !menu.contains(event.target)) setOpen(false);
+    };
+    position();
+    menu.querySelector('button')?.focus({ preventScroll: true });
+    document.addEventListener('pointerdown', outside);
+    document.addEventListener('focusin', outside);
+    window.addEventListener('scroll', position, true);
+    window.addEventListener('resize', position);
+    return () => {
+      document.removeEventListener('pointerdown', outside);
+      document.removeEventListener('focusin', outside);
+      window.removeEventListener('scroll', position, true);
+      window.removeEventListener('resize', position);
+    };
+  }, [disabled, open]);
+  return <div className="device-more" onKeyDown={event => {
+    if (event.key === 'Escape' && open) { event.preventDefault(); close(); }
+  }}>
+    <button type="button" ref={trigger} className="btn" disabled={disabled} aria-expanded={open} aria-controls={open ? id : undefined}
+      onClick={() => setOpen(!open)}>更多<Icon name="next" /></button>
+    {open && <div ref={panel} className="device-more-panel" role="group" aria-label="更多设备操作" id={id}
+      onClick={event => { if (event.target instanceof Element && event.target.closest('button')) close(); }}>{children}</div>}
+  </div>;
+}
+
+export function DevicesView({ ws, showPairing, exitDevice, initialDevice, samples, exitRecords, saveExitRecord, openSpace }: {
   ws: Workspace; showPairing?: boolean; exitDevice?: string; samples: ReturnType<typeof useTrafficHistory>;
   initialDevice?: string;
+  openSpace: (id: string) => void;
   exitRecords: Record<string, ExitCheck | undefined>; saveExitRecord: (deviceId: string, record?: ExitCheck) => void;
 }) {
-  const [panel, setPanel] = useState<'local' | 'remote'>(showPairing || initialDevice ? 'remote' : 'local');
+  const [panel, setPanel] = useState<'local' | 'remote'>(showPairing || initialDevice && initialDevice !== ws.snapshot?.deviceId ? 'remote' : 'local');
   const [adding, setAdding] = useState<PendingDevice | 'manual' | null>(null);
   const [localTab, setLocalTab] = useState<'identity' | 'exit'>(exitDevice ? 'exit' : 'identity');
   const [removal, setRemoval] = useState<Device | null>(null);
-  const [renaming, setRenaming] = useState<{ id: string; name: string; local: boolean } | null>(null);
+  const [syncChange, setSyncChange] = useState<Device | null>(null);
+  const [renaming, setRenaming] = useState<NameTarget | null>(null);
   const [details, setDetails] = useState<Device | null>(() =>
     ws.snapshot?.devices?.find(device => device.id === initialDevice) ?? null);
   const [networkDevice, setNetworkDevice] = useState<string | null>(null);
@@ -218,7 +402,10 @@ export function DevicesView({ ws, showPairing, exitDevice, initialDevice, sample
   const pairingTime = `${Math.floor(pairingSeconds / 60)}:${String(pairingSeconds % 60).padStart(2, '0')}`;
   const ready = snapshot?.engineState === 'ready';
   const interfaces = snapshot?.localInterfaces ?? [];
-  const localIPs = Array.from(new Set(interfaces.flatMap(item => item.addresses)));
+  const localIPs = Array.from(new Set(interfaces.flatMap(item => item.addresses))).join('、');
+  const peers = snapshot?.devices;
+  const connectedCount = peers?.filter(device => !device.paused && device.connected === true).length;
+  const knownConnections = peers?.every(device => device.paused || device.connected !== undefined);
   const busy = Boolean(ws.pending) || networkBusy;
   const disabled = !ready || busy;
   const configuring = snapshot?.devices?.find(device => device.id === networkDevice);
@@ -228,6 +415,17 @@ export function DevicesView({ ws, showPairing, exitDevice, initialDevice, sample
   useEffect(() => {
     if (showPairing || exitDevice) (pendingPanel.current ?? heading.current)?.focus();
   }, [showPairing, exitDevice]);
+  useLayoutEffect(() => {
+    if (networkDevice && !configuring) setNetworkDevice(null);
+    if (!networkDevice && policyTrigger.current) {
+      const trigger = policyTrigger.current;
+      policyTrigger.current = null;
+      if (trigger.isConnected) {
+        trigger.scrollIntoView({ block: 'nearest' });
+        trigger.focus({ preventScroll: true });
+      }
+    }
+  }, [networkDevice, configuring]);
 
   return <div className="devices-view">
     <header className="page-header">
@@ -235,98 +433,110 @@ export function DevicesView({ ws, showPairing, exitDevice, initialDevice, sample
       <div className="page-actions">
         <button className="icon-btn" aria-label="刷新设备" title={ws.web ? '刷新设备' : '刷新设备并探查 Tailnet'} disabled={!ws.connected || busy}
           onClick={() => void ws.refresh(ws.desktopConnected)}><Icon name="refresh" /></button>
-        {pairingOpen ? <span className="device-pairing-time mono" role="timer" aria-label="配对剩余时间">{pairingTime}</span> : null}
-        <button className="btn" disabled={!ws.connected || busy || (!pairingOpen && !ready)} onClick={async () => {
-          const result = await ws.setPairingOpen(!pairingOpen);
-          if (result.ok && !pairingOpen) setPanel('remote');
-        }}>{pairingOpen ? '关闭配对' : '允许配对 10 分钟'}</button>
-        <button className="btn primary" disabled={disabled} onClick={() => setAdding('manual')}><Icon name="plus" />添加设备</button>
+        {pairingOpen ? <span className="device-pairing-time" role="timer" aria-label="配对剩余时间">配对剩余 <span className="mono">{pairingTime}</span></span> : null}
+        <div className="device-pairing-actions" role="group" aria-label="设备配对">
+          <button className="btn" disabled={!ws.connected || busy || (!pairingOpen && !ready)} onClick={async () => {
+            const result = await ws.setPairingOpen(!pairingOpen);
+            if (result.ok && !pairingOpen) setPanel('remote');
+          }}>{pairingOpen ? '关闭配对' : '允许配对 10 分钟'}</button>
+          <button className="btn primary" disabled={disabled} aria-haspopup="dialog" onClick={() => setAdding('manual')}><Icon name="plus" />添加设备</button>
+        </div>
       </div>
     </header>
     <div className="device-tabs">
-      {panel === 'local' ? <div className="device-local-tabs" role="group" aria-label="本机设备分类">
-        <button type="button" aria-pressed={localTab === 'identity'} onClick={() => setLocalTab('identity')}>本机资料</button>
-        {ws.desktopConnected && <button type="button" aria-pressed={localTab === 'exit'} onClick={() => setLocalTab('exit')}>代理与 TUN</button>}
-      </div> : <span />}
       <div className="segmented device-scope" role="group" aria-label="设备范围">
         <button type="button" aria-pressed={panel === 'local'} disabled={networkBusy} onClick={() => { setNetworkDevice(null); setPanel('local'); }}>本机</button>
         <button type="button" aria-pressed={panel === 'remote'} onClick={() => setPanel('remote')}>已配对设备</button>
       </div>
     </div>
     {panel === 'local' ? <>
-      <DeviceSummary ws={ws} samples={samples} />
+      <DeviceSummary ws={ws} samples={samples} rename={snapshot?.deviceId &&
+        <button type="button" className="text-btn" disabled={disabled} aria-haspopup="dialog"
+          onClick={() => setRenaming({ id: snapshot.deviceId, name: snapshot.deviceName ?? '', local: true })}>修改本机名称</button>} />
+      {ws.desktopConnected && <div className="device-local-tabs" role="group" aria-label="本机设备分类">
+        <button type="button" aria-pressed={localTab === 'identity'} onClick={() => setLocalTab('identity')}>本机资料</button>
+        <button type="button" aria-pressed={localTab === 'exit'} onClick={() => setLocalTab('exit')}>代理与 TUN</button>
+      </div>}
       <div key={localTab} className="device-pane">
         {localTab === 'exit' ? <DeviceExitView ws={ws} initialDevice={exitDevice} records={exitRecords} saveRecord={saveExitRecord} /> : <>
-          <Card title="本机资料" tip="点击设备 ID 的前 7 位可复制完整值。" action={snapshot?.deviceId ?
-            <button type="button" className="btn" disabled={disabled} aria-haspopup="dialog"
-              onClick={() => setRenaming({ id: snapshot.deviceId, name: snapshot.deviceName ?? '', local: true })}>修改本机名称</button> : undefined}>
+          <Card title="本机资料" tip={ws.web ? '本地 IP 来自容器网卡。点击设备 ID 或 IP 可复制。' : '点击设备名称、设备 ID 或本地 IP 可复制。'}>
             <dl className="device-facts device-local-facts">
               <div><dt>设备 ID</dt><dd>{snapshot?.deviceId ? <LocalDeviceId id={snapshot.deviceId} copy={ws.copyDeviceId} /> : '—'}</dd></div>
               <div><dt>运行环境</dt><dd>{ws.web ? 'Docker 服务节点' : ws.desktopConnected ? '桌面客户端' : '网页预览'}</dd></div>
+              <div><dt>SyncCat 版本</dt><dd className="mono">{snapshot?.appVersion || '—'}</dd></div>
               <div><dt>同步引擎</dt><dd className="mono">{snapshot?.engineVersion || '—'}</dd></div>
               <div><dt>引擎运行时长</dt><dd className="mono">{engineUptime(snapshot)}</dd></div>
-              <div><dt>本地 IP</dt><dd className="mono">{localIPs.join('、') || '未知'}</dd></div>
+              <div><dt>本地 IP</dt><dd className="mono">{localIPs ? <button className="sp-copy" type="button" title="复制本地 IP"
+                onClick={() => void ws.copyValue(localIPs, '本地 IP')}>{localIPs}</button> : '未知'}</dd></div>
               <div><dt>网络接口</dt><dd>{interfaces.map(item => item.name).join('、') || '未知'}</dd></div>
               <div><dt>同步数据端口</dt><dd className="mono">{snapshot?.dataPorts?.join('、') || '未知'}</dd></div>
+              <div><dt>tsnet 版本</dt><dd className="mono">{snapshot?.tailnetVersion || '未知'}</dd></div>
             </dl>
           </Card>
-          <ResourceTrends ws={ws} />
           {(ws.web || ws.desktopConnected) && <TailnetCard connected={ws.connected} web={ws.web} />}
+          <ResourceTrends ws={ws} />
         </>}
       </div>
     </> : <div className="device-pane">
-      {pairingOpen ? <div ref={pendingPanel} tabIndex={-1}><Card title="待确认设备" action={<button className="btn" onClick={() => void ws.copyDeviceId()}>复制本机设备 ID</button>}>
+      {pairingOpen ? <div ref={pendingPanel} tabIndex={-1}><Card title="待确认设备" tip="只有配对窗口打开时才能确认对方发来的请求。配对后需另行分享空间。"
+        action={<button className="btn" disabled={!snapshot?.deviceId} onClick={() => void ws.copyDeviceId()}>复制本机设备 ID</button>}>
         {pending?.length ? <ul className="peer-rows">
           {pending.map(device => <li key={device.id}>
-            <div className="peer-name"><strong>{device.name || device.id.split('-')[0]}</strong><span className="mono">{device.id.split('-')[0]}</span></div>
-            <button className="btn" disabled={disabled} onClick={() => setAdding(device)}>确认设备</button>
+            <div className="peer-name"><strong>{device.name || device.id.split('-')[0]}</strong><span className="mono">{device.id.split('-')[0]}…{device.id.split('-').at(-1)}</span></div>
+            <Badge status={{ label: '待本机确认', tone: 'warning' }} />
+            <button className="btn" disabled={disabled} aria-haspopup="dialog" onClick={() => setAdding(device)}>确认设备</button>
           </li>)}
         </ul> : <Blank title={pending ? '等待配对请求' : '待确认设备待读取'}
           detail={pending ? '让对方在添加设备时输入本机设备 ID。' : undefined} />}
       </Card></div> : null}
-      <Card title="已配对设备" action={snapshot?.devices ? <small>{snapshot.devices.length} 台</small> : undefined}>
+      <Card title="已配对设备" tip="这里列出本机已登记的设备。同步连接由 Syncthing 报告。Tailnet 在线或有回应只说明组网状态，文件传输路径请看实际和活跃记录。"
+        action={peers && <small>本机已登记 <span className="mono">{peers.length}</span> 台{knownConnections && <> · 同步已连接 <span className="mono">{connectedCount}</span> 台</>}</small>}>
         <div className={`device-peer-workspace${configuring ? ' has-policy' : ''}`}>
-        {snapshot?.devices?.length ? <ul className="peer-rows">
-          {snapshot.devices.map(device => <li key={device.id}>
+        {peers?.length ? <div className="device-peers">
+          <div className="device-peer-head" aria-hidden="true"><span>设备</span><span>同步状态</span><span>实际路径</span><span>操作</span></div>
+          <ul className="peer-rows">
+          {peers.map(device => {
+            const evidence = deviceEvidence(device, snapshot, samples);
+            const expanded = configuring?.id === device.id;
+            return <li key={device.id} data-selected={expanded}>
             <div className="peer-name">
-              <button type="button" className="text-btn peer-details-link" aria-haspopup="dialog" onClick={() => setDetails(device)}>
+              <button type="button" className="text-btn peer-details-link" title={device.name || device.id} aria-haspopup="dialog" onClick={() => setDetails(device)}>
                 {device.name || '设备 ' + device.id.split('-')[0]}
               </button>
-              <button className="sp-copy mono" aria-label={`复制 ${device.name || '对端'}设备 ID`} title={device.id}
-                onClick={() => void ws.copyValue(device.id, '设备 ID')}>{device.id.split('-')[0]}…{device.id.split('-').at(-1)}</button>
               <span>最近连接 <ConnectionTime value={device.lastConnectedAt} short /></span>
             </div>
-            <div className="peer-path"><Badge status={deviceSyncStatus(device)} />
-              {device.paused ? <Badge status={deviceStatus(device)} /> : null}
-              <TailnetPresenceBadge device={device} />{device.connected ? <>
-              <span title={device.address}>{(device.paths ?? [device.path]).map(nativePathLabel).join(' / ')}</span>
-            </> : null}</div>
-            <div className="peer-buttons">
-              <button type="button" className="btn" disabled={disabled} aria-haspopup="dialog"
-                onClick={() => setRenaming({ id: device.id, name: device.name, local: false })}>修改名称</button>
-              <button className="btn" disabled={disabled} aria-expanded={configuring?.id === device.id}
-                aria-controls={configuring?.id === device.id ? 'device-policy-panel' : undefined}
-                onClick={event => { policyTrigger.current = event.currentTarget; setNetworkDevice(device.id); }}>管理策略</button>
-              <button className="btn" disabled={disabled} onClick={() => void ws.setDevicePaused(device.id, !device.paused)}>{device.paused ? '恢复' : '暂停'}</button>
-              <button className="btn danger" disabled={disabled} onClick={() => setRemoval(device)}>移除</button>
+            <div className="peer-status"><Badge status={evidence.sync} /></div>
+            <div className="peer-path">
+              <span title={device.address}><span className="device-path-label">实际路径 </span>{evidence.paths}</span>
+              {evidence.links.length > 0 && <span>活跃 {evidence.activity}</span>}
             </div>
-          </li>)}
-        </ul> : <Blank title={snapshot?.devices ? '尚无对端设备' : '设备状态待读取'} detail={snapshot?.devices ? '添加对方的设备 ID 开始配对。' : ws.problem} />}
-        {configuring && <DeviceNetworkDialog key={configuring.id} device={configuring} web={ws.web} busy={networkBusy} setBusy={setNetworkBusy}
-          dismiss={() => { setNetworkDevice(null); policyTrigger.current?.focus(); }} refresh={ws.refresh} />}
+            <div className="peer-buttons">
+              <button className="btn" disabled={disabled} aria-expanded={expanded}
+                aria-controls={expanded ? 'device-policy-panel' : undefined}
+                onClick={event => { policyTrigger.current = event.currentTarget; setNetworkDevice(expanded ? null : device.id); }}>管理策略</button>
+              <PeerMore disabled={disabled}>
+                <button type="button" className="btn" disabled={disabled} aria-haspopup="dialog"
+                  onClick={() => setRenaming({ id: device.id, name: localAlias(device), local: false })}>修改备注</button>
+                <button type="button" className="btn" disabled={disabled} onClick={() => void ws.copyValue(device.id, '设备 ID')}>复制设备 ID</button>
+                <button type="button" className="btn" disabled={disabled} aria-haspopup={ws.web ? undefined : 'dialog'}
+                  onClick={() => { if (ws.web) void ws.setDevicePaused(device.id, !device.paused); else setSyncChange(device); }}>{device.paused ? '恢复' : '暂停'}</button>
+                <hr />
+                <button type="button" className="btn danger" disabled={disabled} aria-haspopup="dialog" onClick={() => setRemoval(device)}>移除</button>
+              </PeerMore>
+            </div>
+          </li>})}
+          </ul>
+        </div> : <Blank title={peers ? '尚无对端设备' : '设备状态待读取'} detail={peers ? '添加对方的设备 ID 开始配对。' : ws.problem} />}
+        {configuring && <DeviceNetworkDialog key={configuring.id} device={configuring} evidence={deviceEvidence(configuring, snapshot, samples)} web={ws.web} busy={networkBusy} setBusy={setNetworkBusy}
+          dismiss={() => setNetworkDevice(null)} refresh={ws.refresh} />}
         </div>
       </Card>
     </div>}
-    {adding ? <DeviceForm ws={ws} initial={adding === 'manual' ? null : adding} pairingOpen={pairingOpen} dismiss={() => setAdding(null)}
+    {adding ? <DeviceForm ws={ws} initial={adding === 'manual' ? null : adding} requests={pending} dismiss={() => setAdding(null)}
       onAdded={() => { setAdding(null); setPanel('remote'); }} /> : null}
     {renaming ? <DeviceNameForm ws={ws} device={renaming} dismiss={() => setRenaming(null)} /> : null}
-    {selectedDetails ? <PeerDetails device={selectedDetails} dismiss={() => setDetails(null)}
-      copy={() => ws.copyValue(selectedDetails.id, '设备 ID')} /> : null}
-    {removal ? <PeerConfirm title="移除设备" detail={`与「${removal.name || removal.id.split('-')[0]}」的共享将停止。双方已有文件保留。`}
-      busy={busy} confirmDisabled={!ready} onCancel={() => setRemoval(null)} onConfirm={async () => {
-        const result = await ws.removeDevice(removal.id);
-        if (result.ok) setRemoval(null);
-        return result;
-      }} /> : null}
+    {selectedDetails ? <PeerDetails ws={ws} device={selectedDetails} samples={samples} dismiss={() => setDetails(null)} openSpace={openSpace} /> : null}
+    {syncChange && <DeviceSyncConfirm ws={ws} device={syncChange} dismiss={() => setSyncChange(null)} />}
+    {removal && <DeviceRemoval ws={ws} device={removal} busy={busy} dismiss={() => setRemoval(null)} />}
   </div>;
 }

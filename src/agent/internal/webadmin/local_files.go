@@ -2,16 +2,13 @@ package webadmin
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
-	"fmt"
 	"io"
 	"mime"
 	"os"
 	"path"
 	"path/filepath"
 	"strings"
-	"unicode/utf8"
 
 	"synccat/agent/internal/syncthing"
 )
@@ -40,6 +37,9 @@ type localPreview struct {
 // LocalFile is called through the desktop's private sidecar. Configure the root
 // through the engine before this operation can read or modify a relative path.
 func (c *Console) LocalFile(ctx context.Context, req LocalFileRequest) (any, error) {
+	if req.Action == "export_status" || req.Action == "export_cancel" {
+		return c.exportStatus(req.Tag, req.Action == "export_cancel")
+	}
 	name, err := relativePath(req.Path, req.Action == "list" || req.Action == "open_directory")
 	if err != nil {
 		return nil, err
@@ -74,12 +74,13 @@ func (c *Console) LocalFile(ctx context.Context, req LocalFileRequest) (any, err
 		if err != nil {
 			return nil, errPath
 		}
+		if req.Action == "export" {
+			// The worker owns the already-authorized descriptor, never a path to reopen.
+			return nil, c.startExport(ctx, file, req.Target, req.Tag)
+		}
 		defer file.Close()
 		if req.Action == "open_file" {
 			return filepath.Join(location, filepath.FromSlash(name)), nil
-		}
-		if req.Action == "export" {
-			return nil, exportLocalFile(ctx, file, req.Target)
 		}
 		return c.describeFile(ctx, req.Space, name, file, info), nil
 	case "preview":
@@ -100,26 +101,6 @@ func (c *Console) LocalFile(ctx context.Context, req LocalFileRequest) (any, err
 	default:
 		return nil, errors.New("不支持的文件操作。")
 	}
-}
-
-func exportLocalFile(ctx context.Context, file *os.File, target string) error {
-	if !filepath.IsAbs(target) || ctx.Err() != nil {
-		return errors.New("请选择本机导出路径。")
-	}
-	output, err := os.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	if err != nil {
-		if errors.Is(err, os.ErrExist) {
-			return errors.New("导出位置已有同名文件，请选择其他名称。")
-		}
-		return errors.New("无法在所选目录创建导出文件。")
-	}
-	_, copyErr := io.Copy(output, file)
-	closeErr := output.Close()
-	if errors.Join(copyErr, closeErr) != nil {
-		_ = os.Remove(target)
-		return errors.New("无法完成文件导出。")
-	}
-	return nil
 }
 
 func readLocalPreview(root *os.Root, name string) (localPreview, error) {
@@ -151,8 +132,9 @@ func readLocalPreview(root *os.Root, name string) (localPreview, error) {
 	if kind == "image" {
 		return localPreview{Image: content, MIME: mime.TypeByExtension(strings.ToLower(path.Ext(name)))}, nil
 	}
-	if !utf8.Valid(content) {
-		return localPreview{}, errors.New("此文本编码暂不支持页内编辑，请从本机目录打开。")
+	text, err := parseEditableText(content)
+	if err != nil {
+		return localPreview{}, err
 	}
-	return localPreview{Text: string(content), Tag: fmt.Sprintf("\"%x\"", sha256.Sum256(content))}, nil
+	return localPreview{Text: string(text.body), Tag: text.tag}, nil
 }

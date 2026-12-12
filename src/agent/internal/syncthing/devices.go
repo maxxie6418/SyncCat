@@ -11,21 +11,25 @@ import (
 )
 
 type Device struct {
-	ID              string             `json:"id"`
-	Name            string             `json:"name"`
-	Paused          bool               `json:"paused"`
-	Connected       *bool              `json:"connected,omitempty"`
-	TailnetBound    *bool              `json:"tailnetBound,omitempty"`
-	TailnetOnline   *bool              `json:"tailnetOnline,omitempty"`
-	TailnetProbe    string             `json:"tailnetProbe,omitempty"`
-	Path            string             `json:"path,omitempty"`
-	Paths           []string           `json:"paths,omitempty"`
-	Address         string             `json:"address,omitempty"`
-	Connections     []DeviceConnection `json:"connections,omitempty"`
-	SelectedRoute   string             `json:"selectedRoute,omitempty"`
-	LastConnectedAt *time.Time         `json:"lastConnectedAt,omitempty"`
-	EngineVersion   string             `json:"engineVersion,omitempty"`
-	EngineVersionAt *time.Time         `json:"engineVersionAt,omitempty"`
+	ID                 string             `json:"id"`
+	Name               string             `json:"name"`
+	Alias              string             `json:"alias"`
+	ReportedName       string             `json:"reportedName"`
+	Paused             bool               `json:"paused"`
+	Connected          *bool              `json:"connected,omitempty"`
+	TailnetBound       *bool              `json:"tailnetBound,omitempty"`
+	TailnetAutoBound   bool               `json:"tailnetAutoBound,omitempty"`
+	TailnetAutoBlocked bool               `json:"tailnetAutoBlocked,omitempty"`
+	TailnetOnline      *bool              `json:"tailnetOnline,omitempty"`
+	TailnetProbe       string             `json:"tailnetProbe,omitempty"`
+	Path               string             `json:"path,omitempty"`
+	Paths              []string           `json:"paths,omitempty"`
+	Address            string             `json:"address,omitempty"`
+	Connections        []DeviceConnection `json:"connections,omitempty"`
+	SelectedRoute      string             `json:"selectedRoute,omitempty"`
+	LastConnectedAt    *time.Time         `json:"lastConnectedAt,omitempty"`
+	EngineVersion      string             `json:"engineVersion,omitempty"`
+	EngineVersionAt    *time.Time         `json:"engineVersionAt,omitempty"`
 }
 
 type deviceConfig struct {
@@ -100,6 +104,9 @@ func normalizeDeviceID(value string) (string, error) {
 func (m *Manager) devices(ctx context.Context) ([]deviceConfig, error) {
 	var devices []deviceConfig
 	err := m.rest(ctx, "GET", "config/devices", nil, &devices)
+	if err == nil && m.networkPrepared && m.namesErr == nil {
+		m.namesErr = m.resolveLegacyNames(devices)
+	}
 	return devices, err
 }
 
@@ -147,10 +154,16 @@ func (m *Manager) renameDevice(ctx context.Context, req Request) error {
 		return err
 	}
 	device, err := m.deviceConfig(ctx, id)
-	if err != nil || device.Name == name {
+	if err != nil {
 		return err
 	}
-	return m.rest(ctx, "PATCH", "config/devices/"+url.PathEscape(id), map[string]string{"name": name}, nil)
+	if m.namesErr != nil {
+		return m.namesErr
+	}
+	if id != m.device {
+		return m.setAlias(id, name)
+	}
+	return m.setLocalName(ctx, device, name)
 }
 
 func (m *Manager) changeDevice(ctx context.Context, req Request, id string) error {
@@ -170,12 +183,23 @@ func (m *Manager) changeDevice(ctx context.Context, req Request, id string) erro
 		if err := m.rest(ctx, "GET", "config/defaults/device", nil, &cfg); err != nil {
 			return err
 		}
-		cfg["deviceID"], cfg["name"], cfg["paused"] = id, name, false
+		cfg["deviceID"], cfg["name"], cfg["paused"] = id, "", false
 		cfg["addresses"], cfg["autoAcceptFolders"], cfg["introducer"] = []string{"dynamic"}, false, false
 		cfg["ignoredFolders"] = nil
+		if m.beforePeerRegistration != nil {
+			if err := m.beforePeerRegistration(id); err != nil {
+				return errors.New("无法清理旧设备绑定，请检查 Tailnet 设置后重试配对。")
+			}
+		}
+		// Clear a stale alias from an interrupted removal before registering
+		// this ID. Never send a local remark to the engine.
+		if err := m.setAlias(id, name); err != nil {
+			return err
+		}
 		return m.rest(ctx, "POST", "config/devices", cfg, nil)
 	}
 	if req.Action == "remove_device" && errors.Is(err, errDeviceAbsent) {
+		m.forgetAlias(id)
 		return nil
 	}
 	if err != nil {
@@ -191,6 +215,7 @@ func (m *Manager) changeDevice(ctx context.Context, req Request, id string) erro
 				delete(m.peerProgress, key)
 			}
 		}
+		m.forgetAlias(id)
 		return nil
 	}
 	if req.Paused == nil {

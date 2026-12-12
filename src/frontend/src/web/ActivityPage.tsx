@@ -24,6 +24,8 @@ function History({ ws, recover, openFile, initialSpace = '', initialPath = '', i
 }) {
   const [filter, setFilter] = useState({ q: initialPath, space: initialSpace, action: initialAction, device: '', from: '', to: '' });
   const [offset, setOffset] = useState(0);
+  const [expanded, setExpanded] = useState(Boolean(initialSpace));
+  const extraCount = [filter.space, filter.device, filter.from, filter.to].filter(Boolean).length;
   const [layout, setLayout] = useState<'list' | 'table'>('list');
   const [exporting, setExporting] = useState(false);
   const [exportStatus, setExportStatus] = useState<{ message: string; error?: boolean }>();
@@ -61,13 +63,16 @@ function History({ ws, recover, openFile, initialSpace = '', initialPath = '', i
   }
   const groups = groupActivity(items.value?.items ?? []);
   function row(event: ActivityEvent) {
+    // Local activity can name dot paths that neither file browser may open.
+    const canOpen = event.action !== 'deleted' && spaces.some(item => item.id === event.space)
+      && !event.path.split('/').some(part => part.startsWith('.'));
     return <li key={event.id} className="console-event activity-event"><time className="mono">{displayTime(new Date(event.at).toISOString())}</time>
       <strong>{eventLabels[event.action] ?? event.action}</strong><span className="activity-path" title={event.path}>
-        {event.action === 'deleted' || !spaces.some(item => item.id === event.space) ? event.path
-          : <button type="button" className="text-btn" onClick={() => openFile(event.space, event.path)}>{event.path}</button>}
+        {canOpen ? <button type="button" className="text-btn" onClick={() => openFile(event.space, event.path)}>{event.path}</button>
+          : event.path}
       </span>
-      <span>{spaces.find(space => space.id === event.space)?.label || event.space}</span>
-      <span title={event.device}>{event.device ? (devices.get(event.device) ?? event.device) : '未知'}</span>
+      <span className="activity-space">{spaces.find(space => space.id === event.space)?.label || event.space}</span>
+      <span className="activity-device" title={event.device}>{event.device ? (devices.get(event.device) ?? event.device) : '未知'}</span>
       <div className="activity-result">
         {deliveryEvents.has(event.action) ? <span className="muted">送达：未知</span> : null}
         {web && historyActions.has(event.action) ?
@@ -77,28 +82,42 @@ function History({ ws, recover, openFile, initialSpace = '', initialPath = '', i
   }
   return <Card title="文件活动" action={web && exportReady ? <a className="btn" href={consoleURL('activity', { ...query, export: 'csv' })} download>导出当前筛选</a>
     : <button className="btn" disabled={web || !exportReady || exporting || !desktopConnected} onClick={() => void exportLocal()}>导出当前筛选</button>}>
-    <div className="console-actions activity-filter-buttons" role="group" aria-label="按活动筛选">
-      <button type="button" className="btn" aria-pressed={!action} onClick={() => update('action', '')}>全部活动</button>
-      {Object.entries(eventLabels).map(([id, label]) => <button key={id} type="button" className="btn"
-        aria-pressed={action === id} onClick={() => update('action', id)}>{label}</button>)}
+    <div className="filter-bar">
+      <input className="setting-select" type="search" aria-label="搜索文件路径" placeholder="搜索路径" value={filter.q} onChange={event => update('q', event.target.value)} />
+      <select className="setting-select" aria-label="按活动筛选" value={action} onChange={event => update('action', event.target.value)}>
+        <option value="">全部活动</option>
+        {Object.entries(eventLabels).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+      </select>
+      <button className="btn" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+        {expanded ? '收起' : '筛选'}{extraCount > 0 && ' · ' + extraCount}
+      </button>
     </div>
-    <div className="console-actions">
-      <input className="setting-select" type="search" aria-label="搜索文件路径" placeholder="搜索文件路径" value={filter.q} onChange={event => update('q', event.target.value)} />
-      <select className="setting-select" aria-label="按同步空间筛选" value={filter.space} onChange={event => update('space', event.target.value)}>
-        <option value="">全部空间</option>{spaces.map(space => <option key={space.id} value={space.id}>{space.label || space.id}</option>)}
-      </select>
-      <select className="setting-select" aria-label="按关联设备筛选" value={device} onChange={event => update('device', event.target.value)}>
-        <option value="">全部设备</option><option value="unknown">未知设备</option>
-        {device && device !== 'unknown' && !devices.has(device) ? <option value={device}>{device}</option> : null}
-        {Array.from(devices, ([id, label]) => <option key={id} value={id}>{label}</option>)}
-      </select>
-      <input type="date" aria-label="起始日期" className="setting-select" max={filter.to || undefined} value={filter.from} onChange={event => update('from', event.target.value)} />
-      <input type="date" aria-label="结束日期" className="setting-select" min={filter.from || undefined} value={filter.to} onChange={event => update('to', event.target.value)} />
+    {expanded && <div className="filter-fields">
+      <label>同步空间
+        <select className="setting-select" aria-label="按同步空间筛选" value={filter.space} onChange={event => update('space', event.target.value)}>
+          <option value="">全部空间</option>{spaces.map(space => <option key={space.id} value={space.id}>{space.label || space.id}</option>)}
+        </select>
+      </label>
+      <label>关联设备
+        <select className="setting-select" aria-label="按关联设备筛选" value={device} onChange={event => update('device', event.target.value)}>
+          <option value="">全部设备</option><option value="unknown">未知设备</option>
+          {device && device !== 'unknown' && !devices.has(device) ? <option value={device}>{device}</option> : null}
+          {Array.from(devices, ([id, label]) => <option key={id} value={id}>{label}</option>)}
+        </select>
+      </label>
+      <label>起始日期<input type="date" aria-label="起始日期" className="setting-select" max={filter.to || undefined} value={filter.from} onChange={event => update('from', event.target.value)} /></label>
+      <label>结束日期<input type="date" aria-label="结束日期" className="setting-select" min={filter.from || undefined} value={filter.to} onChange={event => update('to', event.target.value)} /></label>
+    </div>}
+    <div className="result-tools">
+      <div className="segmented" role="group" aria-label="活动显示方式">
+        <button type="button" aria-pressed={layout === 'list'} onClick={() => setLayout('list')}>列表</button>
+        <button type="button" aria-pressed={layout === 'table'} onClick={() => setLayout('table')}>表格</button>
+      </div>
+      {(extraCount > 0 || filter.q || action) && <button className="text-btn" onClick={() => {
+        setOffset(0);
+        setFilter({ q: '', space: '', action: '', device: '', from: '', to: '' });
+      }}>清空筛选</button>}
       <button className="btn" onClick={items.refresh}>刷新</button>
-    </div>
-    <div className="console-actions" role="group" aria-label="活动显示方式">
-      <button type="button" className="btn" aria-pressed={layout === 'list'} onClick={() => setLayout('list')}>列表</button>
-      <button type="button" className="btn" aria-pressed={layout === 'table'} onClick={() => setLayout('table')}>表格</button>
     </div>
     <ResultNotice error={validRange ? items.error : '结束日期须在起始日期当天或之后。'} pending={validRange && (web || desktopConnected) && !items.value} />
     {exportStatus && <p role={exportStatus.error ? 'alert' : 'status'} className={exportStatus.error ? 'app-modal-problem' : 'muted'}>{exportStatus.message}</p>}

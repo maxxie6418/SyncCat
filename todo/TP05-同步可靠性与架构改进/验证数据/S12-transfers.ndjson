@@ -1,0 +1,9 @@
+{"mode":"off","i":0,"n":1,"at":"2026-12-12T06:47:49.836Z","sha":"9f84641af9cfb0565b2f9a59eb18c2766c38d947c1447488233e71afb85e89b4","bytes":1048576,"delta":1049151,"ms":1455,"mibps":0.687,"path":"tcp"}
+{"mode":"on","i":0,"n":1,"at":"2026-12-12T06:47:59.678Z","sha":"9b8bdf3e8e728babf64de102ae609262b9cc07ddbbc11249c2368e23c9629dea","bytes":1048576,"delta":1049154,"ms":1401,"mibps":0.714,"path":"tcp"}
+{"mode":"off","i":1,"n":3,"at":"2026-12-12T06:48:02.315Z","sha":"21467bfd5e5a7a7346449755c75af135b3afcea098e1609f411158fa0ebb830e","bytes":134217728,"delta":134273954,"ms":3597,"mibps":35.585,"path":"tcp"}
+{"mode":"on","i":1,"n":3,"at":"2026-12-12T06:48:07.150Z","sha":"21467bfd5e5a7a7346449755c75af135b3afcea098e1609f411158fa0ebb830e","bytes":134217728,"delta":134273954,"ms":2909,"mibps":43.996,"path":"tcp"}
+{"mode":"on","i":2,"n":3,"at":"2026-12-12T06:48:11.266Z","sha":"2bedd55f71cb3cb57b9f4a91a632b692ef3494cb9e6d579bd5548fb7b69a1f70","bytes":134217728,"delta":134274243,"ms":3240,"mibps":39.504,"path":"tcp"}
+{"mode":"off","i":2,"n":3,"at":"2026-12-12T06:48:15.691Z","sha":"2bedd55f71cb3cb57b9f4a91a632b692ef3494cb9e6d579bd5548fb7b69a1f70","bytes":134217728,"delta":134274243,"ms":3003,"mibps":42.625,"path":"tcp"}
+{"mode":"off","i":3,"n":3,"at":"2026-12-12T06:48:20.032Z","sha":"82276f2942693ae4b53a13ee103ea2a0d61757c91798162f0d392e73fdb9280c","bytes":134217728,"delta":134274230,"ms":3064,"mibps":41.777,"path":"tcp"}
+{"mode":"on","i":3,"n":3,"at":"2026-12-12T06:48:24.534Z","sha":"82276f2942693ae4b53a13ee103ea2a0d61757c91798162f0d392e73fdb9280c","bytes":134217728,"delta":134274232,"ms":2680,"mibps":47.77,"path":"tcp"}
+{"mode":"on","i":"increment","sha":"a97bb4aa94a8b196ad9c6db98ee4a4ff34f909e60af38b872198043da390ec4f","delta":172266,"ms":3296}

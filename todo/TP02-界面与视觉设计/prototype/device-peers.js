@@ -55,7 +55,7 @@
   function peerIdentity(peer, nameHtml) {
     return `<div class="dpeer-identity">
       <span class="dpeer-icon dpeer-icon-${peer.type}" aria-hidden="true"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">${glyphs[peer.type]}</svg></span>
-      <div>${nameHtml}<span class="dpeer-sub">${peer.role}</span></div>
+      <div>${nameHtml}${peer.alias ? `<span class="dpeer-sub">对端名称 · ${ui.esc(peer.reportedName)}</span>` : ''}<span class="dpeer-sub">${peer.role}</span></div>
     </div>`;
   }
 
@@ -67,10 +67,11 @@
       <tr class="dpeer-row" data-peer-id="${peer.id}">
         <td>${peerIdentity(peer, `<button type="button" class="dpeer-name" data-peer-action="details" aria-haspopup="dialog">${ui.esc(peer.name)}</button>`)}
           ${peer.lastConnected ? `<span class="dpeer-sub">最近连接 · ${ui.esc(peer.lastConnected)}</span>` : ''}</td>
-        <td>${ui.statusBadge(peer.status, badge)}${peer.frozen ? '<span class="dpeer-sub">同步已冻结</span>' : peer.paused ? '<span class="dpeer-sub">同步已暂停</span>' : ''}</td>
+        <td>${ui.statusBadge(peer.status, badge)}${peer.frozen ? '<span class="dpeer-sub">同步已冻结</span>' : peer.paused ? '<span class="dpeer-sub">同步已暂停</span>' : ''}
+          ${peer.auto ? '<span class="dpeer-sub">Tailnet 已自动关联</span>' : peer.blocked ? '<span class="dpeer-sub">Tailnet 已手动解绑</span>' : ''}</td>
         <td><span class="dpeer-path dpeer-path-${path.tone}">${path.label}</span><span class="dpeer-sub">${path.detail}</span></td>
         <td class="dpeer-action-cell"><button type="button" class="btn btn-sm dpeer-manage" ${open} aria-label="管理 ${ui.esc(peer.name)} 的策略">管理策略<span class="dpeer-chevron" aria-hidden="true"></span></button>
-          <button type="button" class="btn btn-sm" data-peer-action="rename" aria-haspopup="dialog">修改名称</button></td>
+          <button type="button" class="btn btn-sm" data-peer-action="rename" aria-haspopup="dialog">修改备注</button></td>
       </tr>`;
   }
 
@@ -86,16 +87,29 @@
     </tr>`;
   }
 
-  function renderDevicePeers(host, initialLocalId, initialDefaultRoute, initialDeviceId, { onPairingChange, onPair, tailnetAvailable } = {}) {
+  function renderDevicePeers(host, initialLocalId, initialDefaultRoute, initialDeviceId, { profiles = {}, onPairingChange, onPair, sharedSpaces, openSharedSpace, tailnetAvailable, onNameChange } = {}) {
     let localId = initialLocalId;
     let defaultRoute = initialDefaultRoute;
     let deviceId = initialDeviceId;
     let openPeer = null;
     let trigger = null;
-    const devices = peers.map(peer => ({ ...peer }));
-    const bindings = new Map([['hub', 'HomeLab-Hub'], ['nas', 'Old-NAS'], ['mac', 'Mac-mini（已失效）']]);
-    const chosenRoutes = new Map();
+    // Keep the original fixture name as a stable key for shares and navigation.
+    // Each simulated node owns its remarks, route and manual unbind choice.
+    function makeDevice(peer, alias = '') {
+      const profile = Object.values(profiles).find(item => item.id === peer.id);
+      const auto = peer.type !== 'native' && peer.status === '在线';
+      return { ...peer, key: peer.name, alias, auto,
+        ...(profile && { deviceId: profile.deviceId, version: profile.engineVersion, lastConnected: '刚刚' }),
+        binding: auto || peer.id === 'nas' ? peer.name : peer.id === 'mac' ? 'Mac-mini（已失效）' : '',
+        get reportedName() { return profile?.name || peer.name; },
+        get name() { return this.alias || this.reportedName; }
+      };
+    }
+    const nodes = new Map(Object.values(profiles).map(profile => [profile.id, peers.map(peer => makeDevice(peer))]));
+    let devices = nodes.get(localId);
+    const findPeer = key => devices.find(peer => peer.key === key);
     let pairingUntil = 0;
+    const pairingWindows = new Map();
     let pairingTimer;
     let incomingHandled = false;
     const canPair = () => localId === 'office-a' || localId === 'hub';
@@ -140,10 +154,10 @@
       if (!canPair()) card.querySelector('[data-pairing-status]').textContent = '';
     }
 
-    function changePairingWindow(open, message = '配对已关闭') {
+    function changePairingWindow(open, message = '配对已关闭', previous) {
       clearInterval(pairingTimer);
-      pairingUntil = open ? Date.now() + 600000 : 0;
-      if (open) incomingHandled = devices.some(peer => peer.id === incoming.id);
+      pairingUntil = open ? previous?.until ?? Date.now() + 600000 : 0;
+      if (open) incomingHandled = previous?.handled ?? devices.some(peer => peer.id === incoming.id);
       closeEditor(false);
       renderList();
       const button = card.querySelector('[data-peer-action="pair-window"]');
@@ -195,26 +209,31 @@
       trigger = button;
       const path = connection(localId, peer);
       const desktop = localId === 'office-a';
-      const binding = bindings.get(peer.id);
+      const binding = peer.binding;
       editor.querySelector('h3').textContent = peer.name;
       editor.querySelector('.dpeer-editor-body').innerHTML = `
         <dl class="dpeer-path-facts"><div><dt>实际路径</dt><dd><span class="dpeer-path dpeer-path-${path.tone}">${path.label}</span> <span class="dpeer-sub">${path.detail}</span></dd></div>
           <div><dt>连接状态</dt><dd>${ui.statusBadge(path.status, path.reason ? 'amber' : 'green')}</dd></div></dl>
         ${path.reason ? `<div class="dpeer-path-feedback"><span>${path.reason}</span>${desktop ? '<button type="button" class="btn btn-sm" data-peer-action="retry">重试连接</button>' : ''}</div>` : ''}
         <div class="dpeer-fields">
-          ${desktop ? selectField('所选通道', 'route', [['native', '原生通道'], ['tailnet', 'Tailnet 通道']]) : ''}
+          ${selectField('所选通道', 'route', [['native', '原生通道'], ['tailnet', 'Tailnet 通道']])}
           ${selectField('上传上限', 'upload', limits)}
           ${selectField('下载上限', 'download', limits)}
         </div>
-        ${desktop ? `<div class="records-filter-row"><span class="kpi-sub" data-tailnet-binding>${binding ? '绑定节点 · ' + ui.esc(binding) : '尚未绑定 Tailnet 节点'}</span>
-          <button type="button" class="btn btn-sm" data-peer-action="bind">${binding ? '更换绑定' : '绑定 Tailnet 节点'}</button></div>` : ''}
+        <div class="records-filter-row"><span class="kpi-sub" data-tailnet-binding>${binding ? '绑定节点 · ' + ui.esc(binding) : '尚未绑定 Tailnet 节点'}</span>
+          <button type="button" class="btn btn-sm" data-peer-action="bind">${binding ? '更换绑定' : '绑定 Tailnet 节点'}</button>
+          ${binding ? '<button type="button" class="btn btn-sm" data-peer-action="unbind">解除绑定</button>' : ''}</div>
+        <span class="dpeer-sub">${peer.auto ? 'Tailnet 已自动关联。传输通道可单独选择。' : peer.blocked ? '已手动解除绑定，如需恢复请手动绑定。'
+          : !binding ? '双方在 SyncCat 授权同一 Tailnet 并核验身份后可自动关联。' : ''}
+          ${binding ? '解绑后使用原生通道，停止自动关联。' : ''}</span>
         ${desktop ? '<span class="dpeer-sub dpeer-default-route" data-peer-default></span>' : ''}`;
       editor.querySelector('.dpeer-tools').innerHTML = `
         ${desktop ? `<button type="button" class="btn btn-sm" data-peer-action="pause">${peer.paused ? '恢复同步' : '暂停同步'}</button>
         <button type="button" class="btn btn-sm dpeer-freeze" data-peer-action="remove">移除设备</button>` : ''}
         <button type="button" class="btn btn-sm dpeer-freeze" data-peer-action="freeze">${peer.frozen ? '解冻同步' : '冻结同步'}</button>`;
       const route = editor.querySelector('[data-peer-field="route"]');
-      if (route) route.value = chosenRoutes.get(peer.id) ?? path.channel;
+      route.value = peer.route ?? path.channel;
+      route.querySelector('[value="tailnet"]').disabled = !binding;
       setDefaultRoute(defaultRoute);
       markRow(true);
       editor.hidden = false;
@@ -232,16 +251,22 @@
         title: '添加设备',
         actionLabel: '发送配对请求',
         bodyHtml: `<label class="preview-field"><span>对端 Device ID</span><input name="deviceId" class="mono" autocomplete="off" spellcheck="false"></label>
-          <label class="preview-field"><span>设备名称（可选）</span><input name="deviceName" autocomplete="off"></label>
+          <label class="preview-field"><span>本机备注（可选）</span><input name="alias" maxlength="80" placeholder="仅本机可见，留空使用对端名称" autocomplete="off"></label>
           <label class="preview-field"><span>本机 Device ID</span><input class="mono" value="${ui.esc(deviceId || '')}" readonly></label>
           <div class="preview-field-row"><button type="button" class="btn btn-sm" data-peer-copy-local>复制本机 Device ID</button></div>
           <p class="preview-note">在两台设备上交换 Device ID，并由对端确认配对请求。</p>`
       });
     }
 
+    function refreshPolicy(peer) {
+      closeEditor(false);
+      renderList();
+      toggleEditor(peer, table.querySelector(`[data-peer-id="${peer.id}"] .dpeer-manage`));
+    }
+
     function openBinding(peer) {
-      const binding = bindings.get(peer.id);
-      const proposed = [peer.name, 'Office-PC-B', 'HomeLab-Hub', 'Mac-mini'].filter((name, i, list) => list.indexOf(name) === i);
+      const binding = peer.binding;
+      const proposed = devices.filter(item => item.id !== localId).map(item => item.key);
       const dialog = ui.previewAction({
         title: '绑定 Tailnet 节点', size: 'm', actionLabel: '确认绑定',
         bodyHtml: `<p class="preview-note">核对 ${ui.esc(peer.name)} 与其 Tailnet 节点身份后确认。</p>
@@ -253,8 +278,9 @@
           form.querySelector('[data-binding-feedback]').textContent = '本机 Tailnet 接入未启用，请先完成授权。';
           return false;
         }
-        bindings.set(peer.id, form.elements.node.value);
-        editor.querySelector('[data-tailnet-binding]').textContent = '绑定节点 · ' + form.elements.node.value;
+        peer.binding = form.elements.node.value;
+        peer.auto = peer.blocked = false;
+        refreshPolicy(peer);
         ui.pushToast('已更新节点绑定样例');
       });
       const checkbox = dialog.querySelector('[data-show-all-tailnet]');
@@ -268,26 +294,37 @@
     }
 
     function openDetails(peer) {
-      ui.previewDialog({
-        title: peer.name, size: 's',
+      const spaces = sharedSpaces?.(peer.key) || [];
+      const dialog = ui.previewDialog({
+        title: peer.name, size: 'm',
         bodyHtml: `<dl class="records-facts">
           <div><dt>设备 ID</dt><dd class="mono">${ui.esc(peer.deviceId || '暂无记录')}</dd></div>
+          <div><dt>对端上报名称</dt><dd>${ui.esc(peer.reportedName)}</dd></div>
+          <div><dt>本机备注</dt><dd>${ui.esc(peer.alias || '未设置')}</dd></div>
           <div><dt>同步引擎版本</dt><dd>${ui.esc(peer.version ? 'Syncthing ' + peer.version : '暂无记录')}</dd></div>
           <div><dt>资料更新时间</dt><dd>${ui.esc(peer.versionAt || peer.lastConnected || '暂无记录')}</dd></div>
           <div><dt>最近连接</dt><dd>${ui.esc(peer.lastConnected || '暂无记录')}</dd></div>
+          <div><dt>关联空间</dt><dd>${spaces.map(space =>
+            `<button type="button" class="btn btn-sm" data-shared-space="${ui.esc(space.id)}">${ui.esc(space.name)}</button>`).join(' ') || '暂无关联空间'}</dd></div>
         </dl>`
+      });
+      dialog.addEventListener('click', event => {
+        const button = event.target.closest('[data-shared-space]');
+        if (!button) return;
+        dialog.close();
+        openSharedSpace?.(button.dataset.sharedSpace);
       });
     }
 
     function renamePeer(peer) {
       ui.previewAction({
-        title: '修改设备名称', size: 's', actionLabel: '保存',
-        bodyHtml: `<label class="preview-field"><span>设备名称</span><input name="name" required maxlength="80" value="${ui.esc(peer.name)}"></label>`
+        title: '修改本机备注', size: 's', actionLabel: '保存',
+        bodyHtml: `<p>对端上报名称 · ${ui.esc(peer.reportedName)}</p><label class="preview-field"><span>本机备注</span><input name="alias" maxlength="80" value="${ui.esc(peer.alias)}"></label>
+          <p class="preview-note">备注只在本机显示。清空后使用对端最近上报的名称。</p>`
       }, form => {
-        const name = form.elements.name.value.trim();
-        if (!name) return false;
-        peer.name = name;
+        peer.alias = form.elements.alias.value.trim();
         renderList();
+        onNameChange?.();
       });
     }
 
@@ -306,16 +343,17 @@
       const selected = openPeer;
       ui.previewAction({
         title,
-        size: 's',
+        size: action === 'accept' ? 'm' : 's',
         actionLabel: title,
-        bodyHtml: `<p class="preview-note">${ui.esc(text)}</p>${action === 'accept' ? `<code class="mono">${incoming.deviceId}</code>` : ''}
+        bodyHtml: `<p class="preview-note">${ui.esc(text)}</p>${action === 'accept' ? `<code class="mono">${incoming.deviceId}</code>
+          <p>对端上报名称 · ${incoming.name}</p><label class="preview-field"><span>本机备注（可选）</span><input name="alias" maxlength="80" placeholder="仅本机可见，留空使用对端名称"></label>` : ''}
           ${action === 'freeze' ? '<label class="preview-field"><span>安全口令（样例任意四位）</span><input type="password" required pattern="[0-9]{4}" inputmode="numeric" autocomplete="off"></label>' : ''}`
-      }, () => {
+      }, form => {
         if (action === 'accept' || action === 'reject') {
           if (pairingUntil <= Date.now() || incomingHandled) return false;
           incomingHandled = true;
           if (action === 'accept') {
-            devices.push({ ...incoming, status: '待机' });
+            devices.push(makeDevice({ ...incoming, status: '待机' }, form.elements.alias.value.trim()));
             onPair?.(incoming.name);
           }
           renderList();
@@ -345,18 +383,22 @@
       else if (action === 'close-editor') closeEditor();
       else if (action === 'pair-window') changePairingWindow(!pairingUntil);
       else if (action === 'bind') openBinding(openPeer);
+      else if (action === 'unbind') {
+        Object.assign(openPeer, { binding: '', auto: false, blocked: true, route: 'native' });
+        refreshPolicy(openPeer);
+      }
       else openAction(action);
     });
     editor.addEventListener('change', event => {
       if (event.target.dataset.peerField !== 'route' || !openPeer) return;
       const value = event.target.value;
-      const binding = bindings.get(openPeer.id);
+      const binding = openPeer.binding;
       if (value === 'tailnet' && (!binding || binding.includes('失效') || (tailnetAvailable && !tailnetAvailable()))) {
-        event.target.value = chosenRoutes.get(openPeer.id) ?? 'native';
+        event.target.value = openPeer.route ?? 'native';
         ui.pushToast('请先核对 Tailnet 授权并确认节点绑定');
         return;
       }
-      chosenRoutes.set(openPeer.id, value);
+      openPeer.route = value;
       ui.pushToast('已更新所选通道 · 实际路径按观测显示');
     });
     document.addEventListener('click', event => {
@@ -377,9 +419,16 @@
     renderList();
     return {
       setDefaultRoute, closeEditor, addDevice,
+      displayName: key => findPeer(key)?.name || key,
+      searchDevices: () => devices.map(peer => ({ key: peer.key, name: peer.name, reported: peer.reportedName, local: peer.id === localId, deviceId: peer.deviceId })),
+      showDetails(name) {
+        const device = findPeer(name);
+        if (device && device.id !== localId) openDetails(device);
+        else ui.pushToast('未找到对应的设备样例');
+      },
       openPeer(name) {
-        const device = devices.find(peer => peer.name === name);
-        if (device?.id !== localId) table.querySelector(`[data-peer-id="${device?.id}"] .dpeer-manage`)?.click();
+        const device = findPeer(name);
+        if (device && device.id !== localId && device !== openPeer) table.querySelector(`[data-peer-id="${device.id}"] .dpeer-manage`)?.click();
       },
       getPairingNotice() {
         return canPair() && pairingUntil && !incomingHandled ? { name: incoming.name, time: incoming.time } : null;
@@ -397,11 +446,12 @@
           if (label !== undefined) setDefaultRoute(label);
           return;
         }
-        closeEditor(false);
+        pairingWindows.set(localId, { until: pairingUntil, handled: incomingHandled });
         localId = id;
+        devices = nodes.get(localId);
         defaultRoute = label;
-        renderList();
-        if (canPair() && !pairingUntil) card.querySelector('[data-peer-action="pair-window"]').textContent = '允许配对 10 分钟';
+        const previous = pairingWindows.get(localId);
+        changePairingWindow(previous?.until > Date.now(), '', previous);
       }
     };
   }

@@ -2,7 +2,7 @@ use crate::{Backend, CommandResult};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
-    fs::{self, File, OpenOptions},
+    fs::File,
     io::{BufWriter, Write},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -85,6 +85,7 @@ async fn write_records(
         .map_err(|_| "无法写入导出文件。")?;
     }
     output.flush().map_err(|_| "无法保存导出文件。")?;
+    output.get_ref().sync_all().map_err(|_| "无法保存导出文件。")?;
     Ok(count)
 }
 
@@ -108,21 +109,16 @@ pub async fn observation_export(
     let at = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|_| "系统时间不可用。")?;
-    let temp = path.with_extension(format!("{}.{}.part", std::process::id(), at.as_nanos()));
-    let file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&temp)
-        .map_err(|_| "无法创建导出文件。")?;
-    let result = write_records(file, &backend, query, at.as_millis())
-        .await
-        .and_then(|count| {
-            fs::rename(&temp, path)
-                .map(|_| Some(count))
-                .map_err(|_| "无法保存导出文件。".into())
-        });
-    if result.is_err() {
-        let _ = fs::remove_file(temp);
-    }
-    result
+    let (file, temp) = tempfile::NamedTempFile::new_in(path.parent().ok_or("导出路径无效。")?)
+        .map_err(|_| "无法创建导出文件。")?
+        .into_parts();
+    let count = write_records(file, &backend, query, at.as_millis()).await?;
+    temp.persist_noclobber(path).map_err(|err| {
+        if err.error.kind() == std::io::ErrorKind::AlreadyExists {
+            "导出位置已有同名文件，请选择其他名称。"
+        } else {
+            "无法保存导出文件。"
+        }
+    })?;
+    Ok(Some(count))
 }

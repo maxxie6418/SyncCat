@@ -76,6 +76,9 @@ func (c *Console) versionsPolicy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c.withSpace(w, r, func(ctx context.Context, space string, _ *os.Root) {
+		if !c.mayWrite(ctx, w, space) {
+			return
+		}
 		if err := c.Manager.SetSimpleVersioning(ctx, space, input.Count); err != nil {
 			consoleError(w, http.StatusBadRequest, err)
 			return
@@ -89,5 +92,5 @@ func policyInfo(policy syncthing.Versioning) (string, int, bool) {
 	if count == 0 && policy.Type == "simple" {
 		count = 5
 	}
-	return policy.Type, count, policy.FSPath == "" && (policy.Type == "" || policy.Type == "simple")
+	return policy.Type, count, policy.CanEdit()
 }

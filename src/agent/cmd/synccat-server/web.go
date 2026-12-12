@@ -31,7 +31,7 @@ func printActivationStatus() error {
 	return nil
 }
 
-func startWeb(ctx context.Context, address, assets string, console *webadmin.Console) (*http.Server, error) {
+func (s *backgroundState) startWeb(ctx context.Context, address, assets string, console *webadmin.Console) (*http.Server, error) {
 	status := func(ctx context.Context) (webadmin.Status, error) {
 		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
@@ -63,7 +63,9 @@ func startWeb(ctx context.Context, address, assets string, console *webadmin.Con
 		Handler: handler, BaseContext: func(net.Listener) context.Context { return ctx },
 		ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 15 * time.Second,
 	}
+	s.web.Store(true)
 	go func() {
+		defer s.web.Store(false)
 		if err := server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Print("Web 管理端监听已停止。")
 		}

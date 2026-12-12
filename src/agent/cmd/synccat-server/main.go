@@ -92,6 +92,7 @@ func serve(args []string) error {
 	network := connectivity.New(*state)
 	defer network.Close()
 	manager.SetTailnetPathProbe(network.HasBridgeSession)
+	manager.SetPeerRegistrationGuard(network.Forget)
 
 	if err := os.MkdirAll(filepath.Dir(*socket), 0700); err != nil {
 		return errors.New("无法创建本地管理目录。")
@@ -111,6 +112,7 @@ func serve(args []string) error {
 	var webServer *http.Server
 	var console *webadmin.Console
 	var background sync.WaitGroup
+	var components backgroundState
 	if *webListen != "" {
 		observation := observe.New(*state, os.Getenv("SYNCCAT_OBSERVATION_OFF") == "1")
 		defer observation.Close()
@@ -120,6 +122,7 @@ func serve(args []string) error {
 		console.UpdateSocket = os.Getenv("SYNCCAT_UPDATE_SOCKET")
 		console.Invites = shareinvite.New(manager, gate, os.Getenv("SYNCCAT_WEB_ORIGIN"), *spaces, shareinvite.Tailnet{
 			Listen: network.ListenInvite, Dialer: network.InviteDialer, SyncPort: tailnet.InviteSyncPort(),
+			Capture: network.CaptureInvite, Verify: network.VerifyInvite,
 			Bind: func(ctx context.Context, manager *syncthing.Manager, device string, address netip.Addr, added bool) error {
 				return network.BindInvite(ctx, manager, device, address, added)
 			},
@@ -139,7 +142,7 @@ func serve(args []string) error {
 			console.Backups = backups
 			defer func() { cancel(); backups.Close() }()
 		}
-		webServer, err = startWeb(ctx, *webListen, *webAssets, console)
+		webServer, err = components.startWeb(ctx, *webListen, *webAssets, console)
 		if errors.Is(err, webadmin.ErrActivationCode) {
 			return fmt.Errorf("Web 管理端启动失败：%w", err)
 		}
@@ -148,6 +151,8 @@ func serve(args []string) error {
 		} else {
 			defer webServer.Close()
 		}
+	} else {
+		log.Print("未启用 Web 管理端，备份调度、文件活动和网络采集均未启动。")
 	}
 	if err := manager.Start(ctx); err != nil {
 		if ctx.Err() != nil {
@@ -159,16 +164,11 @@ func serve(args []string) error {
 	<-gate
 	defer func() { cancel(); background.Wait() }()
 	background.Go(func() { connectivity.MaintainRoutes(ctx, manager, network, gate) })
-	if webServer != nil {
-		background.Go(func() { recordObservation(ctx, console) })
-		background.Go(func() { console.RecordActivity(ctx) })
-		if console.Backups != nil {
-			background.Go(console.Backups.Schedule)
-		}
-	}
+	background.Go(func() { connectivity.MaintainIdentities(ctx, manager, network, gate) })
+	components.start(ctx, console, &background)
 
 	server := &http.Server{
-		Handler:           newControlHandler(manager, *spaces, uint16(*port), gate),
+		Handler:           newControlHandler(manager, *spaces, uint16(*port), gate, network, func() any { return components.status(console) }),
 		BaseContext:       func(net.Listener) context.Context { return ctx },
 		ReadHeaderTimeout: 3 * time.Second,
 		ReadTimeout:       5 * time.Second,

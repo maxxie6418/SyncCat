@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
 import logo from '../assets/synccat-logo.svg';
 import { App as Console } from '../App';
+import { confirmLeavingSession } from '../FileDrafts';
 import { appInviteLink, dockerInviteLink, inviteFromFragment } from '../linkInvite';
 import { api, RequestError, sessionExpired } from './requests';
 import '../tokens.css';
@@ -12,6 +13,10 @@ import './web.css';
 
 type Session = { signedIn: boolean; needsActivation?: boolean; lockedUntil?: number; validForMillis?: number };
 const toMessage = (reason: unknown) => reason instanceof Error ? reason.message : '请求失败，请重试。';
+
+// Cookies are shared by tabs. Invalidate sibling consoles at each sign-in boundary
+// even if their next workspace poll would already carry the new session cookie.
+const sessionChanges = typeof BroadcastChannel === 'function' ? new BroadcastChannel('synccat-session') : undefined;
 
 function Authenticate({ activation, onSession, initialLock }: {
   activation: boolean;
@@ -45,6 +50,7 @@ function Authenticate({ activation, onSession, initialLock }: {
       const session = activation
         ? await api<Session>('/api/auth/activate', { code: fields.get('code'), username, password })
         : await api<Session>('/api/auth/login', { username, password });
+      sessionChanges?.postMessage('changed');
       onSession(session);
     } catch (reason) {
       if (reason instanceof RequestError && reason.status === 409) {
@@ -147,22 +153,36 @@ function App() {
   const [leaving, setLeaving] = useState(false);
 
   useEffect(() => {
-    const change = () => setIncoming(inviteFromFragment(window.location.hash));
+    const change = () => {
+      const next = inviteFromFragment(window.location.hash);
+      if ((next?.code !== incoming?.code || next?.mode !== incoming?.mode) && !confirmLeavingSession()) {
+        window.history.replaceState(null, '', window.location.pathname + window.location.search);
+        return;
+      }
+      setIncoming(next);
+    };
     window.addEventListener('hashchange', change);
     return () => window.removeEventListener('hashchange', change);
-  }, []);
+  }, [incoming]);
 
   useEffect(() => {
     if (incoming?.mode === 'invite') return;
     const controller = new AbortController();
-    api<Session>('/api/auth/session', undefined, controller.signal).then(setSession).catch(reason => {
+    api<Session>('/api/auth/session', undefined, controller.signal).then(result => {
+      if (!controller.signal.aborted) setSession(result);
+    }).catch(reason => {
       if (!controller.signal.aborted) setError(toMessage(reason));
     });
-    const expire = () => setSession({ signedIn: false });
+    const expire = () => { controller.abort(); setSession({ signedIn: false }); };
+    const restore = (event: PageTransitionEvent) => { if (event.persisted) expire(); };
     window.addEventListener(sessionExpired, expire);
+    window.addEventListener('pageshow', restore);
+    sessionChanges?.addEventListener('message', expire);
     return () => {
       controller.abort();
       window.removeEventListener(sessionExpired, expire);
+      window.removeEventListener('pageshow', restore);
+      sessionChanges?.removeEventListener('message', expire);
     };
   }, [incoming?.mode]);
 
@@ -239,10 +259,12 @@ function App() {
   }, [incoming, session?.signedIn]);
 
   async function logout() {
+    if (!confirmLeavingSession()) return;
     setLeaving(true);
     setError('');
     try {
       setSession(await api<Session>('/api/auth/logout', {}));
+      sessionChanges?.postMessage('changed');
     } catch (reason) {
       setError(toMessage(reason));
     } finally {

@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useState } from 'react';
 import { Modal } from './Modal';
 import { UpdateControls } from './UpdateControls';
+import { useDrafts } from './FileDrafts';
 import { DesktopRateLimits } from './RateLimits';
 import { Card, DisabledAction, Tabs, Tip } from './ui';
 import type { Workspace } from './useWorkspace';
@@ -62,13 +63,14 @@ function AutostartSetting() {
 }
 
 function UninstallSetting({ copyValue }: { copyValue: Workspace['copyValue'] }) {
+  const dirty = useDrafts().files.some(file => file.dirty);
   const [directories, setDirectories] = useState<[string, string] | null>();
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   useEffect(() => { void invoke<[string, string] | null>('uninstall_directories').then(setDirectories, () => setDirectories(null)); }, []);
-  return <Card title="卸载"><Setting name="卸载 SyncCat" description={directories === null ? '当前安装没有支持保留数据的卸载向导。' : undefined}>
-    <button className="btn" type="button" disabled={!directories} onClick={() => setConfirming(true)}>卸载选项</button>
+  return <Card title="卸载"><Setting name="卸载 SyncCat" description={dirty ? '卸载前，请先保存或取消编辑文件草稿。' : directories === null ? '当前安装没有支持保留数据的卸载向导。' : undefined}>
+    <button className="btn" type="button" disabled={dirty || !directories} onClick={() => setConfirming(true)}>卸载选项</button>
   </Setting>
     {confirming && directories ? <Modal title="卸载 SyncCat" busy={busy} onCancel={() => setConfirming(false)} onSubmit={event => {
       event.preventDefault();
@@ -112,7 +114,7 @@ export function SettingsView({ ws, theme, setTheme, openDiagnostics, showGuide }
   return <div className="settings-view">
     <header className="page-header"><div className="page-title-wrap"><h1>系统设置</h1><Tip text="管理本机应用外观、同步偏好和引擎。" /></div></header>
     <Tabs className="settings-tabs" label="系统设置分类" items={[
-      { id: 'general', label: '常规与资源', content: <>
+      { id: 'general', label: desktop ? '常规与资源' : '外观', content: <>
         <Card title="外观">
           <Setting name="主题"><select className="setting-select" aria-label="主题" value={theme} onChange={event => setTheme(event.currentTarget.value as Theme)}>
             <option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option>
@@ -125,7 +127,7 @@ export function SettingsView({ ws, theme, setTheme, openDiagnostics, showGuide }
         </Card>}
       </> },
       { id: 'sync', label: '同步与体验', content: <>
-        {ws.web ? <TransferSettings /> : <Card title="全局传输限速" tip="输入 0 表示不限速。">
+        {ws.web ? <TransferSettings /> : <Card title="全局传输限速" tip="适用于全部连接，包括局域网与 Tailnet。输入 0 表示不限速。">
           <DesktopRateLimits enabled={desktop && snapshot?.engineState === 'ready'} disabled={busy} />
         </Card>}
         {desktop && <Card title="自动暂停">

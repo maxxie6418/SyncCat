@@ -25,6 +25,8 @@ export function GlobalSearch({ ws, close, openPage, openSpace, openDevice, openA
   const activity = useResourceQuery(query && ws.connected ? read : null);
   const contains = (value: string) => value.toLowerCase().includes(query);
   const spaces = new Map(workspace?.spaces.map(space => [space.id, space.label || space.id]));
+  const local = workspace?.deviceId;
+  const localName = workspace?.deviceName || local;
   const results = [
     ...navigation.filter(item => (web || !('webOnly' in item)) && contains(item.title)).map(item => ({
       key: item.id, label: item.title, section: '页面', select: () => openPage(item.id),
@@ -32,8 +34,14 @@ export function GlobalSearch({ ws, close, openPage, openSpace, openDevice, openA
     ...Array.from(spaces, ([id, label]) => ({ id, label })).filter(item => query && contains(item.label)).slice(0, 6).map(item => ({
       key: `space/${item.id}`, label: item.label, section: '同步空间', select: () => openSpace(item.id),
     })),
-    ...(workspace?.devices ?? []).filter(device => query && contains(device.name || device.id)).slice(0, 6).map(device => ({
-      key: `device/${device.id}`, label: device.name || device.id, section: '设备', select: () => openDevice(device.id),
+    ...(local && localName && query && (contains(localName) || contains(local)) ? [{
+      key: 'local', label: localName, section: '本机设备', select: () => openDevice(local),
+    }] : []),
+    ...(workspace?.devices ?? []).filter(device => query && [device.name, device.alias, device.reportedName, device.id]
+      .some(value => value && contains(value))).slice(0, 6).map(device => ({
+      key: `device/${device.id}`, label: device.name || device.id,
+      section: ['设备', device.reportedName !== device.name && device.reportedName, device.id.split('-')[0]].filter(Boolean).join(' · '),
+      select: () => openDevice(device.id),
     })),
     ...Array.from(new Map((activity.value?.items ?? []).filter(item => spaces.has(item.space))
       .map(item => [`${item.space}/${item.path}`, item])).values()).slice(0, 8).map(item => ({
@@ -50,7 +58,7 @@ export function GlobalSearch({ ws, close, openPage, openSpace, openDevice, openA
     actions={<button type="button" className="btn" onClick={close}>关闭</button>}>
     <input data-dialog-focus type="search" className="setting-select" aria-label="搜索页面、空间、设备和文件活动"
       placeholder="页面、空间、设备和文件活动" value={text} onChange={event => setText(event.target.value)} />
-    <ul className="console-list" aria-label="搜索结果">
+    <ul className="console-list search-results" aria-label="搜索结果">
       {results.map(result => <li key={result.key}><button type="button" className="console-list-button"
         onClick={() => choose(result.select)}><span>{result.label}</span><small>{result.section}</small></button></li>)}
     </ul>

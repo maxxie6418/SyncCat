@@ -58,6 +58,13 @@ COPY agent/internal/updatefeed ./agent/internal/updatefeed
 COPY scripts/desktop-update-public-key.txt ./desktop-update-public-key.txt
 WORKDIR /src/agent
 RUN set -eu; \
+    SYNCCAT_TEST_RESTIC=/out/restic CGO_ENABLED=0 GOTOOLCHAIN=local \
+      go test -mod=readonly -count=1 -v -run '^Test(Backup|Background)' ./internal/webadmin ./cmd/synccat-server \
+      > /tmp/background-tests.log || { cat /tmp/background-tests.log; exit 1; }; \
+    cat /tmp/background-tests.log; \
+    grep -q '^--- PASS: TestBackupLocalRetentionAndRestore ' /tmp/background-tests.log; \
+    grep -q '^--- PASS: TestBackgroundIndependentOfWebListener ' /tmp/background-tests.log
+RUN set -eu; \
     release="$(tr -d '\r\n' < ../VERSION)"; \
     engine="$(jq -er '.version' ../syncthing.lock.json)"; \
     update_key="$(tr -d '\r\n' < ../desktop-update-public-key.txt)"; \

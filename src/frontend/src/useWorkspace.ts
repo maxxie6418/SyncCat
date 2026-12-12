@@ -172,7 +172,10 @@ export function useWorkspace(web = false) {
       result => result.created ? '已新建同步空间。' : '已定位到此目录的现有同步空间。', web),
     addDevice: (deviceId: string, label: string) => run('正在登记设备', () => commands.peer({ action: 'add_device', deviceId, label }), '已登记设备，连接状态以实际观测为准。', true),
     confirmDevice: (deviceId: string, label: string) => run('正在确认配对', () => commands.peer({ action: 'confirm_device', deviceId, label }), '已确认设备。', true),
-    renameDevice: (deviceId: string, label: string) => run('正在修改设备名称', () => commands.peer({ action: 'rename_device', deviceId, label }), '设备名称已更新。', true),
+    renameDevice: (deviceId: string, label: string) => {
+      const field = deviceId === snapshot?.deviceId ? '本机名称' : '本机备注';
+      return run('正在修改' + field, () => commands.peer({ action: 'rename_device', deviceId, label }), field + '已更新。', true);
+    },
     setPairingOpen: (open: boolean) => run(
       open ? '正在开放配对' : '正在关闭配对',
       () => commands.peer({ action: open ? 'open_pairing' : 'close_pairing' }),
@@ -200,3 +203,26 @@ export function useWorkspace(web = false) {
 }
 
 export type Workspace = ReturnType<typeof useWorkspace>;
+
+export function useScanAll(ws: Workspace) {
+  const [scanning, setScanning] = useState(false);
+  const [scanFailures, setScanFailures] = useState<Space[]>([]);
+  const scannable = ws.snapshot?.engineState === 'ready' ? ws.snapshot.spaces.filter(space => !space.paused) : [];
+  const disabled = !scannable.length || scanning || Boolean(ws.pending);
+  async function scanAll() {
+    if (disabled) return;
+    setScanning(true);
+    setScanFailures([]);
+    const failed: Space[] = [];
+    try {
+      for (const space of scannable) {
+        const result = await ws.scan(space.id);
+        if (!result.ok) failed.push(space);
+      }
+    } finally {
+      setScanFailures(failed);
+      setScanning(false);
+    }
+  }
+  return { scanAll, scanning, scanFailures, disabled };
+}

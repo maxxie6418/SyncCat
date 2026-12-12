@@ -175,18 +175,33 @@ func nativeSyncPort() (string, error) {
 }
 
 func (m *Manager) prepareNetwork(ctx context.Context) error {
-	if !m.nativeSync || m.networkPrepared {
+	if m.networkPrepared {
 		return nil
 	}
 	var options struct {
-		ListenAddresses       []string
-		LocalAnnounceEnabled  bool
-		GlobalAnnounceEnabled bool
-		RelaysEnabled         bool
-		NATEnabled            bool
+		LimitBandwidthInLan                 bool
+		ListenAddresses                     []string
+		LocalAnnounceEnabled                bool
+		GlobalAnnounceEnabled               bool
+		RelaysEnabled                       bool
+		NATEnabled                          bool
+		OverwriteRemoteDeviceNamesOnConnect bool
 	}
 	if err := m.rest(ctx, "GET", "config/options", nil, &options); err != nil {
 		return err
+	}
+	// A failed name migration must not prevent sync, pause or removal.
+	m.namesErr = m.prepareDeviceNames(ctx, options.OverwriteRemoteDeviceNamesOnConnect)
+	// Syncthing classifies the local Tailnet bridge as LAN. Apply the same
+	// scope to existing and new global/device limits. Zero still means unlimited.
+	if !options.LimitBandwidthInLan {
+		if err := m.rest(ctx, "PATCH", "config/options", map[string]bool{"limitBandwidthInLan": true}, nil); err != nil {
+			return err
+		}
+	}
+	if !m.nativeSync {
+		m.networkPrepared = true
+		return nil
 	}
 	if m.nativePort != 0 {
 		port := strconv.Itoa(int(m.nativePort))

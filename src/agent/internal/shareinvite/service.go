@@ -37,6 +37,7 @@ var (
 	errLimited  = errors.New("口令尝试次数过多，请稍后再试。")
 	errNetwork  = errors.New("暂时无法连接发送方，请确认对方在线和邀请网络可达。")
 	errProof    = errors.New("无法核验邀请设备的身份。")
+	errBinding  = errors.New("空间已登记，请在 Tailnet 可用后重试绑定。")
 )
 
 type Info struct {
@@ -77,10 +78,19 @@ type record struct {
 	lockUntil time.Time
 }
 
+// Only a device created by this specific invitation may complete a failed
+// automatic binding. Keep the token digest, never the link or password.
+type pendingBinding struct {
+	token                    [32]byte
+	issuer, receiver, folder string
+}
+
 // Tailnet callbacks are called with the same gate used by the desktop agent.
 type Tailnet struct {
 	Listen   func(context.Context, string) (net.Listener, netip.Addr, error)
 	Dialer   func(context.Context) func(context.Context, string, string) (net.Conn, error)
+	Capture  func(context.Context, bool) func(context.Context, netip.Addr) context.Context
+	Verify   func(context.Context, netip.Addr) bool
 	Bind     func(context.Context, *syncthing.Manager, string, netip.Addr, bool) error
 	SyncPort uint16
 }
@@ -91,6 +101,7 @@ type Service struct {
 	origin  string
 	spaces  string
 	tailnet Tailnet
+	pending map[pendingBinding]time.Time // protected by the local manager gate
 
 	mu    sync.Mutex
 	links map[[32]byte]*record
@@ -105,7 +116,7 @@ type Service struct {
 
 func New(manager *syncthing.Manager, gate chan struct{}, origin, spaces string, tailnet Tailnet) *Service {
 	return &Service{manager: manager, gate: gate, origin: strings.TrimSuffix(origin, "/"), spaces: spaces,
-		tailnet: tailnet, links: make(map[[32]byte]*record), now: time.Now}
+		tailnet: tailnet, links: make(map[[32]byte]*record), pending: make(map[pendingBinding]time.Time), now: time.Now}
 }
 
 func (s *Service) Local(ctx context.Context, operation func() error) error {
@@ -256,8 +267,16 @@ func (s *Service) join(ctx context.Context, request Request) (string, error) {
 		return "", err
 	}
 	req := syncthing.Request{ID: info.FolderID, DeviceID: remote.link.Issuer, Mode: info.Mode, Label: info.Label, Path: request.Path}
+	ip := endpoint.ip()
+	bindTailnet := endpoint.Pinned && isTailnet(ip) && endpoint.viaTailnet && s.tailnet.Bind != nil
+	if bindTailnet && remote.capture != nil {
+		ctx = remote.capture(ctx, ip)
+	}
 	var proof claim
 	err = s.Local(ctx, func() error {
+		if bindTailnet && s.tailnet.Verify != nil && !s.tailnet.Verify(ctx, ip) {
+			return errNetwork
+		}
 		if s.spaces != "" {
 			var err error
 			req.Path, err = s.manager.PrepareServiceSpace(request.Storage, request.Directory)
@@ -286,23 +305,75 @@ func (s *Service) join(ctx context.Context, request Request) (string, error) {
 		return "", errProof
 	}
 	var addresses []string
-	ip := endpoint.ip()
-	bindTailnet := endpoint.Pinned && isTailnet(ip) && remote.dial != nil && s.tailnet.Bind != nil
 	if !bindTailnet && info.Port != 0 {
 		origin, _ := url.Parse(endpoint.Origin)
 		addresses = []string{"tcp://" + net.JoinHostPort(origin.Hostname(), strconv.Itoa(int(info.Port))), "dynamic"}
 	}
 	err = s.Local(ctx, func() error {
-		added, err := s.manager.JoinLinkSpace(ctx, req, addresses)
-		if err != nil || !bindTailnet {
+		if bindTailnet && s.tailnet.Verify != nil && !s.tailnet.Verify(ctx, ip) {
+			return errNetwork
+		}
+		now := s.now()
+		for key, expires := range s.pending {
+			if !expires.After(now) {
+				delete(s.pending, key)
+			}
+		}
+		token, _ := decodeToken(remote.link.Token)
+		key := pendingBinding{token, req.DeviceID, proof.Device, req.ID}
+		_, retry := s.pending[key]
+		var added bool
+		if retry {
+			if err := s.checkGrant(ctx, info, req.DeviceID); err != nil {
+				return err
+			}
+			// The local destination may have changed during the remote claim.
+			if _, err := s.manager.CheckLinkDestination(ctx, req); err != nil {
+				return err
+			}
+		} else {
+			var err error
+			added, err = s.manager.JoinLinkSpace(ctx, req, addresses)
+			if err != nil {
+				return err
+			}
+		}
+		if !bindTailnet {
+			if retry {
+				return errBinding
+			}
+			return nil
+		}
+		if err := s.bindDevice(ctx, req.DeviceID, ip, added || retry); err != nil {
+			s.pending[key] = info.Expires
 			return err
 		}
-		return s.tailnet.Bind(ctx, s.manager, req.DeviceID, ip, added)
+		delete(s.pending, key)
+		return nil
 	})
 	if err != nil {
 		return "", err
 	}
 	return info.FolderID, nil
+}
+
+func (s *Service) checkGrant(ctx context.Context, info Info, device string) error {
+	active, err := s.manager.LinkShareActive(ctx, info.FolderID, device, info.Mode)
+	if err != nil {
+		return err
+	}
+	if !active {
+		return errExpired
+	}
+	return nil
+}
+
+func (s *Service) bindDevice(ctx context.Context, device string, ip netip.Addr, owned bool) error {
+	if !owned {
+		return nil
+	}
+	// Only the route owner knows whether a pause or address was temporary.
+	return s.tailnet.Bind(ctx, s.manager, device, ip, true)
 }
 
 func (s *Service) redeem(ctx context.Context, token [32]byte, action string, req claim, tailPeer netip.Addr) (Info, error) {
@@ -331,11 +402,10 @@ func (s *Service) redeem(ctx context.Context, token [32]byte, action string, req
 	if invite.claimant != "" && invite.claimant != device {
 		return Info{}, errUsed
 	}
-	if invite.complete {
-		return info, nil
-	}
-	if err := invite.checkPassword(req.Password, s.now()); err != nil {
-		return Info{}, err
+	if !invite.complete {
+		if err := invite.checkPassword(req.Password, s.now()); err != nil {
+			return Info{}, err
+		}
 	}
 	err = s.Local(ctx, func() error {
 		if !invite.info.Expires.After(s.now()) {
@@ -348,14 +418,33 @@ func (s *Service) redeem(ctx context.Context, token [32]byte, action string, req
 		if current != invite.issuer {
 			return errExpired
 		}
-		invite.claimant = device
-		added, err := s.manager.AuthorizeLinkInvite(ctx, invite.info.FolderID, device, invite.info.Mode)
-		if err != nil {
-			return err
+		if tailPeer.IsValid() && s.tailnet.Verify != nil && !s.tailnet.Verify(ctx, tailPeer) {
+			return errNetwork
 		}
-		invite.added = invite.added || added
+		// A successful sender may still be answering a receiver's retry.
+		// Recheck the grant under the same gate as stop-sharing and removal.
+		if invite.complete || invite.added {
+			if err := s.checkGrant(ctx, info, device); err != nil {
+				if errors.Is(err, errExpired) {
+					delete(s.links, token)
+				}
+				return err
+			}
+			if invite.complete {
+				return nil
+			}
+			if !tailPeer.IsValid() || s.tailnet.Bind == nil {
+				return errBinding
+			}
+		} else {
+			invite.claimant = device
+			invite.added, err = s.manager.AuthorizeLinkInvite(ctx, info.FolderID, device, info.Mode)
+			if err != nil {
+				return err
+			}
+		}
 		if tailPeer.IsValid() && s.tailnet.Bind != nil {
-			return s.tailnet.Bind(ctx, s.manager, device, tailPeer, invite.added)
+			return s.bindDevice(ctx, device, tailPeer, invite.added)
 		}
 		return nil
 	})

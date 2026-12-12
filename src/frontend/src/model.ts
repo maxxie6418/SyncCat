@@ -23,10 +23,15 @@ export const syncModeLabels: Record<SyncMode, string> = {
 
 export interface Device {
   id: string;
+  // The service resolves the display name. Only alias is editable on this node.
   name: string;
+  alias?: string;
+  reportedName?: string;
   paused: boolean;
   connected?: boolean;
   tailnetBound?: boolean;
+  tailnetAutoBound?: boolean;
+  tailnetAutoBlocked?: boolean;
   tailnetOnline?: boolean;
   tailnetProbe?: 'checking' | 'reachable' | 'unconfirmed';
   path?: 'tcp' | 'quic' | 'relay' | 'tailnet';
@@ -89,7 +94,7 @@ export function directAddressRule(ip: string) {
 }
 
 export function observedTailnetTransport(deviceId: string, observation?: ObservationStatus) {
-  if (observation?.gap) return undefined;
+  if (observation?.gap || observation?.disabled) return undefined;
   const paths = new Set(observation?.paths.filter(link => link.deviceId === deviceId && link.channel === 'tailnet').map(link => link.path));
   const [path] = paths;
   return paths.size === 1 && (path === 'direct' || path === 'peer-relay' || path === 'derp') ? path : undefined;
@@ -98,7 +103,7 @@ export function observedTailnetTransport(deviceId: string, observation?: Observa
 // An outer Tailnet sample must belong to the current connection generation.
 // Parallel links carry no stable observation ID, so never assign mixed paths by index.
 export function currentNetworkLinks(device: Device, observation?: ObservationStatus, observedAt?: string) {
-  if (!device.connected) return [];
+  if (!device.connected || device.paused) return [];
   const links = device.connections?.length ? device.connections.map(link => ({ path: link.path, link }))
     : (device.paths?.length ? device.paths : [device.path]).map(path => ({ path, link: undefined }));
   const tailnet = links.filter(item => item.path === 'tailnet');
@@ -124,7 +129,7 @@ export function isCurrentExitObservation(record: ExitCheck | undefined, device: 
     const expected = observedTailnetTransport(device.id, observation);
     if (observation?.gap || expected !== record.tailnetTransport) return false;
   }
-  return !!record && device.connected === true && (record.channel || undefined) === device.path &&
+  return !!record && !device.paused && device.connected === true && (record.channel || undefined) === device.path &&
     (!primary || (record.connectionStarted === primary.startedAt && primary.path === device.path)) &&
     (record.channel === 'tailnet' || record.target === (device.address ?? ''));
 }
@@ -272,6 +277,8 @@ export interface DeviceNetwork {
   node?: string;
   name?: string;
   bound: boolean;
+  tailnetAutoBound?: boolean;
+  tailnetAutoBlocked?: boolean;
   route: 'native' | 'tailnet';
   peers: { id: string; name: string; address: string; online: boolean }[];
 }
@@ -287,14 +294,8 @@ export interface Status {
   tone: Tone;
 }
 
-export function deviceStatus(device: Device): Status {
-  if (device.paused) return { label: '已暂停', tone: 'warning' };
-  if (device.connected === true) return { label: '已连接', tone: 'good' };
-  if (device.connected === false) return { label: '未连接', tone: 'neutral' };
-  return { label: '连接状态未知', tone: 'neutral' };
-}
-
 export function deviceSyncStatus(device: Device): Status {
+  if (device.paused) return { label: '同步已暂停', tone: 'warning' };
   if (device.connected === true) return { label: '同步已连接', tone: 'good' };
   if (device.connected === false) return { label: '同步未连接', tone: 'neutral' };
   return { label: '同步状态未知', tone: 'neutral' };
@@ -316,6 +317,92 @@ export function nativePathLabel(path?: Device['path']) {
     case 'tailnet': return 'Tailnet';
     default: return '未知';
   }
+}
+
+interface Counter { received: number; sent: number }
+interface PeerCounter extends Counter { connections: string; links: Record<string, Counter> }
+export interface TrafficSample extends Counter {
+  engine: string; time: number; peers: Record<string, PeerCounter>; cpuMillis?: number; memory?: number;
+  readBytes?: number; writtenBytes?: number;
+}
+type DeviceLink = NonNullable<Device['connections']>[number];
+
+function linkKey(link: DeviceLink) {
+  return `${link.path ?? ''}/${link.startedAt}`;
+}
+
+export function linkCounters(connections: DeviceLink[]) {
+  const counts = new Map<string, number>();
+  for (const link of connections) {
+    const key = linkKey(link);
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return Object.fromEntries(connections.flatMap(link => {
+    const key = linkKey(link);
+    return counts.get(key) === 1 ? [[key, { received: link.inBytesTotal, sent: link.outBytesTotal }]] : [];
+  }));
+}
+
+// Both timestamps come from the node. Snapshot assembly can start before counters are read.
+export function freshTraffic(snapshot: Snapshot | null): snapshot is Snapshot & { traffic: NonNullable<Snapshot['traffic']> } {
+  return snapshot?.engineState === 'ready' && !!snapshot.traffic &&
+    Math.abs(Date.parse(snapshot.observedAt) - Date.parse(snapshot.traffic.at)) < 15_000;
+}
+
+function linkTrafficRate(snapshot: Snapshot | null, samples: TrafficSample[], peerId: string, link: DeviceLink) {
+  const before = samples.at(-2);
+  const current = samples.at(-1);
+  if (!before || !current || !freshTraffic(snapshot) || current.time !== Date.parse(snapshot.traffic.at) ||
+    current.time <= before.time || current.time - before.time >= 15_000) return undefined;
+  if (!(Date.parse(link.startedAt) > 0 && Date.parse(link.startedAt) <= before.time)) return undefined;
+  const key = linkKey(link);
+  const previousLink = before.peers[peerId]?.links[key];
+  const currentLink = current.peers[peerId]?.links[key];
+  if (!previousLink || !currentLink || currentLink.received < previousLink.received || currentLink.sent < previousLink.sent) return undefined;
+  const seconds = (current.time - before.time) / 1000;
+  return { incoming: (currentLink.received - previousLink.received) / seconds, outgoing: (currentLink.sent - previousLink.sent) / seconds };
+}
+
+export function observedPathLabel(channel?: string, path?: string) {
+  if (channel === 'tailnet') {
+    if (path === 'direct') return 'Tailnet · 直连';
+    if (path === 'derp') return 'Tailnet · DERP';
+    if (path === 'peer-relay') return 'Tailnet · Peer Relay';
+    return 'Tailnet · 路径未知';
+  }
+  if (path === 'tcp' || path === 'quic' || path === 'relay') return nativePathLabel(path);
+  return channel === 'native' ? '原生 · 路径未知' : '未知';
+}
+
+// A selected route is a preference. Only comparable counters from a concrete
+// connection can establish traffic on a path, never delivery of a particular file.
+export function deviceEvidence(device: Device, snapshot: Snapshot | null, samples: TrafficSample[]) {
+  const observation = snapshot?.observation;
+  const links = currentNetworkLinks(device, observation, snapshot?.observedAt).map(item => {
+    const rate = item.link && linkTrafficRate(snapshot, samples, device.id, item.link);
+    const active = rate && (rate.incoming > 0 || rate.outgoing > 0);
+    const label = item.path === 'tailnet' ? observedPathLabel('tailnet', item.transport) : nativePathLabel(item.path);
+    const at = item.transport && observation?.at ? new Date(observation.at).toISOString() : snapshot?.observedAt;
+    return { ...item, rate, label, active, at };
+  });
+  const active = links.filter(item => item.active);
+  const names = (rows: typeof links) => rows.map(row => row.label).join(' / ');
+  const trafficAt = links.some(item => item.rate) ? snapshot?.traffic?.at : undefined;
+  const activity = active.length ? names(active) : links.length && links.every(item => item.rate) ? '无流量' : '未知';
+  return {
+    route: device.selectedRoute === 'tailnet' ? 'Tailnet' : device.selectedRoute === 'native' ? '原生' : '未知',
+    sync: deviceSyncStatus(device), presence: tailnetPresenceStatus(device),
+    paths: names(links) || '未知', links, activity, trafficAt,
+    syncAt: snapshot?.observedAt,
+    pathAt: links.find(link => link.transport)?.at ?? links[0]?.at,
+  };
+}
+
+export function scopedTransfers<T extends { device?: string }, R>(items: T[], recent: R[], deviceId?: string) {
+  // Recently applied files and unattributed receive entries are local evidence only.
+  const localCount = recent.length + items.filter(item => !item.device).length;
+  return deviceId ? { items: items.filter(item => item.device === deviceId), recent: [], localCount }
+    : { items, recent, localCount };
 }
 
 export function engineStatus(snapshot: Snapshot | null, readError: string, desktop: boolean): Status {

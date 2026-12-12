@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Modal } from './Modal';
 import { displayTime, formatBytes, spaceStatus } from './model';
 import type { Space, SpaceStorage } from './model';
-import { Badge, Blank, Card, DisabledAction, Icon, Placeholder, Tip } from './ui';
-import type { Workspace } from './useWorkspace';
+import { Badge, Blank, Card, Icon, Tip } from './ui';
+import { useScanAll, type Workspace } from './useWorkspace';
 import { useConflicts } from './useConflicts';
 import type { ConflictNotice } from './useConflicts';
 import { SpaceActivity, SpaceInvitations, SpaceSharing } from './SpaceSharing';
@@ -16,7 +16,13 @@ import { api } from './web/requests';
 import { consoleURL, ResultNotice, useResourceQuery, VerifyDialog } from './web/consoleState';
 import './spaces.css';
 
-type Props = { showConflict: (notice: ConflictNotice) => void; ws: Workspace; selectedId: string | null; onSelect: (id: string | null) => void; focusInvitations?: boolean; startCreating?: boolean; openBrowser: (id: string) => void; openActivity: (id: string, action?: string, path?: string) => void };
+type Props = {
+  ws: Workspace; selectedId: string | null; onSelect: (id: string | null) => void;
+  focusInvitations?: boolean; startCreating?: boolean; joinedSpace?: string;
+  openDevice: (id?: string) => void; openQueue: (space: string) => void;
+  showConflict: (notice: ConflictNotice) => void; openBrowser: (id: string) => void;
+  openActivity: (id: string, action?: string, path?: string) => void;
+};
 type Change = { kind: 'rename' | 'remove' | 'pause' | 'scan' | 'ignore' | 'versions'; space: Space };
 
 function indexedSize(space: Space) {
@@ -145,13 +151,13 @@ function RetentionSettings({ space, web, dismiss }: { space: Space; web: boolean
     <label className="app-modal-field">版本保留天数<input type="number" min={0} max={36500} step={1} required
       value={maxDays} disabled={!current.value?.editable} onChange={event => setDays(event.target.value)} /></label>
     <small>数量设为 0 时停用，同时将天数设为 0。保留天数设为 0 时，仅按数量保留。缩短保留期限可能清理已有的引擎归档。</small>
-    {current.value && !current.value.editable && <p role="status" className="muted">当前使用自定义版本策略。</p>}
+    {current.value && !current.value.editable && <p role="status" className="muted">{web ? '此空间未开放网页写入或使用了自定义版本策略。' : '当前使用自定义版本策略。'}</p>}
     <ResultNotice pending={!current.value} error={current.error} />
   </VerifyDialog>;
 }
 
-function Details({ space, ws, change, openBrowser, openActivity, showConflict }: Pick<Props, 'ws' | 'openBrowser' | 'openActivity' | 'showConflict'> & {
-  space: Space; change: (value: Change) => void;
+function Details({ space, ws, change, openBrowser, openActivity, showConflict, openDevice, openQueue, back }: Pick<Props, 'ws' | 'openBrowser' | 'openActivity' | 'showConflict' | 'openDevice' | 'openQueue'> & {
+  space: Space; change: (value: Change) => void; back?: () => void;
 }) {
   const conflicts = useConflicts(ws);
   const matches = conflicts.value?.items.filter(item => item.space === space.id) ?? [];
@@ -159,25 +165,19 @@ function Details({ space, ws, change, openBrowser, openActivity, showConflict }:
   const status = spaceStatus(space);
   const time = displayTime(ws.snapshot?.observedAt);
   return <section className="sp-detail" aria-label="当前空间">
-    <header className="sp-head"><div className="sp-title"><i aria-hidden="true" /><h1 title={space.label || space.id}>{space.label || space.id}</h1><Badge status={status} /></div>
+    <header className="sp-head">
+      {back && <button type="button" className="btn sp-back" onClick={back}><Icon name="next" />返回目录</button>}
+      <div className="sp-title"><i aria-hidden="true" /><h1 title={space.label || space.id}>{space.label || space.id}</h1><Badge status={status} /></div>
       <div className="sp-tools">
         <button className="btn sp-square" title="扫描此空间" aria-label="扫描此空间" disabled={disabled || space.paused} onClick={() => void ws.scan(space.id)}><Icon name="refresh" /></button>
-        <button className="btn sp-square" title={ws.web ? '浏览空间' : '打开目录'} aria-label={ws.web ? '浏览空间' : '打开目录'} disabled={disabled}
-          onClick={() => ws.web ? openBrowser(space.id) : void ws.open(space.id)}><Icon name="folder" /></button>
+        <button className="btn sp-square" title="浏览空间" aria-label="浏览空间" disabled={disabled}
+          onClick={() => openBrowser(space.id)}><Icon name="folder" /></button>
         <button className="btn sp-square" title={space.paused ? '恢复同步' : '暂停同步'} aria-label={space.paused ? '恢复同步' : '暂停同步'}
           disabled={disabled} onClick={() => space.paused ? void ws.togglePause(space) : change({ kind: 'pause', space })}><Icon name={space.paused ? 'play' : 'pause'} /></button>
       </div>
     </header>
-    <Card title="空间详情">
-      <dl className="sp-facts">
-        <div><dt>本地路径</dt><dd><button className="sp-copy mono" title={'点击复制：' + space.path} aria-label="复制本地路径" onClick={() => void ws.copyValue(space.path, '空间路径')}>{space.path}</button></dd></div>
-        <div><dt>Folder ID</dt><dd><button className="sp-copy mono" title={'点击复制：' + space.id} aria-label="复制 Folder ID" onClick={() => void ws.copyValue(space.id, 'Folder ID')}>{space.id}</button></dd></div>
-        <div><dt>本机索引规模</dt><dd className="mono">{indexedSize(space) || '未取得索引数据'}</dd></div>
-        <div><dt>最近观测</dt><dd className="mono">{time || '尚无观测'}</dd></div>
-      </dl>
-      {(space.issue || status.tone === 'error' || space.state === 'unknown' && !space.paused) && <p className="sp-inline-issue" role="status">{space.issue || (status.tone === 'error' ? '引擎报告空间异常，未返回详细原因。' : '尚未取得此空间的引擎状态。')}</p>}
-    </Card>
-    <SpaceSharing space={space} ws={ws} />
+    {(space.issue || status.tone === 'error' || space.state === 'unknown' && !space.paused) && <p className="sp-inline-issue" role="status">{space.issue || (status.tone === 'error' ? '引擎报告空间异常，未返回详细原因。' : '尚未取得此空间的引擎状态。')}</p>}
+    <SpaceSharing space={space} ws={ws} openDevice={openDevice} openQueue={openQueue} showConflict={showConflict} />
     {(matches.length > 0 || conflicts.error || conflicts.value?.partial) && <Card title="近期冲突" tip="近 30 天内记录且仍存在的冲突副本。">
       <ul className="space-conflicts">{matches.map(item => <li key={item.id}>
         <button type="button" className="text-btn" onClick={() => showConflict(item)}>{item.path}</button>
@@ -185,10 +185,15 @@ function Details({ space, ws, change, openBrowser, openActivity, showConflict }:
       </li>)}</ul>
       {(conflicts.error || conflicts.value?.partial) && <small role="status" className="muted">{conflicts.error || '仅显示可核对的近期冲突'}</small>}
     </Card>}
-    <SpaceActivity ws={ws} space={space} openActivity={openActivity} />
-    <Card title="附属重点关注" action={<DisabledAction>离开前一键核验</DisabledAction>}>
-      <Placeholder>重点关注暂未接入</Placeholder>
+    <Card title="空间详情" action={!ws.web && <button type="button" className="text-btn" disabled={disabled} onClick={() => void ws.open(space.id)}>打开目录</button>}>
+      <dl className="sp-facts">
+        <div><dt>本地路径</dt><dd><button className="sp-copy mono" title={'点击复制：' + space.path} aria-label="复制本地路径" onClick={() => void ws.copyValue(space.path, '空间路径')}>{space.path}</button></dd></div>
+        <div><dt>Folder ID</dt><dd><button className="sp-copy mono" title={'点击复制：' + space.id} aria-label="复制 Folder ID" onClick={() => void ws.copyValue(space.id, 'Folder ID')}>{space.id}</button></dd></div>
+        <div><dt>本机索引规模</dt><dd className="mono">{indexedSize(space) || '未取得索引数据'}</dd></div>
+        <div><dt>最近观测</dt><dd className="mono">{time || '尚无观测'}</dd></div>
+      </dl>
     </Card>
+    <SpaceActivity ws={ws} space={space} openActivity={openActivity} conflicts={matches} showConflict={showConflict} />
     <Card title="基础设置">
       <div className="sp-settings">
         <div><div><strong>空间名称</strong><small>{space.label || space.id}</small></div>
@@ -209,8 +214,26 @@ function Details({ space, ws, change, openBrowser, openActivity, showConflict }:
   </section>;
 }
 
-export function SpacesView({ ws, selectedId, onSelect, focusInvitations, startCreating, openBrowser, openActivity, showConflict, onJoinLink }: Props & { onJoinLink: () => void }) {
+export function SpacesView({ ws, selectedId, onSelect, focusInvitations, startCreating, openBrowser, openActivity, showConflict, onJoinLink, joinedSpace, openDevice, openQueue }: Props & { onJoinLink: () => void }) {
+  const view = useRef<HTMLDivElement>(null);
   const selectedEntry = useRef<HTMLButtonElement>(null);
+  const [media] = useState(() => window.matchMedia('(max-width: 1059px), (max-height: 520px)'));
+  const [compact, setCompact] = useState(media.matches);
+  const [detail, setDetail] = useState(Boolean(selectedId && !focusInvitations));
+  const returning = useRef(false);
+  useEffect(() => {
+    const resize = () => {
+      // Keep the current operation mounted when switching to a single pane.
+      // The submit button can disappear when a link is issued, leaving focus on body.
+      if (media.matches && view.current?.querySelector('.sp-detail:focus-within, .sp-detail dialog[open]')) {
+        setDetail(true);
+      }
+      setCompact(media.matches);
+    };
+    media.addEventListener('change', resize);
+    return () => media.removeEventListener('change', resize);
+  }, [media]);
+  const { scanAll, disabled: scanDisabled, scanFailures } = useScanAll(ws);
   const [query, setQuery] = useState('');
   const [change, setChange] = useState<Change | null>(null);
   const [creating, setCreating] = useState(Boolean(startCreating));
@@ -222,14 +245,37 @@ export function SpacesView({ ws, selectedId, onSelect, focusInvitations, startCr
   const spaces = ready ? ws.snapshot!.spaces : [];
   const term = query.trim().toLowerCase();
   const visible = spaces.filter(space => !term || [space.label, space.path, space.id].some(value => value.toLowerCase().includes(term)));
-  const selected = visible.find(item => item.id === selectedId) ?? visible[0];
+  const [awaitingJoin, setAwaitingJoin] = useState(joinedSpace);
+  const locating = awaitingJoin && awaitingJoin === selectedId && !spaces.some(item => item.id === awaitingJoin);
+  const selected = visible.find(item => item.id === selectedId) ?? (locating ? undefined : visible[0]);
+  const detailOnly = compact && detail && !!selected;
+  function selectSpace(id: string) {
+    onSelect(id);
+    setDetail(true);
+  }
   const fallbackId = spaces.find(item => item.id === selectedId)?.id ?? spaces[0]?.id ?? null;
   useEffect(() => {
-    if (ready && selectedId !== fallbackId) onSelect(fallbackId);
-  }, [selectedId, fallbackId, onSelect, ready]);
-  useEffect(() => {
-    selectedEntry.current?.scrollIntoView({ block: 'nearest' });
-  }, [selected?.id, query]);
+    if (!ready || locating) return;
+    if (awaitingJoin) setAwaitingJoin(undefined);
+    if (selectedId !== fallbackId) {
+      setDetail(false);
+      onSelect(fallbackId);
+    }
+  }, [selectedId, fallbackId, onSelect, ready, awaitingJoin, locating]);
+  useLayoutEffect(() => {
+    const entry = selectedEntry.current;
+    if (detailOnly || !entry?.parentElement) return;
+    if (returning.current) {
+      entry.focus({ preventScroll: true });
+      returning.current = false;
+    }
+    const reveal = () => entry.scrollIntoView({ block: 'nearest' });
+    reveal();
+    // New invitations and viewport changes may reduce the visible directory.
+    const observer = new ResizeObserver(reveal);
+    observer.observe(entry.parentElement);
+    return () => observer.disconnect();
+  }, [selected?.id, query, detailOnly]);
   const knownTotal = spaces.length > 0 && spaces.every(space => space.localBytes != null);
   const sum = knownTotal ? formatBytes(spaces.reduce((bytes, space) => bytes + (space.localBytes ?? 0), 0)) : '';
   const inactive = !ws.connected || !!ws.pending;
@@ -245,7 +291,7 @@ export function SpacesView({ ws, selectedId, onSelect, focusInvitations, startCr
     setQuery('');
     const { spaceId } = result.snapshot;
     if (selected?.id === spaceId) selectedEntry.current?.scrollIntoView({ block: 'nearest' });
-    onSelect(spaceId);
+    selectSpace(spaceId);
   }
 
   let emptyTitle = '尚无同步空间';
@@ -259,33 +305,46 @@ export function SpacesView({ ws, selectedId, onSelect, focusInvitations, startCr
   } else if (!ready) {
     emptyTitle = '等待读取同步空间';
     emptyDetail = '';
+  } else if (locating) {
+    emptyTitle = '已加入，正在读取空间';
+    emptyDetail = '等待同步引擎更新列表，也可以刷新或选择其他空间。';
   } else if (spaces.length && !visible.length) {
     emptyTitle = '没有匹配的空间';
     emptyDetail = '可按空间名称、路径或 Folder ID 搜索。';
   }
 
-  return <div className="spaces-view">
+  return <div ref={view} className="spaces-view" data-compact={compact} data-detail={detailOnly}>
     <aside className="sp-master" aria-label="空间目录">
       <div className="sp-master-top">
-        <div className="sp-head"><div className="sp-title"><h2>同步文件夹</h2><Tip text="按名称、路径或 Folder ID 搜索。点击加号添加本地目录。" /></div><div className="sp-tools">
+        <div className="sp-head"><div className="sp-title"><h2>同步文件夹</h2><Tip text="按名称、路径或 Folder ID 搜索。扫描全部会扫描所有未暂停的空间，不受搜索条件限制。" /></div><div className="sp-tools">
+          <button type="button" className="text-btn" title="扫描全部未暂停的空间" aria-label="扫描全部空间" disabled={scanDisabled} onClick={() => void scanAll()}>扫描全部</button>
           <button className="btn sp-square" title="刷新空间列表" aria-label="刷新空间列表" disabled={inactive} onClick={() => void ws.refresh()}><Icon name="refresh" /></button>
           <button className="btn primary sp-square" title="新建同步空间" aria-label="新建同步空间" disabled={inactive || !ready} onClick={() => setCreating(true)}><Icon name="plus" /></button>
         </div></div>
-        <label className="sp-search"><Icon name="search" /><input type="search" aria-label="搜索空间名称或路径" placeholder="搜索空间名称或路径…" value={query} onChange={e => setQuery(e.currentTarget.value)} /></label>
-        <button type="button" className="btn" disabled={inactive || !ready} onClick={onJoinLink}>通过链接加入</button>
+        <label className="sp-search"><Icon name="search" /><input type="search" aria-label="搜索空间名称或路径" placeholder="搜索空间名称或路径…" value={query}
+          onChange={e => { setQuery(e.currentTarget.value); setDetail(false); }} /></label>
+        <div className="sp-access">
+          <button type="button" className="btn" disabled={inactive || !ready} onClick={onJoinLink}>通过链接加入</button>
+          <SpaceInvitations ws={ws} compact={compact} focusOnOpen={focusInvitations} onAccepted={id => { setQuery(''); selectSpace(id); }} />
+        </div>
       </div>
       <div className="sp-list">
-        {visible.map(item => <button key={item.id} type="button" className="sp-entry" ref={selected?.id === item.id ? selectedEntry : undefined} aria-current={selected?.id === item.id ? 'true' : undefined} onClick={() => onSelect(item.id)}>
+        {scanFailures.length > 0 && <div className="sp-inline-issue" role="status">扫描请求未提交
+          {scanFailures.map(item => <button type="button" className="text-btn" key={item.id} onClick={() => { setQuery(''); selectSpace(item.id); }}>{item.label || item.id}</button>)}
+        </div>}
+        {visible.map(item => <button key={item.id} type="button" className="sp-entry" ref={selected?.id === item.id ? selectedEntry : undefined} aria-current={selected?.id === item.id ? 'true' : undefined} onClick={() => selectSpace(item.id)}>
           <span className="sp-entry-head"><span className="sp-name"><Icon name="folder" /><strong>{item.label || item.id}</strong></span><Badge status={spaceStatus(item)} /></span>
           <span className="sp-meta"><span className="mono" title={item.path}>{item.path}</span>{indexedSize(item) && <small>{indexedSize(item)}</small>}</span>
         </button>)}
-        {!visible.length && <div className="sp-list-empty">{ready ? spaces.length ? '未找到匹配项' : '尚未添加文件夹' : '暂无可显示的目录'}</div>}
+        {compact && locating && <div role="status" className="sp-list-empty">{emptyTitle}</div>}
+        {!visible.length && !locating && <div className="sp-list-empty">{compact ? emptyTitle : ready ? spaces.length ? '未找到匹配项' : '尚未添加文件夹' : '暂无可显示的目录'}
+          {compact && ready && !!term && <button className="text-btn" onClick={() => setQuery('')}>清除搜索</button>}</div>}
       </div>
-      <SpaceInvitations ws={ws} focusOnOpen={focusInvitations} onAccepted={id => { setQuery(''); onSelect(id); }} />
       <footer className="sp-count mono"><span>{ready ? term ? visible.length + ' / ' + spaces.length + ' 个空间' : spaces.length + ' 个空间' : '空间数待获取'}</span><span>{sum}</span></footer>
     </aside>
-    {selected ? <Details showConflict={showConflict} key={selected.id} space={selected} ws={ws} change={setChange} openBrowser={openBrowser} openActivity={openActivity} /> :
-      <section className="sp-empty"><Blank title={emptyTitle} detail={emptyDetail} />{ready && !!term && <button className="text-btn" onClick={() => setQuery('')}>清除搜索</button>}</section>}
+    {(!compact || detailOnly) && (selected ? <Details showConflict={showConflict} key={selected.id} space={selected} ws={ws} change={setChange} openBrowser={openBrowser} openActivity={openActivity} openDevice={openDevice} openQueue={openQueue}
+      back={compact ? () => { returning.current = true; setDetail(false); } : undefined} /> :
+      <section className="sp-empty"><Blank title={emptyTitle} detail={emptyDetail} />{ready && !!term && <button className="text-btn" onClick={() => setQuery('')}>清除搜索</button>}</section>)}
     {creating && <Modal title="新建同步空间" size="medium" busy={Boolean(ws.pending)} onCancel={() => setCreating(false)}
       onSubmit={event => {
         event.preventDefault();

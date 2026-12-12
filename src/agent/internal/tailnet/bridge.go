@@ -200,7 +200,7 @@ func (m *Manager) RefreshBridge(ctx context.Context, engine string, paired []str
 	allowed := make(map[string]binding, len(m.bindings))
 	if ready {
 		for _, device := range paired {
-			if entry, found := m.bindings[device]; found && entry.Scope == scope {
+			if entry, found := m.activeBinding(device); found && entry.Scope == scope {
 				allowed[device] = entry
 			}
 		}
@@ -245,7 +245,7 @@ func (m *Manager) openOutgoing(ctx context.Context, device, preferred string) (s
 	if m.server == nil {
 		return "", errors.New("请先完成本机 Tailnet 授权。")
 	}
-	entry, found := m.bindings[device]
+	entry, found := m.activeBinding(device)
 	snapshot, err := m.peerStatus(ctx)
 	if err != nil {
 		return "", err

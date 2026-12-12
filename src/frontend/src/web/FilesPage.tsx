@@ -1,15 +1,16 @@
-import { useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react';
+import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Badge, Blank, Card, Icon } from '../ui';
 import { formatBytes } from '../model';
 import { api, request, RequestError } from './requests';
-import { consoleURL, errorMessage, ResultNotice, useConsoleQuery, useResourceQuery, VerifyDialog } from './consoleState';
+import { consoleURL, errorMessage, ResultNotice, useResourceQuery, VerifyDialog } from './consoleState';
 import { desktop } from '../runtime';
+import { useDrafts, useFileAccess, type Draft } from '../FileDrafts';
 import { MarkdownPreview } from './MarkdownPreview';
 import { useFileQueue } from './ActivityPage';
 import { DirectoryTree, listFiles } from './DirectoryTree';
 import type { Entry } from './DirectoryTree';
 
-type Preview = { text: string; tag?: string; image?: string; mime?: string };
+type Preview = { text: string; tag?: string; image?: string; mime?: string; updating?: boolean };
 type CopyPath = (path: string, label: string) => Promise<boolean>;
 type ShowRecovery = (space: string, view: 'conflicts' | 'versions', path: string) => void;
 
@@ -30,6 +31,51 @@ function FileSystemAction({ label, complete, run }: { label: string; complete?: 
   }
   return <><button type="button" className="btn" disabled={busy} onClick={() => void submit()}>{label}</button>
     {result && <small role={result.error ? 'alert' : 'status'}>{result.text}</small>}</>;
+}
+
+function FileExport({ space, path }: { space: string; path: string }) {
+  const job = useRef<string | null>(null);
+  const [state, setState] = useState<'idle' | 'running' | 'cancelling' | 'done'>('idle');
+  const [error, setError] = useState('');
+  useEffect(() => () => {
+    const tag = job.current;
+    job.current = null;
+    if (tag) void desktop.cancelExport(tag).catch(() => {});
+  }, []);
+  async function start() {
+    if (job.current) return;
+    const tag = crypto.randomUUID();
+    job.current = tag;
+    setError('');
+    setState('running');
+    try {
+      const saved = await desktop.exportLocalFile(space, path, tag);
+      setState(saved ? 'done' : 'idle');
+    } catch (reason) {
+      setState('idle');
+      setError(errorMessage(reason));
+    } finally { job.current = null; }
+  }
+  async function cancel() {
+    const tag = job.current;
+    if (!tag) return;
+    setState('cancelling');
+    try { await desktop.cancelExport(tag); }
+    catch (reason) {
+      if (job.current !== tag) return;
+      setState('running');
+      setError(errorMessage(reason));
+    }
+  }
+  const busy = state === 'running' || state === 'cancelling';
+  return <>
+    {busy ? <button type="button" className="btn" disabled={state === 'cancelling'} onClick={() => void cancel()}>
+      {state === 'cancelling' ? '正在取消…' : '取消导出'}
+    </button> : <button type="button" className="btn" onClick={() => void start()}>导出文件</button>}
+    {busy && <small role="status">正在导出，离开当前文件会取消导出。</small>}
+    {state === 'done' && <small role="status">文件已导出</small>}
+    {error && <small role="alert">{error}</small>}
+  </>;
 }
 
 export function useTextPreview(url: string | null) {
@@ -69,21 +115,37 @@ function FileFacts({ item, space, local }: { item: Entry; space: string; local: 
   </dl>;
 }
 
-function FilePreview({ item, space, refresh, writable, local, copyPath, showRecovery }: {
-  item: Entry; space: string; refresh: () => void; writable: boolean; local: boolean; copyPath: CopyPath; showRecovery?: ShowRecovery;
+function FilePreview({ item, space, refresh, revision, writable, local, copyPath, showRecovery }: {
+  item: Entry; space: string; refresh: () => void; revision: number; writable: boolean; local: boolean; copyPath: CopyPath; showRecovery?: ShowRecovery;
 }) {
-  const [draft, setDraft] = useState<string>();
-  const [draftTag, setDraftTag] = useState<string>();
+  const { files, put, drop, revoke, protected: guarded } = useDrafts();
+  const draft = writable ? files.find(file => file.space === space && file.path === item.path) : undefined;
+  const current = useRef<Draft | undefined>(undefined);
+  useLayoutEffect(() => {
+    current.current = draft;
+    return () => { current.current = undefined; };
+  }, [draft]);
+  // Clean editors need no retention on navigation.
+  useEffect(() => () => { if (draft && !draft.dirty) drop(draft); }, [draft, drop]);
   const [confirm, setConfirm] = useState(false);
   const [version, setVersion] = useState(0);
   const [formatJSON, setFormatJSON] = useState(true);
   const [renderMarkdown, setRenderMarkdown] = useState(true);
-  const view = consoleURL('file', { space, path: item.path, view: 'preview', version });
+  const view = consoleURL('file', { space, path: item.path, view: 'preview', version: version + revision });
   const read = useCallback(async (signal: AbortSignal): Promise<Preview> => {
-    if (local) return desktop.localFile<Preview>({ action: 'preview', space, path: item.path });
-    const response = await request(view, { signal });
-    return { text: await response.text(), tag: response.headers.get('ETag') ?? undefined };
-  }, [item.path, local, space, view]);
+    if (local) {
+      const value = await desktop.localFile<Preview>({ action: 'preview', space, path: item.path });
+      if (value.tag) value.updating = await desktop.updateWillExit();
+      return value;
+    }
+    try {
+      const response = await request(view, { signal });
+      return { text: await response.text(), tag: response.headers.get('ETag') ?? undefined };
+    } catch (reason) {
+      if (!signal.aborted && reason instanceof RequestError && reason.status === 403) revoke(space);
+      throw reason;
+    }
+  }, [item.path, local, revoke, space, view]);
   const preview = useResourceQuery(item.preview === 'text' || item.preview === 'image' && local ? read : null);
   const text = preview.value;
   const source = text?.text;
@@ -95,24 +157,29 @@ function FilePreview({ item, space, refresh, writable, local, copyPath, showReco
   }, [item.name, source]);
   const image = local ? text?.image && `data:${text.mime};base64,${text.image}` : view;
   const link = consoleURL('file', { space, path: item.path });
+  const conflict = draft && (draft.conflict || (text && text.tag !== draft.tag));
+  const canSave = guarded && draft?.dirty && !conflict && text?.tag === draft.tag;
   async function save() {
-    if (draft === undefined || !draftTag) return;
+    // Administrator verification is asynchronous. A disconnect, logout or revocation
+    // can unmount this editor before the verification response arrives.
+    if (!canSave || !draft || current.current !== draft) return;
     try {
       if (local) {
-        const result = await desktop.localFile<{ changed: boolean }>({ action: 'save', space, path: item.path, text: draft, tag: draftTag });
+        const result = await desktop.localFile<{ changed: boolean }>({ action: 'save', space, path: item.path, text: draft.text, tag: draft.tag });
         if (result.changed) throw new RequestError('文件已发生变化，请刷新后重新操作。', 409);
       } else {
-        await request(link, { method: 'PUT', headers: { 'Content-Type': 'text/plain', 'If-Match': draftTag }, body: draft });
+        await request(link, { method: 'PUT', headers: { 'Content-Type': 'text/plain', 'If-Match': draft.tag }, body: draft.text });
       }
     } catch (reason) {
-      if (reason instanceof RequestError && reason.status === 409) {
-        setDraftTag(undefined);
+      if (reason instanceof RequestError && reason.status === 403) revoke(space);
+      if (reason instanceof RequestError && reason.status === 409 && current.current === draft) {
+        put({ ...draft, conflict: true });
         setConfirm(false);
         setVersion(value => value + 1);
       }
       throw reason;
     }
-    setDraft(undefined);
+    drop(draft);
     setVersion(value => value + 1);
     refresh();
   }
@@ -120,7 +187,7 @@ function FilePreview({ item, space, refresh, writable, local, copyPath, showReco
     <button type="button" className="btn" onClick={() => void copyPath(item.path, '相对路径')}>复制路径</button>
     {local ? <>
       <FileSystemAction label="系统打开" run={() => desktop.openLocation(space, item.path, false)} />
-      <FileSystemAction label="导出文件" complete="文件已导出" run={() => desktop.exportLocalFile(space, item.path)} />
+      <FileExport space={space} path={item.path} />
     </> : <a className="btn" href={link} download>下载</a>}
   </div>}>
     <FileFacts item={item} space={space} local={local} />
@@ -138,17 +205,22 @@ function FilePreview({ item, space, refresh, writable, local, copyPath, showReco
         onClick={() => setRenderMarkdown(current => !current)}>Markdown 预览</button> : null}
       {draft === undefined && source !== undefined && (renderMarkdown && markdown ? <MarkdownPreview source={source} />
         : <pre className="file-preview-text">{formatJSON && json !== undefined ? json : source}</pre>)}
-      {draft !== undefined && <textarea aria-label="文件内容" className="file-editor" value={draft} onChange={event => setDraft(event.target.value)} />}
-      {draft !== undefined && !draftTag && <p role="alert" className="app-modal-problem">文件已变化。请先复制草稿，取消编辑后核对最新版本。</p>}
-      {writable && text?.tag && <div className="console-actions">
-        {draft === undefined ? <button className="btn" onClick={() => { setDraft(text.text ?? ''); setDraftTag(text.tag); }}>编辑文本</button> : <>
-          <button className="btn" onClick={() => setDraft(undefined)}>取消编辑</button>
-          <button className="btn primary" disabled={!draftTag || draft === text.text} onClick={() => setConfirm(true)}>保存修改</button>
+      {draft && <textarea aria-label="文件内容" className="file-editor" value={draft.text} readOnly={!guarded || !text || !!conflict}
+        onChange={event => put({ ...draft, text: event.target.value, dirty: event.target.value !== source })} />}
+      {conflict && <p role="alert" className="app-modal-problem">文件已变化。请先复制草稿，取消编辑后核对最新版本。</p>}
+      {text?.updating && <small role="status">更新可能自动退出应用，请在更新结束后刷新目录再编辑。</small>}
+      {writable && (draft || (text?.tag && !text.updating)) && <div className="console-actions">
+        {!draft ? <button className="btn" onClick={() => {
+          if (text?.tag) put({ space, path: item.path, tag: text.tag, text: text.text, dirty: false });
+        }}>编辑文本</button> : <>
+          <button className="btn" onClick={() => drop(draft)}>取消编辑</button>
+          <button className="btn primary" disabled={!canSave} onClick={() => setConfirm(true)}>保存修改</button>
+          {draft.dirty && <small role="status">草稿仅保留在当前会话</small>}
         </>}
       </div>}
     </>}
     {!item.preview && <p className="muted">{local ? '可通过系统打开。' : '下载后可用本地应用打开。'}</p>}
-    {confirm && <VerifyDialog title="保存文件" verify={!local} close={() => setConfirm(false)} run={save}>
+    {confirm && canSave && <VerifyDialog title="保存文件" verify={!local} close={() => setConfirm(false)} run={save}>
       <p>保存后进入空间同步，修改前的内容保留在历史版本。</p>
     </VerifyDialog>}
   </Card>;
@@ -157,17 +229,26 @@ function FilePreview({ item, space, refresh, writable, local, copyPath, showReco
 export function Directory({ space, writable, local = false, initialPath, copyPath, showRecovery }: {
   space: string; writable: boolean; local?: boolean; initialPath?: string; copyPath: CopyPath; showRecovery?: ShowRecovery;
 }) {
-  const [directory, setDirectory] = useState(() => initialPath?.slice(0, Math.max(0, initialPath.lastIndexOf('/'))) ?? '');
+  const { files, drop, revoke } = useDrafts();
+  const drafts = writable ? files.filter(file => file.space === space && file.dirty) : [];
+  const [target, setTarget] = useState<string | undefined>(() => initialPath ?? drafts[0]?.path);
+  const [directory, setDirectory] = useState(() => target?.slice(0, Math.max(0, target.lastIndexOf('/'))) ?? '');
   const [offset, setOffset] = useState(0);
   const [search, setSearch] = useState('');
   const query = useDeferredValue(search);
-  const [target, setTarget] = useState(initialPath);
   const [upload, setUpload] = useState<File>();
-  const locate = useCallback((signal: AbortSignal) => local
-    ? desktop.localFile<Entry>({ action: 'info', space, path: target ?? '' })
-    : api<Entry>(consoleURL('file', { space, path: target, view: 'info' }), undefined, signal), [local, space, target]);
+  const locate = useCallback(async (signal: AbortSignal) => {
+    if (local) return desktop.localFile<Entry>({ action: 'info', space, path: target ?? '' });
+    try {
+      return await api<Entry>(consoleURL('file', { space, path: target, view: 'info' }), undefined, signal);
+    } catch (reason) {
+      if (!signal.aborted && reason instanceof RequestError && reason.status === 403) revoke(space);
+      throw reason;
+    }
+  }, [local, revoke, space, target]);
   const located = useResourceQuery(target ? locate : null);
   const selected = located.value;
+  const missing = located.error && drafts.find(file => file.path === target);
   const [revision, setRevision] = useState(0);
   const [treeOpen, setTreeOpen] = useState(false);
   const [wide, setWide] = useState(() => window.matchMedia('(min-width: 1200px)').matches);
@@ -205,11 +286,22 @@ export function Directory({ space, writable, local = false, initialPath, copyPat
         {!wide && <button className="btn" aria-expanded={treeOpen} onClick={() => setTreeOpen(!treeOpen)}>目录树</button>}
         <button className="text-btn" onClick={() => move('')}>根目录</button>
         {directory ? directory.split('/').map((part, index, all) => <button className="text-btn" key={index} onClick={() => move(all.slice(0, index + 1).join('/'))}>{part}</button>) : null}
+        <button type="button" className="btn" onClick={() => { listing.refresh(); located.refresh(); setRevision(n => n + 1); }}>刷新目录</button>
       </nav>
+      {!!drafts.length && <div className="console-actions">
+        <label>未保存草稿 <select className="setting-select" value={drafts.some(file => file.path === target) ? target : ''}
+          onChange={event => {
+            const path = event.target.value;
+            move(path.slice(0, Math.max(0, path.lastIndexOf('/'))));
+            setTarget(path);
+          }}>
+          <option disabled value="">选择草稿</option>
+          {drafts.map(file => <option value={file.path} key={file.path}>{file.path}</option>)}
+        </select></label>
+      </div>}
       <div className="console-actions">
         <input type="search" className="setting-select" value={search} aria-label="搜索当前目录"
           placeholder="筛选当前目录" onChange={event => { setSearch(event.target.value); setOffset(0); }} />
-        <button type="button" className="btn" onClick={() => { listing.refresh(); located.refresh(); setRevision(n => n + 1); }}>刷新目录</button>
       </div>
       <ResultNotice error={listing.error} pending={!listing.value} />
       {listing.value && !listing.value.items.length && <Blank title={query ? '目录内没有匹配项' : '此目录没有可浏览的文件'} />}
@@ -231,8 +323,14 @@ export function Directory({ space, writable, local = false, initialPath, copyPat
         <button className="btn" disabled={!listing.value?.next} onClick={() => setOffset(listing.value?.next ?? 0)}>下一页</button>
       </div> : null}
     </Card>
-    {selected ? <FilePreview key={selected.path} item={selected} space={space} writable={writable} refresh={() => { listing.refresh(); located.refresh(); }} local={local} copyPath={copyPath} showRecovery={showRecovery} />
-      : <Card title="文件预览">{target ? <ResultNotice error={located.error} pending={!located.value} /> : <Blank title="选择文件查看详情" />}</Card>}
+    {selected ? <FilePreview key={selected.path} item={selected} space={space} revision={revision} writable={writable} refresh={() => { listing.refresh(); located.refresh(); }} local={local} copyPath={copyPath} showRecovery={showRecovery} />
+      : <Card title="文件预览">{target ? <ResultNotice error={located.error} pending={!located.value} /> : <Blank title="选择文件查看详情" />}
+        {missing && <>
+          <p>无法核对原文件。请复制草稿，或刷新目录后重试。</p>
+          <textarea aria-label="文件草稿" className="file-editor" readOnly value={missing.text} />
+          <button className="btn" onClick={() => drop(missing)}>取消编辑</button>
+        </>}
+      </Card>}
     {upload && <VerifyDialog title="上传文件" close={() => setUpload(undefined)} run={sendFile}>
       <p>{upload.name} · {formatBytes(upload.size)}</p><p>单文件上限 32 MiB。同名文件须选其他目录或改名。</p>
     </VerifyDialog>}
@@ -241,20 +339,39 @@ export function Directory({ space, writable, local = false, initialPath, copyPat
 
 export function ServerFiles({ spaceId, initialPath, copyPath, showRecovery }: { spaceId: string; initialPath?: string; copyPath: CopyPath; showRecovery: ShowRecovery }) {
   const [permission, setPermission] = useState<string>();
-  const accessURL = consoleURL('files/access', { space: spaceId });
-  const access = useConsoleQuery<{ mode: 'read' | 'write' | 'hidden' }>(accessURL);
+  const { files, revoke, setActiveSpace } = useDrafts();
+  const editing = files.some(file => file.space === spaceId);
+  const access = useFileAccess(spaceId, editing);
+  useLayoutEffect(() => {
+    setActiveSpace(spaceId);
+    return () => setActiveSpace(undefined);
+  }, [setActiveSpace, spaceId]);
   return <>
-    <div className="console-row">
+    <div className="browser-access">
       {access.value && <Badge status={{ tone: 'neutral', label: { read: '只读', write: '允许写入', hidden: '网页访问关闭' }[access.value.mode] }} />}
       <button className="btn" type="button" disabled={!access.value} onClick={() => setPermission(access.value?.mode)}>网页访问权限</button>
     </div>
     <ResultNotice error={access.error} pending={!access.value} />
+    {access.error && <div className="console-actions">
+      {editing && <small role="status">无法确认空间权限。当前会话已保留草稿，暂时不能保存。</small>}
+      <button type="button" className="btn" onClick={access.refresh}>重试读取权限</button>
+    </div>}
     {access.value && access.value.mode !== 'hidden' && <Directory space={spaceId} writable={access.value.mode === 'write'} initialPath={initialPath} copyPath={copyPath} showRecovery={showRecovery} />}
     {access.value?.mode === 'hidden' && <Card title="同步空间"><Blank title="此空间已关闭网页文件访问" /></Card>}
     {permission && <VerifyDialog title="设置网页访问权限" close={() => setPermission(undefined)} run={async () => {
-      await request(accessURL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode: permission }) });
+      await request(access.url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode: permission }) });
+      if (permission !== 'write') {
+        revoke(spaceId);
+        if (typeof BroadcastChannel === 'function') {
+          const channel = new BroadcastChannel('synccat-revoked');
+          channel.postMessage(spaceId);
+          channel.close();
+        }
+      }
       access.refresh();
-    }}><label className="app-modal-field">空间访问方式<select value={permission} onChange={event => setPermission(event.target.value)}>
+    }}>
+      {permission !== 'write' && editing && <p role="alert">撤销写入权限将清除此空间中的未保存草稿。</p>}
+      <label className="app-modal-field">空间访问方式<select value={permission} onChange={event => setPermission(event.target.value)}>
       <option value="hidden">关闭文件访问</option><option value="read">浏览与下载</option><option value="write">允许编辑、上传与恢复</option>
     </select></label></VerifyDialog>}
   </>;

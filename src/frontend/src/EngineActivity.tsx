@@ -1,34 +1,10 @@
 import { useEffect, useState } from 'react';
-import { formatBytes } from './model';
-import type { Device, Snapshot } from './model';
+import { formatBytes, freshTraffic, linkCounters } from './model';
+import type { TrafficSample as Sample, Snapshot } from './model';
 import { Card } from './ui';
 
-interface Counter { received: number; sent: number }
-interface PeerCounter extends Counter { connections: string; links: Record<string, Counter> }
-interface Sample extends Counter {
-  engine: string; time: number; peers: Record<string, PeerCounter>; cpuMillis?: number; memory?: number;
-  readBytes?: number; writtenBytes?: number;
-}
 interface Rate { time: number; incoming: number; outgoing: number }
 const memoryScaleBytes = 256_000_000;
-
-type DeviceLink = NonNullable<Device['connections']>[number];
-
-function linkKey(link: DeviceLink) {
-  return `${link.path ?? ''}/${link.startedAt}`;
-}
-
-function linkCounters(connections: DeviceLink[]) {
-  const counts = new Map<string, number>();
-  for (const link of connections) {
-    const key = linkKey(link);
-    counts.set(key, (counts.get(key) ?? 0) + 1);
-  }
-  return Object.fromEntries(connections.flatMap(link => {
-    const key = linkKey(link);
-    return counts.get(key) === 1 ? [[key, { received: link.inBytesTotal, sent: link.outBytesTotal }]] : [];
-  }));
-}
 
 export function useTrafficHistory(snapshot: Snapshot | null, residentMemory?: number) {
   const [samples, setSamples] = useState<Sample[]>([]);
@@ -40,7 +16,7 @@ export function useTrafficHistory(snapshot: Snapshot | null, residentMemory?: nu
     }
     const peers: Sample['peers'] = Object.fromEntries(snapshot.devices?.flatMap(device => {
       const connections = device.connections;
-      return device.connected && connections?.length && connections.every(link => link.startedAt) ? [[device.id, {
+      return !device.paused && device.connected && connections?.length && connections.every(link => link.startedAt) ? [[device.id, {
         connections: JSON.stringify(connections.map(link => [link.path, link.startedAt]).sort()),
         links: linkCounters(connections),
         received: connections.reduce((total, link) => total + link.inBytesTotal, 0),
@@ -75,19 +51,6 @@ export function resourceRates(snapshot: Snapshot | null, samples: Sample[]) {
     read: delta(previous.readBytes, latest.readBytes), write: delta(previous.writtenBytes, latest.writtenBytes) };
 }
 
-export function linkTrafficRate(snapshot: Snapshot | null, samples: Sample[], peerId: string, link: DeviceLink) {
-  const before = samples.at(-2);
-  const current = samples.at(-1);
-  if (!before || !current || !snapshot?.traffic || current.time !== Date.parse(snapshot.traffic.at) ||
-    current.time <= before.time || current.time - before.time > 15_000) return undefined;
-  const key = linkKey(link);
-  const previousLink = before.peers[peerId]?.links[key];
-  const currentLink = current.peers[peerId]?.links[key];
-  if (!previousLink || !currentLink || currentLink.received < previousLink.received || currentLink.sent < previousLink.sent) return undefined;
-  const seconds = (current.time - before.time) / 1000;
-  return { incoming: (currentLink.received - previousLink.received) / seconds, outgoing: (currentLink.sent - previousLink.sent) / seconds };
-}
-
 export function RateChart({ rates, windowMs }: { rates: Rate[]; windowMs?: number }) {
   if (!rates.length) return <div className="chart-empty">等待读取连续流量样本</div>;
   const end = rates[rates.length - 1].time;
@@ -107,7 +70,7 @@ export function RateChart({ rates, windowMs }: { rates: Rate[]; windowMs?: numbe
 }
 
 export function trafficRates(snapshot: Snapshot | null, samples: Sample[], peerId?: string, windowMs = Infinity) {
-  const traffic = snapshot?.engineState === 'ready' ? snapshot.traffic : undefined;
+  const traffic = freshTraffic(snapshot) ? snapshot.traffic : undefined;
   const rates: Rate[] = [];
   const end = samples.at(-1)?.time;
   if (traffic && end === Date.parse(traffic.at)) {
@@ -122,7 +85,7 @@ export function trafficRates(snapshot: Snapshot | null, samples: Sample[], peerI
         continue;
       }
       const seconds = (now.time - before.time) / 1000;
-      if (seconds <= 0 || seconds > 15) {
+      if (seconds <= 0 || seconds >= 15) {
         rates.length = 0;
         continue;
       }

@@ -4,11 +4,12 @@ import type { RateLimits } from '../model';
 import { Card } from '../ui';
 import { LimitsFields, readRates } from '../RateLimits';
 import { api } from './requests';
-import { consoleURL, errorMessage, ResultNotice, useConsoleQuery, verifyAdministrator } from './consoleState';
+import { consoleURL, errorMessage, ResultNotice, useAdministratorVerification, useConsoleQuery } from './consoleState';
 
 type Policy = RateLimits & { address: string };
 
 function CredentialForm({ action, children, label }: { action: (data: FormData) => Promise<void>; children: React.ReactNode; label: string }) {
+  const verifyAdministrator = useAdministratorVerification();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [updated, setUpdated] = useState(false);
@@ -21,7 +22,7 @@ function CredentialForm({ action, children, label }: { action: (data: FormData) 
     setError('');
     setUpdated(false);
     try {
-      await verifyAdministrator(data.get('currentPassword'));
+      if (!await verifyAdministrator(data.get('currentPassword'))) return;
       await action(data);
       for (const field of form.elements) if (field instanceof HTMLInputElement && field.type === 'password') field.value = '';
       setUpdated(true);
@@ -40,7 +41,7 @@ function CredentialForm({ action, children, label }: { action: (data: FormData) 
 export function TransferSettings() {
   const url = consoleURL('settings/limits');
   const limits = useConsoleQuery<RateLimits>(url);
-  return <Card title="全局传输限速" tip="输入 0 表示不限速。">
+  return <Card title="全局传输限速" tip="适用于全部连接，包括局域网与 Tailnet。输入 0 表示不限速。">
     <ResultNotice error={limits.error} pending={!limits.value} />
     {limits.value && <CredentialForm label="保存限速" action={async data => { await api(url, readRates(data)); limits.refresh(); }}>
       <LimitsFields current={limits.value} />

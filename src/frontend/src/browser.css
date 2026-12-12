@@ -9,7 +9,17 @@
 .browser-tabs button[aria-pressed="true"], .folder-line[data-current] { background: var(--brand-soft); color: var(--brand); font-weight: 600; }
 .browser-panes.wide { grid-template-columns: minmax(182px, .65fr) minmax(270px, 1fr) minmax(0, 1.32fr); }
 .browser-panes.expanded > .card:first-child { grid-column: 1 / -1; }
-.browser-panes .card-head { flex-wrap: wrap; }
+.browser-panes .card-head { flex-wrap: wrap; min-height: 32px; }
+.browser-access { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.browser-panes nav.console-actions { margin: 0; padding-block: 6px; border-block: 1px solid var(--border); }
+.browser-panes nav.console-actions .btn:last-child { margin-left: auto; }
+.browser-panes nav.console-actions .text-btn + .text-btn::before { content: '/'; color: var(--text-muted); }
+@media (min-width: 781px) {
+  .browser-tabs + select { display: none; }
+  .browser-view:has(> .browser-access) { grid-template-columns: minmax(0, 1fr) auto; }
+  .browser-view > :not(.page-header, .browser-access) { grid-column: 1 / -1; }
+  .browser-access .btn { min-height: 32px; }
+}
 .browser-panes .page-title-wrap, .browser-panes .console-row { min-width: 0; max-width: 100%; }
 .browser-panes .console-actions .text-btn { white-space: normal; overflow-wrap: anywhere; }
 .browser-panes .console-actions input { flex: 1 1 110px; }

@@ -101,8 +101,22 @@ async fn tailnet_logout(backend: State<'_, Backend>) -> CommandResult {
     backend.request(json!({"action":"tailnet_logout"})).await
 }
 
+#[derive(Default)]
+struct ExportPicker(tokio::sync::Mutex<Option<String>>);
+
 #[tauri::command]
-async fn local_file(request: Value, backend: State<'_, Backend>) -> CommandResult {
+async fn local_file(request: Value, backend: State<'_, Backend>, picker: State<'_, ExportPicker>) -> CommandResult {
+    // Only the native save picker below may choose an export destination.
+    if !matches!(request["action"].as_str(), Some("list" | "info" | "preview" | "save" | "export_cancel")) {
+        return Err("不支持的文件操作。".into());
+    }
+    if request["action"] == "export_cancel" {
+        let mut pending = picker.0.lock().await;
+        if pending.is_some() && pending.as_deref() == request["tag"].as_str() {
+            *pending = None;
+            return Ok(Value::Null);
+        }
+    }
     backend.request(json!({"action":"local_file","file":request})).await
 }
 
@@ -131,19 +145,54 @@ async fn open_location(space: String, path: String, directory: bool, backend: St
 }
 
 #[tauri::command]
-async fn export_local_file(space: String, path: String, window: WebviewWindow, backend: State<'_, Backend>) -> Result<bool, String> {
+async fn export_local_file(space: String, path: String, tag: String, window: WebviewWindow, backend: State<'_, Backend>, picker: State<'_, ExportPicker>) -> Result<bool, String> {
     let name = path.rsplit('/').next().ok_or("文件名无效")?;
-    let Some(target) = rfd::AsyncFileDialog::new()
+    {
+        let mut pending = picker.0.lock().await;
+        if pending.is_some() {
+            return Err("请先完成当前导出位置的选择。".into());
+        }
+        *pending = Some(tag.clone());
+    }
+    let target = rfd::AsyncFileDialog::new()
         .set_parent(&window)
         .set_title("导出所选文件")
         .set_file_name(name)
         .save_file()
-        .await
-    else {
-        return Ok(false);
-    };
-    backend.request(json!({"action":"local_file","file":{"action":"export","space":space,"path":path,"target":target.path()}})).await?;
-    Ok(true)
+        .await;
+    {
+        // A disconnect can unmount the editor while the native dialog is still open.
+        // Serialize cancellation with the handoff to the Go worker.
+        let mut pending = picker.0.lock().await;
+        if pending.as_deref() != Some(&tag) {
+            return Ok(false);
+        }
+        *pending = None;
+        let Some(target) = target else { return Ok(false) };
+        if !window.is_visible().unwrap_or(false) {
+            return Ok(false);
+        }
+        backend.request(json!({"action":"local_file","file":{
+            "action":"export","space":space,"path":path,"target":target.path(),"tag":tag
+        }})).await?;
+    }
+    wait_for_export(&window, &backend, &tag).await
+}
+
+async fn wait_for_export(window: &WebviewWindow, backend: &Backend, tag: &str) -> Result<bool, String> {
+    // Each status exchange releases the sidecar mutex before we sleep. The native
+    // window can disappear without a final JS callback when closing to the tray.
+    loop {
+        let closing = !window.is_visible().unwrap_or(false);
+        let action = if closing { "export_cancel" } else { "export_status" };
+        let status = backend.request(json!({"action":"local_file","file":{"action":action,"tag":tag}})).await?;
+        match status.as_str() {
+            Some("done") => return Ok(true),
+            Some("cancelled" | "cancelling") => return Ok(false),
+            Some("running") => tokio::time::sleep(std::time::Duration::from_millis(400)).await,
+            _ => return Err("无法确认文件导出状态。".into()),
+        }
+    }
 }
 
 #[tauri::command]
@@ -173,7 +222,20 @@ async fn activity_export(query: Value, window: WebviewWindow, backend: State<'_,
     else {
         return Ok(Value::Null);
     };
-    backend.request(json!({"action":"activity_export","activity":query,"path":path.path()})).await
+    if !window.is_visible().unwrap_or(false) {
+        return Ok(Value::Null);
+    }
+    let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| "系统时间不可用。")?;
+    let tag = format!("activity-{}", at.as_nanos());
+    let count = backend.request(json!({
+        "action":"activity_export", "activity":query, "path":path.path(), "file":{"tag":tag}
+    })).await?;
+    if wait_for_export(&window, &backend, &tag).await? {
+        Ok(count)
+    } else {
+        Ok(Value::Null)
+    }
 }
 
 #[tauri::command]
@@ -253,8 +315,23 @@ async fn peer_action(request: PeerRequest, backend: State<'_, Backend>) -> Comma
 enum LinkInviteRequest {
     Create { folder_id: String, mode: String, password: String },
     Revoke { folder_id: String },
-    Inspect { link: String },
+    Inspect {
+        link: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        password: String,
+    },
     Join { link: String, password: String },
+}
+
+#[test]
+fn invite_inspection_forwards_the_optional_password() {
+    for input in [
+        json!({"action": "inspect", "link": "example"}),
+        json!({"action": "inspect", "link": "example", "password": "0420"}),
+    ] {
+        let request: LinkInviteRequest = serde_json::from_value(input.clone()).unwrap();
+        assert_eq!(json!(request), input);
+    }
 }
 
 #[tauri::command]
@@ -492,6 +569,7 @@ fn main() {
                 None => app.path().app_data_dir()?,
             };
             app.manage(update::Updater::new(&bin_dir, &data_dir));
+            app.manage(ExportPicker::default());
             app.manage(Backend::new(bin_dir, data_dir));
             if let Some(urls) = app.deep_link().get_current()? {
                 open_invite_links(app.handle(), urls);

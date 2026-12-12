@@ -25,11 +25,25 @@ jobs:
         with:
           go-version-file: src/agent/go.mod
           cache-dependency-path: src/agent/go.sum
-      - name: Test the update and sync gate
+      - name: Run Go unit tests
         working-directory: src/agent
-        run: go test ./...
+        run: go test -count=1 ./...
+      - name: Test against the pinned Windows engine
+        shell: pwsh
+        run: ./src/scripts/test-engine.ps1
+      - name: Run frontend regressions
+        working-directory: src/frontend
+        run: npm test
       - name: Build installer and portable ZIP
         run: ./src/scripts/build-desktop.ps1 -WindowsBundles
+      - name: Check Web and desktop drafts, devices and sharing with Chrome
+        working-directory: src/frontend
+        run: |
+          npm run build:web
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node tests/drafts.browser.mjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node tests/invites.browser.mjs
       - name: Stage the verified Windows packages
         id: stage
         shell: pwsh
@@ -57,12 +71,29 @@ jobs:
         with:
           go-version-file: src/agent/go.mod
           cache-dependency-path: src/agent/go.sum
-      - name: Test the server and Web backend
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Run Go unit tests
         working-directory: src/agent
-        run: go test ./...
+        run: go test -count=1 ./...
+      - name: Test against the pinned Linux engine
+        shell: pwsh
+        run: ./src/scripts/test-engine.ps1
+      - name: Run frontend regressions
+        working-directory: src/frontend
+        run: npm test
       - name: Build the offline Docker package
         shell: pwsh
         run: ./src/scripts/build-docker.ps1
+      - name: Check Web and desktop drafts, devices and sharing with Chrome
+        working-directory: src/frontend
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build:web
+          npm run build
+          node tests/drafts.browser.mjs
+          node tests/invites.browser.mjs
       - name: Verify the Docker package and start the Web console
         shell: bash
         run: |

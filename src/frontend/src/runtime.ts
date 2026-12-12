@@ -27,11 +27,16 @@ export type VersionSettings = { count: number; days: number; editable: boolean }
 
 // This boundary owns the desktop transport. Shared views only consume product data.
 export const desktop = {
+  async updateWillExit() {
+    const { phase } = await invoke<{ phase: string }>('update_status');
+    return phase !== 'idle' && phase !== 'current';
+  },
   localFile: <T>(request: LocalFileRequest) => invoke<T>('local_file', { request }),
   spaceIgnores: (id: string, previous?: string[], rules?: string[]) => invoke<string[]>('space_ignores', { id, previous, rules }),
   spaceVersionSettings: (id: string, settings?: Omit<VersionSettings, 'editable'>) => invoke<VersionSettings>('space_version_settings', { id, settings }),
   openLocation: (space: string, path: string, directory: boolean) => invoke<null>('open_location', { space, path, directory }),
-  exportLocalFile: (space: string, path: string) => invoke<boolean>('export_local_file', { space, path }),
+  exportLocalFile: (space: string, path: string, tag: string) => invoke<boolean>('export_local_file', { space, path, tag }),
+  cancelExport: (tag: string) => invoke('local_file', { request: { action: 'export_cancel', tag } }),
   activity: <T>(query: ActivityQuery) => invoke<T>('activity_query', { query }),
   activityQueue: <T>() => invoke<T>('activity_queue'),
   activityConflicts: <T>() => invoke<T>('activity_conflicts'),

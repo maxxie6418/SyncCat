@@ -212,6 +212,10 @@
       });
     const spacesPage = renderSpacesPage('viewSpaces', {
       activityPreview: platform => recoveryPreviews[platform],
+      openDevice(name) {
+        switchMainView('devices');
+        devicesPage.openDetails(name);
+      },
       openBrowser(space) {
         switchMainView('browser');
         if (!browserPage.openSpace(space)) SyncCatUI.pushToast('该空间尚无内容预览样例');
@@ -238,8 +242,12 @@
     });
     const devicesPage = renderDevicesPage('viewDevices', {
       onPairingChange: updateOverviewNotifications,
+      onNameChange(profile) { showCurrentDevice(profile); spacesPage.setDeviceNames(devicesPage.displayName); },
+      sharedSpaces: spacesPage.sharedSpaces,
+      openSharedSpace(id) { switchMainView('spaces'); spacesPage.openById(id); },
       onPair: spacesPage.addPairedDevice
     });
+    spacesPage.setDeviceNames(devicesPage.displayName);
     const activityPage = renderActivityPage('viewActivity', recoveryPreviews.pc, {
       openConflict(id) {
         switchMainView('recovery');
@@ -277,11 +285,11 @@
     const workflows = createWorkflowPreview({
       platform: () => activePlatform,
       spaces: spacesPage.getNames,
-      peers: ['Office-PC-A', 'Office-PC-B', 'HomeLab-Hub', 'Mac-mini', 'Old-NAS', 'Studio-Laptop'],
+      peers: devicesPage.searchDevices,
       events: () => recoveryPreviews[activePlatform].events,
       openView: switchMainView,
       openSpace(name) { switchMainView('spaces'); spacesPage.openSpace(name); },
-      openPeer(name) { switchMainView('devices'); devicesPage.openPeer(name); },
+      openPeer(peer) { switchMainView('devices'); if (peer.local) devicesPage.openLocal(); else devicesPage.openPeer(peer.key); },
       openActivity: openActivityForPath,
       openCreate: openNewSpace,
       openPairing() { switchMainView('devices'); devicesPage.openPeers(); },

@@ -13,6 +13,9 @@ import (
 // supplies paths for all concurrently observed bridge connections.
 func (m *Manager) CapturePaths() func(context.Context, map[string]struct{}) map[string]string {
 	client, bindings := m.client, maps.Clone(m.bindings)
+	for device := range m.autoBlocked {
+		delete(bindings, device)
+	}
 	return func(ctx context.Context, devices map[string]struct{}) map[string]string {
 		if client == nil || len(devices) == 0 {
 			return nil
@@ -48,7 +51,7 @@ type PathObservation struct {
 }
 
 func (m *Manager) ObservedPath(ctx context.Context, device string) PathObservation {
-	entry, found := m.bindings[device]
+	entry, found := m.activeBinding(device)
 	if !found {
 		return PathObservation{}
 	}

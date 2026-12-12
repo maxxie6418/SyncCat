@@ -4,6 +4,7 @@ import type { FormEvent } from 'react';
 import { Modal } from './Modal';
 import { UpdateCredentialDialog } from './UpdateCredentialDialog';
 import { api } from './web/requests';
+import { useDrafts } from './FileDrafts';
 
 type Phase = 'idle' | 'checking' | 'current' | 'available' | 'downloading' | 'waiting' | 'installing' | 'complete';
 
@@ -26,6 +27,7 @@ function readUpdate(web: boolean, signal: AbortSignal) {
 }
 
 export function UpdateControls({ web = false }: { web?: boolean }) {
+  const dirty = useDrafts().files.some(file => file.dirty);
   const [status, setStatus] = useState<UpdateStatus>();
   const [checked, setChecked] = useState<Pick<UpdateStatus, 'phase' | 'version'>>();
   const [problem, setProblem] = useState('');
@@ -124,6 +126,7 @@ export function UpdateControls({ web = false }: { web?: boolean }) {
     : active ? status?.version : '';
   const message = web || usable ? ((!confirming && problem) || credentialNotice || status?.error || result || (!status ? unavailable : '')) : unavailable;
   return <div className="about-update">
+    {dirty && <small className="about-update-message">安装更新前，请先保存或取消编辑文件草稿。</small>}
     {message ? <small className="about-update-message" role="status">{message}</small> : null}
     {web && status && <small className="about-update-message">
       {status.hostError || (status.available ? '宿主机更新器已接入' : '宿主机更新器状态未知')}
@@ -132,11 +135,11 @@ export function UpdateControls({ web = false }: { web?: boolean }) {
       {web ? <>
         <button type="button" className="btn primary about-update-start" disabled={starting || active || !canCheck}
           onClick={() => void start('check')}>{phase === 'checking' || starting && !confirming ? '正在检查' : '检查更新'}</button>
-        <button type="button" className="btn" disabled={starting || active || !canInstall || shown?.phase !== 'available'}
+        <button type="button" className="btn" disabled={dirty || starting || active || !canInstall || shown?.phase !== 'available'}
           onClick={() => { setProblem(''); setConfirming(true); }}>
           {phase === 'downloading' || phase === 'waiting' || phase === 'installing' ? button : '安装更新'}
         </button>
-      </> : <button type="button" className="btn primary about-update-start" disabled={starting || active || !usable}
+      </> : <button type="button" className="btn primary about-update-start" disabled={dirty || starting || active || !usable}
         onClick={() => void start('install')}>{button}</button>}
       {(web || status?.supported) && <button type="button" className="btn" disabled={active || starting}
         onClick={() => setEditingCredential(true)}>更新凭据</button>}

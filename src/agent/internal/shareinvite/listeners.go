@@ -14,14 +14,22 @@ import (
 
 type tailnetListener struct{}
 
-func (s *Service) invitationServer(pair tls.Certificate, tail bool) *http.Server {
-	return &http.Server{
+func (s *Service) invitationServer(ctx context.Context, pair tls.Certificate, tail bool) *http.Server {
+	server := &http.Server{
 		Handler: s, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{pair}},
 		ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 5 * time.Second, WriteTimeout: 10 * time.Second,
 		BaseContext: func(net.Listener) context.Context {
 			return context.WithValue(context.Background(), tailnetListener{}, tail)
 		},
 	}
+	if tail && s.tailnet.Capture != nil {
+		capture := s.tailnet.Capture(ctx, true)
+		server.ConnContext = func(ctx context.Context, conn net.Conn) context.Context {
+			addr, _ := netip.ParseAddrPort(conn.RemoteAddr().String())
+			return capture(ctx, addr.Addr())
+		}
+	}
+	return server
 }
 
 func (s *Service) endpoints(ctx context.Context, pair tls.Certificate) ([]endpoint, error) {
@@ -40,14 +48,14 @@ func (s *Service) endpoints(ctx context.Context, pair tls.Certificate) ([]endpoi
 			return nil, errors.New("无法启动桌面局域网邀请入口。")
 		}
 		s.nativePort = strconv.Itoa(listener.Addr().(*net.TCPAddr).Port)
-		s.wire = s.invitationServer(pair, false)
+		s.wire = s.invitationServer(ctx, pair, false)
 		go func(server *http.Server) { _ = server.ServeTLS(listener, "", "") }(s.wire)
 	}
 	var result []endpoint
 	if s.tailnet.Listen != nil && s.tailWire == nil {
 		if listener, addr, err := s.tailnet.Listen(ctx, s.nativePort); err == nil && listener != nil {
 			s.tailAddr = addr
-			s.tailWire = s.invitationServer(pair, true)
+			s.tailWire = s.invitationServer(ctx, pair, true)
 			go func(server *http.Server) {
 				_ = server.ServeTLS(listener, "", "")
 				s.wireMu.Lock()

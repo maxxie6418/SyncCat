@@ -16,7 +16,15 @@
   color: var(--text-primary); background: transparent; text-align: left; font: 650 12px var(--font-sans);
   white-space: nowrap;
 }
-.dpeer-name { cursor: pointer; }
+.dpeer-name { cursor: pointer; display: block; }
+.dpeer-name, .dpeer-identity .dpeer-sub, [data-share-peer], #currDevBadge, #nodeRoleTitle {
+  max-width: 16em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.dpeer-editor-head > div { min-width: 0; }
+.dpeer-editor-head h3 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.preview-dialog-frame:has(.records-facts) { grid-template-columns: minmax(0, 1fr); }
+.preview-dialog-frame:has(.records-facts) h2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.preview-dialog-body :is(.records-facts dd, [data-quick-results], p, code) { overflow-wrap: anywhere; }
 .dpeer-name:hover, .dpeer-name[aria-expanded="true"] { color: var(--brand); }
 .dpeer-icon {
   display: grid; place-items: center; flex: 0 0 30px; height: 30px;

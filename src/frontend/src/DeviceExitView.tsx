@@ -1,11 +1,10 @@
 import { useState } from 'react';
-import { canReviewExit, directAddressRule, exitLabel, exitTarget, isCurrentExitObservation, nativePathLabel, observedTailnetTransport } from './model';
+import { canReviewExit, currentNetworkLinks, directAddressRule, exitLabel, exitTarget, isCurrentExitObservation, nativePathLabel, observedPathLabel } from './model';
 import type { Device, ExitCheck } from './model';
 import { desktop } from './runtime';
 import { Badge, Blank, Card, Icon } from './ui';
 import type { Workspace } from './useWorkspace';
 
-const tailnetLabels = { direct: 'Tailnet 直连', 'peer-relay': 'Tailnet Peer Relay', derp: 'Tailnet DERP' };
 const observationTime = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'medium' });
 
 function ReviewExit({ sample, canIdentify, copy, save }: {
@@ -86,8 +85,8 @@ function ExitDetails({ ws, device, record, saveRecord }: {
     }
   }
 
-  const tailnet = device.path === 'tailnet' ? active?.tailnetTransport ?? observedTailnetTransport(device.id, observation) : undefined;
-  const channel = tailnet ? tailnetLabels[tailnet] : nativePathLabel(active?.channel || device.path);
+  const tailnet = device.path === 'tailnet' ? active?.tailnetTransport ?? currentNetworkLinks(device, observation, ws.snapshot?.observedAt)[0]?.transport : undefined;
+  const channel = device.path === 'tailnet' ? observedPathLabel('tailnet', tailnet) : nativePathLabel(active?.channel || device.path);
   return <section className="device-exit-details" aria-label="所选连接的线路与操作">
     <div className="device-exit-actions">
       <div><small>{device.name || device.id.split('-')[0]} · {channel}</small>
@@ -124,7 +123,7 @@ export function DeviceExitView({ ws, initialDevice, records, saveRecord }: {
   ws: Workspace; initialDevice?: string; records: Record<string, ExitCheck | undefined>;
   saveRecord: (deviceId: string, value?: ExitCheck) => void;
 }) {
-  const connected = (ws.snapshot?.devices ?? []).filter(device => device.connected);
+  const connected = (ws.snapshot?.devices ?? []).filter(device => device.connected && !device.paused);
   const [selected, setSelected] = useState(initialDevice ?? connected[0]?.id ?? '');
   const device = selected ? connected.find(node => node.id === selected) : connected[0];
   return <Card title="本机同步线路" tip="同步通道与本机出口分别显示。选择连接后可以核对本机出口。">

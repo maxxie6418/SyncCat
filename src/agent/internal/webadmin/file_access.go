@@ -54,8 +54,22 @@ func (c *Console) fileAccess(w http.ResponseWriter, r *http.Request) {
 }
 
 func (c *Console) mayWrite(ctx context.Context, w http.ResponseWriter, space string) bool {
+	return c.requireFileAccess(ctx, w, space, true)
+}
+
+// Only an explicit denial revokes a draft. Fail closed on a database outage
+// but let the editor keep its in-memory text until access can be checked again.
+func (c *Console) requireFileAccess(ctx context.Context, w http.ResponseWriter, space string, write bool) bool {
 	mode, err := c.accessMode(ctx, space)
-	if err != nil || mode != "write" {
+	if err != nil {
+		consoleError(w, http.StatusServiceUnavailable, errors.New("空间访问设置暂时不可用，请稍后重试。"))
+		return false
+	}
+	if mode != "read" && mode != "write" {
+		consoleError(w, http.StatusForbidden, errors.New("此空间未开放网页文件访问。"))
+		return false
+	}
+	if write && mode != "write" {
 		consoleError(w, http.StatusForbidden, errors.New("请先为此空间启用网页写入。"))
 		return false
 	}

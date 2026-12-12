@@ -85,7 +85,7 @@ func (m *Manager) observePeers(ctx context.Context, network NetworkProvider, res
 				continue
 			}
 			configured[cfg.ID] = cfg
-			device := Device{ID: cfg.ID, Name: cfg.Name, Paused: cfg.Paused}
+			device := m.displayDevice(cfg)
 			if observed.Connections != nil {
 				connection := observed.Connections[cfg.ID]
 				device.Connected = &connection.Connected

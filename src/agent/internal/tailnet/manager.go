@@ -26,6 +26,8 @@ type Manager struct {
 	problem      string
 	bindings     map[string]binding
 	bindingError error
+	autoBlocked  map[string]bool
+	blockError   error
 	presence     presenceProbes
 	inbound      *relayListener
 	outbound     map[string]*relayListener
@@ -44,6 +46,7 @@ type Status struct {
 func New(appData string) *Manager {
 	m := &Manager{root: filepath.Join(appData, "tailnet"), outbound: make(map[string]*relayListener), bridgePolicy: newBridgePolicy()}
 	m.loadBindings()
+	m.loadIdentityBlocks()
 	return m
 }
 

@@ -36,14 +36,23 @@ type Manager struct {
 	spaceRoot, nasSpaceRoot           string
 	markerReviews                     map[string]markerReview
 	peerProgress                      map[folderPeerKey]PeerProgress
+	names                             deviceNames
+	namesErr                          error
 	pairingUntil                      time.Time
 	scanCtx                           context.Context
 	cancelScans                       context.CancelFunc
 	scans                             map[string]*scanJob
 	tailnetPath                       func(device, address string) bool
+	beforePeerRegistration            func(device string) error
 }
 
 func (m *Manager) SetTailnetPathProbe(probe func(device, address string) bool) { m.tailnetPath = probe }
+
+// SetPeerRegistrationGuard lets the owner clear stale routing state before a
+// new pairing, including devices added through an invitation.
+func (m *Manager) SetPeerRegistrationGuard(guard func(device string) error) {
+	m.beforePeerRegistration = guard
+}
 
 type engineAPI struct {
 	address, key string
@@ -333,6 +342,9 @@ func (m *Manager) Snapshot(ctx context.Context) Snapshot {
 			result.TransferPaused = m.transferPaused(spaces)
 			result.EngineMemoryBytes = m.engineMemoryBytes
 			m.observePeers(ctx, m.engineAPI, &result)
+			if m.namesErr != nil {
+				result.Error = m.namesErr.Error()
+			}
 		}
 	}
 	return result
@@ -370,6 +382,7 @@ func (m *Manager) stop() {
 	m.client = nil
 	m.verified = false
 	m.networkPrepared = false
+	m.names, m.namesErr = deviceNames{}, nil
 	m.device = ""
 	m.version = ""
 	m.key = ""

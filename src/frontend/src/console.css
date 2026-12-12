@@ -1,5 +1,5 @@
 .console-page { display: grid; align-content: start; gap: 12px; min-width: 0; }
-.console-page > .page-header h1 { font-size: 19px; }
+
 .console-two-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: start; }
 .console-actions, .console-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .console-actions { margin: 8px 0; }
@@ -9,6 +9,7 @@
 .console-list-button { width: 100%; display: flex; align-items: center; gap: 8px; text-align: left; padding: 10px;
   border: 0; border-radius: var(--radius-sm); background: transparent; overflow-wrap: anywhere; }
 .console-list-button small { margin-left: auto; flex: none; }
+.search-results .console-list-button small { max-width: 50%; text-align: right; }
 .console-list-button:hover, .console-list-button[aria-current] { background: var(--bg-hover); }
 .console-page a.btn { text-decoration: none; }
 .file-preview-image { display: block; max-width: 100%; max-height: 60vh; object-fit: contain; margin-top: 12px; }
@@ -24,20 +25,59 @@
 .file-upload-button input { position: absolute; opacity: 0; inset: 0; width: 100%; cursor: pointer; }
 .console-event { display: grid; align-items: center; grid-template-columns: minmax(80px, .5fr) minmax(56px, .4fr) minmax(0, 2fr) minmax(50px, .6fr) auto; gap: 8px; padding: 8px; }
 .console-event span { overflow-wrap: anywhere; }
-.activity-event { grid-template-columns: minmax(96px, .7fr) minmax(56px, .45fr) minmax(0, 2fr) minmax(65px, .65fr) minmax(60px, .7fr) auto; }
-.activity-history--list .activity-event { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.activity-history--list .activity-path { grid-column: 1 / -1; }
+.activity-view .tab-pane, .console-page .tab-pane { padding-top: var(--gutter); }
+.activity-view a.btn { text-decoration: none; }
+.activity-event { grid-template-columns: 76px 60px minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr) 100px; }
+.activity-event > * { min-width: 0; }
+.activity-history .activity-result:empty { display: none; }
+.activity-history--list .activity-event {
+  grid-template-columns: 68px minmax(0, 1fr) minmax(0, 1fr) minmax(96px, .6fr);
+  grid-template-areas: "action path path time" ". space device result";
+  gap: 5px 10px; padding-block: 12px;
+}
+.activity-history--list time { grid-area: time; text-align: right; font-size: 12px; }
+.activity-history--list strong { grid-area: action; font-size: 12px; }
+.activity-history--list .activity-path { grid-area: path; }
+.activity-history--list .activity-space { grid-area: space; }
+.activity-history--list .activity-device { grid-area: device; }
+.activity-history--list :is(.activity-space, .activity-device) { color: var(--text-secondary); font-size: 12px; }
+.activity-history--list .activity-result { grid-area: result; justify-content: flex-end; }
 .activity-path, .activity-path button { overflow-wrap: anywhere; text-align: left; }
 .activity-path .text-btn { display: inline-block; max-width: 100%; white-space: normal; }
 .activity-table-heading { color: var(--text-muted); border-bottom: 1px solid var(--border); }
 .activity-result { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
-.activity-view .btn[aria-pressed="true"] { border-color: var(--brand); color: var(--brand); }
+
 .activity-queue-file { display: grid; gap: 4px; padding: 8px; min-width: 0; }
 .activity-queue-file > div:first-child { display: flex; flex-wrap: wrap; gap: 8px; }
 .activity-queue-file .console-row { justify-content: flex-start; padding: 0; }
 .activity-queue-file progress { accent-color: var(--brand); }
 .console-batch summary { padding: 8px; cursor: pointer; }
-.console-backup-task { padding: 8px 0; }
+.console-backup-task { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; padding: 12px 0; overflow-wrap: anywhere; }
+.console-backup-task .console-row { padding: 0; }
+.console-backup-task .result-tools { margin-top: 6px; }
+.console-backup-task .console-actions { margin: 0; padding-top: 8px; border-top: 1px solid var(--border); }
+.console-list > .console-backup-task:last-child { border-bottom: 0; padding-bottom: 0; }
+.extension-group { display: grid; gap: 8px; }
+.extension-group > h2 { font-size: 12px; color: var(--text-secondary); }
+.extension-group .card { align-items: start; }
+.extension-group .card-head { width: 100%; }
+.extension-group .text-btn { margin-top: auto; }
+.extension-group .console-two-columns { align-items: stretch; }
+.filter-bar, .result-tools { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.result-tools > :first-child { margin-right: auto; }
+.filter-bar input.setting-select { flex: 1 1 84px; min-width: 0; }
+.filter-fields, .version-filters { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(min(145px, 100%), 1fr)); }
+.filter-fields { padding: 10px; border-radius: var(--radius-sm); background: var(--bg-subtle); }
+.filter-fields label { display: grid; gap: 6px; color: var(--text-secondary); font-size: 12px; }
+.filter-fields .setting-select { width: 100%; color: var(--text-primary); background: var(--bg-card); }
+.version-filters { grid-template-columns: minmax(0, 1fr) auto auto; }
+:is(.filter-fields, .filter-bar, .result-tools, .version-filters) :is(.setting-select, .btn) { min-height: 32px; min-width: 0; }
+@media (max-width: 780px) {
+  .version-filters, .filter-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .version-filters input { grid-area: 1 / 1 / 2 / -1; }
+  .filter-fields input[type=date] { padding-inline: 3px; }
+  .result-tools .text-btn, .filter-bar .text-btn, .extension-group .text-btn { min-height: 44px; }
+}
 .signin-table { border-collapse: collapse; width: 100%; }
 .signin-table th, .signin-table td { border-bottom: 1px solid var(--border); padding: 9px 8px; text-align: left; }
 .signin-table th { color: var(--text-muted); font-size: 12px; font-weight: 500; }
@@ -50,4 +90,10 @@
   .activity-event { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .activity-event .activity-path { grid-column: 1 / -1; }
   .activity-table-heading { display: none; }
+  .activity-view .activity-history--list .activity-event {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-areas: "action time" "path path" "space device" "result result";
+  }
+  .activity-history--list .activity-device { text-align: right; }
+  .activity-history--list .activity-result { justify-content: flex-start; }
 }

@@ -1,6 +1,7 @@
 package webadmin
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -19,6 +20,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"synccat/agent/internal/syncthing"
 )
@@ -42,12 +44,29 @@ func relativePath(value string, allowRoot bool) (string, error) {
 	if allowRoot && (value == "" || value == ".") {
 		return ".", nil
 	}
+	return validatePath(value, false)
+}
+
+// Desktop activity may name dot directories. This never grants file access.
+func validatePath(value string, localActivity bool) (string, error) {
 	if value == "." || len(value) > 4096 || !fs.ValidPath(value) || strings.ContainsAny(value, "\\:") || strings.ContainsFunc(value, unicode.IsControl) {
 		return "", errPath
 	}
 	for _, part := range strings.Split(value, "/") {
-		if strings.HasPrefix(part, ".") || len(part) > 255 {
+		if len(part) > 255 {
 			return "", errPath
+		}
+		if strings.HasPrefix(part, ".") {
+			if !localActivity {
+				return "", errPath
+			}
+			switch strings.ToLower(part) {
+			case ".stfolder", ".stignore", ".stversions", ".synccat", ".synccat.pending":
+				return "", errPath
+			}
+			if strings.HasPrefix(strings.ToLower(part), ".syncthing.") {
+				return "", errPath
+			}
 		}
 	}
 	return value, nil
@@ -134,9 +153,7 @@ func (c *Console) spaceRoot(ctx context.Context, id string) (*os.Root, error) {
 func (c *Console) withSpace(w http.ResponseWriter, r *http.Request, fn func(context.Context, string, *os.Root)) {
 	space := r.URL.Query().Get("space")
 	c.withManager(w, r, func(ctx context.Context) {
-		mode, err := c.accessMode(ctx, space)
-		if err != nil || (mode != "read" && mode != "write") {
-			consoleError(w, http.StatusForbidden, errors.New("此空间未开放网页文件访问。"))
+		if !c.requireFileAccess(ctx, w, space, false) {
 			return
 		}
 		root, err := c.spaceRoot(ctx, space)
@@ -282,6 +299,13 @@ func (c *Console) describeFile(ctx context.Context, space, name string, file *os
 }
 
 func serveFile(w http.ResponseWriter, r *http.Request, file *os.File, name string, info fs.FileInfo) {
+	if revision := r.URL.Query().Get("revision"); revision != "" {
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(10 * time.Minute))
+		if tag, err := recoveryTag(file); err != nil || tag != revision {
+			consoleError(w, http.StatusConflict, errChanged)
+			return
+		}
+	}
 	if r.URL.Query().Get("view") == "preview" {
 		switch previewKind(name) {
 		case "image":
@@ -291,13 +315,15 @@ func serveFile(w http.ResponseWriter, r *http.Request, file *os.File, name strin
 				consoleError(w, http.StatusRequestEntityTooLarge, errors.New("文件超过文本预览上限。"))
 				return
 			}
-			tag, err := fileTag(file)
+			text, err := readEditableText(file)
 			if err != nil {
-				consoleError(w, http.StatusConflict, errChanged)
+				consoleError(w, http.StatusUnsupportedMediaType, err)
 				return
 			}
-			w.Header().Set("ETag", tag)
+			w.Header().Set("ETag", text.tag)
 			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+			http.ServeContent(w, r, name, info.ModTime(), bytes.NewReader(text.body))
+			return
 		default:
 			consoleError(w, http.StatusUnsupportedMediaType, errors.New("此格式支持下载。"))
 			return
@@ -310,16 +336,71 @@ func serveFile(w http.ResponseWriter, r *http.Request, file *os.File, name strin
 	http.ServeContent(w, r, name, info.ModTime(), file)
 }
 
-func fileTag(file *os.File) (string, error) {
+// Both editors work on the same LF text. The ETag covers the original bytes,
+// including formatting the browser cannot preserve in a textarea.
+type editableText struct {
+	body      []byte
+	tag       string
+	bom, crlf bool
+}
+
+var utf8BOM = []byte{0xef, 0xbb, 0xbf}
+var errTextFormat = errors.New("文本编码或换行格式无法无损编辑，请下载原件或用本机应用打开。")
+
+func parseEditableText(raw []byte) (editableText, error) {
+	if len(raw) > maxText || !utf8.Valid(raw) || bytes.IndexByte(raw, 0) >= 0 {
+		return editableText{}, errTextFormat
+	}
+	t := editableText{tag: fmt.Sprintf("\"%x\"", sha256.Sum256(raw))}
+	t.body, t.bom = bytes.CutPrefix(raw, utf8BOM)
+	if bytes.HasPrefix(t.body, utf8BOM) {
+		return editableText{}, errTextFormat
+	}
+	if bytes.IndexByte(t.body, '\r') >= 0 {
+		pairs := bytes.Count(t.body, []byte("\r\n"))
+		if pairs != bytes.Count(t.body, []byte("\r")) || pairs != bytes.Count(t.body, []byte("\n")) {
+			return editableText{}, errTextFormat
+		}
+		t.crlf = true
+		t.body = bytes.ReplaceAll(t.body, []byte("\r\n"), []byte("\n"))
+	}
+	return t, nil
+}
+
+func readEditableText(file *os.File) (editableText, error) {
 	if _, err := file.Seek(0, io.SeekStart); err != nil {
-		return "", err
+		return editableText{}, errChanged
 	}
-	hash := sha256.New()
-	if _, err := io.Copy(hash, io.LimitReader(file, maxText+1)); err != nil {
-		return "", err
+	raw, err := io.ReadAll(io.LimitReader(file, maxText+1))
+	if _, seekErr := file.Seek(0, io.SeekStart); err != nil || seekErr != nil {
+		return editableText{}, errChanged
 	}
-	_, err := file.Seek(0, io.SeekStart)
-	return fmt.Sprintf("\"%x\"", hash.Sum(nil)), err
+	return parseEditableText(raw)
+}
+
+func (t editableText) encode(source io.Reader) (io.Reader, error) {
+	raw, err := io.ReadAll(io.LimitReader(source, maxText+1))
+	if err != nil {
+		return nil, err
+	}
+	if bytes.HasPrefix(raw, utf8BOM) {
+		return nil, errors.New("正文开头含有额外的 BOM 字符，请移除后再保存。")
+	}
+	next, err := parseEditableText(raw)
+	if err != nil {
+		return nil, err
+	}
+	body := next.body
+	if t.crlf {
+		body = bytes.ReplaceAll(body, []byte("\n"), []byte("\r\n"))
+	}
+	if t.bom {
+		body = append(bytes.Clone(utf8BOM), body...)
+	}
+	if len(body) > maxText {
+		return nil, errors.New("保留原编码和换行后文本超过 1 MiB，未保存。")
+	}
+	return bytes.NewReader(body), nil
 }
 
 func randomName() string {
@@ -387,6 +468,13 @@ func (c *Console) putFile(w http.ResponseWriter, r *http.Request) {
 }
 
 func (c *Console) replaceFile(ctx context.Context, root *os.Root, space, name string, source io.Reader, match string, create bool, reason string) error {
+	return c.replaceFileChecked(ctx, root, space, name, source, match, create, reason, nil)
+}
+
+func (c *Console) replaceFileChecked(ctx context.Context, root *os.Root, space, name string, source io.Reader, match string, create bool, reason string, beforeCommit func() error) error {
+	if (!create && match == "") || (create && match != "" && match != missingTarget) {
+		return errChanged
+	}
 	dir, err := openDirectory(root, path.Dir(name))
 	if err != nil {
 		return errPath
@@ -402,8 +490,20 @@ func (c *Console) replaceFile(ctx context.Context, root *os.Root, space, name st
 			return errChanged
 		}
 		defer old.Close()
-		if match != "" {
-			if tag, err := fileTag(old); err != nil || tag != match || info.Size() > maxText {
+		if reason == "edit" {
+			text, err := readEditableText(old)
+			if err != nil {
+				return err
+			}
+			if text.tag != match || info.Size() > maxText {
+				return errChanged
+			}
+			source, err = text.encode(source)
+			if err != nil {
+				return err
+			}
+		} else {
+			if tag, err := recoveryTag(old); err != nil || tag != match {
 				return errChanged
 			}
 		}
@@ -421,14 +521,30 @@ func (c *Console) replaceFile(ctx context.Context, root *os.Root, space, name st
 	if copyErr != nil || syncErr != nil || closeErr != nil {
 		return errors.New("保存文件失败。")
 	}
+	if !create {
+		if err := c.archive(ctx, space, name, reason, old, info); err != nil {
+			return errors.New("无法归档现有版本。")
+		}
+	}
+	if beforeCommit != nil {
+		if err := beforeCommit(); err != nil {
+			return err
+		}
+	}
 	if create {
 		if err := dir.Link(temp, base); err != nil {
+			if errors.Is(err, fs.ErrExist) && match == missingTarget {
+				return errChanged
+			}
 			return errors.New("目标文件已存在或无法写入。")
 		}
 		return nil
 	}
-	if err := c.archive(ctx, space, name, reason, old, info); err != nil {
-		return errors.New("无法归档现有版本。")
+	// An external writer can preserve size and timestamp. Match the bytes
+	// again after staging and archiving for edits as well as restores.
+	tag, err := recoveryTag(old)
+	if err != nil || (reason == "edit" && `"`+tag+`"` != match) || (reason != "edit" && tag != match) {
+		return errChanged
 	}
 	current, err := dir.Lstat(base)
 	if err != nil || !os.SameFile(info, current) || info.Size() != current.Size() || !info.ModTime().Equal(current.ModTime()) {

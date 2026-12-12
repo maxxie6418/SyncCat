@@ -48,6 +48,8 @@ func Decorate(ctx context.Context, snapshot *syncthing.Snapshot, network *tailne
 		}
 		bound := presence.Bound
 		device.TailnetBound = &bound
+		device.TailnetAutoBound = presence.AutoBound
+		device.TailnetAutoBlocked = presence.AutoBlocked
 		device.TailnetOnline = presence.Online
 		device.TailnetProbe = presence.Probe
 	}
@@ -89,16 +91,42 @@ func New(state string) *tailnet.Manager {
 	return tailnet.New(state)
 }
 
-func PeerAction(ctx context.Context, manager *syncthing.Manager, network *tailnet.Manager, req syncthing.Request) (any, error) {
+var ErrAddressRoute = errors.New("请先完成切回原生通道，再修改固定同步地址。")
+
+// NativeAddressDevice is shared by Web policy changes and ctl address changes.
+// The selected route can outlive the active Tailnet connection.
+func NativeAddressDevice(manager *syncthing.Manager, network *tailnet.Manager, device string) (string, error) {
+	id, err := manager.DeviceID(device)
+	if err != nil {
+		return "", err
+	}
+	if network != nil && !network.CanEditNativeAddress(id) {
+		return "", ErrAddressRoute
+	}
+	return id, nil
+}
+
+type peerEngine interface {
+	DeviceID(string) (string, error)
+	Action(context.Context, syncthing.Request) (any, error)
+}
+
+func PeerAction(ctx context.Context, manager peerEngine, network *tailnet.Manager, req syncthing.Request) (any, error) {
 	if network != nil {
 		switch req.Action {
 		case "remove_device":
-			device, _ := manager.DeviceID(req.DeviceID)
-			result, err := manager.Action(ctx, req)
-			if err == nil && device != "" {
-				_ = network.Forget(device)
+			device, err := manager.DeviceID(req.DeviceID)
+			if err != nil {
+				return nil, err
 			}
-			return result, err
+			result, err := manager.Action(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			if err := network.Forget(device); err != nil {
+				return nil, errors.New("同步引擎已移除设备，但旧绑定未清理。请检查 Tailnet 设置后重试移除。")
+			}
+			return result, nil
 		case "set_device_paused":
 			device, err := manager.DeviceID(req.DeviceID)
 			if err != nil {
@@ -147,7 +175,7 @@ func Execute(ctx context.Context, manager *syncthing.Manager, network *tailnet.M
 			err = network.Bind(ctx, req.DeviceID, req.Node)
 		case "tailnet_unbind":
 			if err = network.SetRoute(ctx, manager, req.DeviceID, "native"); err == nil {
-				err = network.Forget(req.DeviceID)
+				err = network.Unbind(req.DeviceID)
 			}
 		case "device_route":
 			if observation != nil {

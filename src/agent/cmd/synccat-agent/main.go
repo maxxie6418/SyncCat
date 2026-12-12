@@ -57,7 +57,7 @@ func execute(ctx context.Context, manager *syncthing.Manager, network *tailnet.M
 	case "activity_conflicts":
 		return content.RecentConflicts(ctx, false)
 	case "activity_export":
-		return content.Activity.Export(ctx, req.Activity, req.Path)
+		return content.ExportActivity(ctx, req.Activity, req.Path, req.File.Tag)
 	case "activity_queue":
 		queue, err := manager.ActivityQueue(ctx, nil)
 		if err == nil {
@@ -94,6 +94,9 @@ func execute(ctx context.Context, manager *syncthing.Manager, network *tailnet.M
 	case "observation_stop":
 		return observation.Stop(time.Now()), nil
 	case "prepare_update":
+		if content.Exporting() {
+			return false, nil
+		}
 		return manager.PrepareUpdate(ctx)
 	case "tailnet_status", "tailnet_logout", "tailnet_change", "tailnet_authorization_url",
 		"device_network", "tailnet_bind", "tailnet_unbind", "device_route":
@@ -137,15 +140,24 @@ func run(ctx context.Context, manager *syncthing.Manager, network *tailnet.Manag
 	_ = manager.Start(ctx)
 	network.Restore()
 	manager.SetTailnetPathProbe(network.HasBridgeSession)
-	invites := shareinvite.New(manager, make(chan struct{}, 1), "", "", shareinvite.Tailnet{
+	manager.SetPeerRegistrationGuard(network.Forget)
+	gate := make(chan struct{}, 1)
+	invites := shareinvite.New(manager, gate, "", "", shareinvite.Tailnet{
 		Listen: network.ListenInvite, Dialer: network.InviteDialer, SyncPort: tailnet.InviteSyncPort(),
+		Capture: network.CaptureInvite, Verify: network.VerifyInvite,
 		Bind: func(ctx context.Context, m *syncthing.Manager, device string, address netip.Addr, added bool) error {
 			return network.BindInvite(ctx, m, device, address, added)
 		},
 	})
 	defer invites.Close()
+	identityDone := make(chan struct{})
+	go func() {
+		defer close(identityDone)
+		connectivity.MaintainIdentities(ctx, manager, network, gate)
+	}()
+	defer func() { cancel(); <-identityDone }()
 	content := &webadmin.Console{Manager: manager, State: state}
-	if activity, err := webadmin.OpenActivity(state); err == nil {
+	if activity, err := webadmin.OpenDesktopActivity(state); err == nil {
 		content.Activity = activity
 		stopped := make(chan struct{})
 		go func() {
@@ -163,6 +175,7 @@ func run(ctx context.Context, manager *syncthing.Manager, network *tailnet.Manag
 		}()
 		defer func() { cancel(); <-stopped; _ = activity.Close() }()
 	}
+	defer content.CloseExport()
 	maintenance := time.NewTicker(2500 * time.Millisecond)
 	defer maintenance.Stop()
 	sampling := time.NewTicker(time.Second)

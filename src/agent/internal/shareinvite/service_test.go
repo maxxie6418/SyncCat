@@ -1,13 +1,16 @@
 package shareinvite
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
+	"net"
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -71,7 +74,36 @@ func waitFor(t *testing.T, description string, predicate func() bool) {
 
 func testNode(t *testing.T, binary string) (*syncthing.Manager, *Service) {
 	t.Helper()
-	node, err := syncthing.New(binary, t.TempDir(), "test", os.Getenv("SYNCCAT_TEST_ENGINE_VERSION"))
+	// Bootstrap a disposable profile, then give its native TCP listener an
+	// explicit port. The invitation supplies the address. LAN broadcasts,
+	// public discovery and relays must not be prerequisites for these tests.
+	root := t.TempDir()
+	version := os.Getenv("SYNCCAT_TEST_ENGINE_VERSION")
+	setup, err := syncthing.New(binary, root, "test", version)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = setup.Start(t.Context())
+	setup.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.Listen("tcp4", ":0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := "tcp://:" + strconv.Itoa(listener.Addr().(*net.TCPAddr).Port)
+	listener.Close()
+	file := filepath.Join(root, "managed-engine", "config.xml")
+	cfg, err := os.ReadFile(file)
+	const initial = "tcp://127.0.0.1:0"
+	if err != nil || bytes.Count(cfg, []byte(initial)) != 1 {
+		t.Fatal("expected a local-only profile before the first snapshot")
+	}
+	if err := os.WriteFile(file, bytes.Replace(cfg, []byte(initial), []byte(addr), 1), 0600); err != nil {
+		t.Fatal(err)
+	}
+	node, err := syncthing.New(binary, root, "test", version)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,9 +173,9 @@ func TestInviteJoinsAnUnpairedDeviceAndSyncs(t *testing.T) {
 		t.Fatalf("proof for another link returned %v", err)
 	}
 	join := Request{Action: "join", Link: published.Link, Password: "1792", Path: receiveDirectory}
-	for range 2 {
+	for attempt := range 2 {
 		if id, err := receiving.join(ctx, join); err != nil || id != folder {
-			t.Fatalf("joining or retrying failed: %s %v", id, err)
+			t.Fatalf("join attempt %d failed: %v", attempt+1, err)
 		}
 	}
 	receiverAction := func(req syncthing.Request) {

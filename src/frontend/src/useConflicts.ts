@@ -7,8 +7,8 @@ import { api } from './web/requests';
 export type ConflictNotice = { id: number; space: string; path: string; at: number };
 export type Conflicts = { items: ConflictNotice[]; partial: boolean };
 
-export function useConflicts({ web, snapshot }: Workspace) {
+export function useConflicts({ web, snapshot }: Workspace, revision = '') {
   const read = useCallback((signal: AbortSignal) => web
-    ? api<Conflicts>(consoleURL('activity/conflicts'), undefined, signal) : desktop.activityConflicts<Conflicts>(), [web]);
+    ? api<Conflicts>(consoleURL('activity/conflicts'), undefined, signal) : desktop.activityConflicts<Conflicts>(), [web, revision]);
   return useResourceQuery(snapshot?.engineState === 'ready' && snapshot.activityAvailable ? read : null, 30000);
 }

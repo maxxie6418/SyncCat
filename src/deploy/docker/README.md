@@ -108,9 +108,15 @@ docker compose -p synccat -f compose.yaml -f compose.nas.yaml exec -T synccat te
 
 在「容灾与备份」选择来源空间、目标、周期及快照保留数。独立磁盘填写备份卷中的仓库目录名。S3 填入包含桶及可选前缀的 HTTPS 地址，WebDAV 填入用于此仓库的 HTTPS 目录。保存后可立即运行、验证仓库、选择快照和恢复。备份仓库需要具备与其保留设置相符的读写权限。 [Restic 仓库配置规范](https://restic.readthedocs.io/en/stable/030_preparing_a_new_repo.html)
 
+计划保存后，更换来源、仓库或凭据名需要新建计划。旧计划仍可用于恢复旧快照。排查时可在容器内执行 `synccat-server ctl health-detail`，只读查看 Web、活动记录、诊断采集、计划调度和可用的备份状态。`ctl health` 继续检查同步引擎和原生端口。
+
+显式将 `--web-listen` 留空时，节点不启动活动记录、诊断采集和备份调度。已配置 Web 但监听失败时，其他可用的后台任务仍独立运行。
+
 ## 与 Windows 配对和共享
 
-使用内嵌 Tailnet 时，从「设备管理 → 本机资料」启用并授权此服务节点。在已配对的设备策略中绑定对端的 Tailnet 节点并选择「Tailnet 通道」。原生 TCP 和 QUIC 继续沿用现有 Compose 端口。授权和切换需要管理员复验，Tailnet 状态保存在当前节点的状态卷。
+使用内嵌 Tailnet 时，从「设备管理 → 本机资料」启用并授权此服务节点。已配对的新版 SyncCat 节点在同一 Tailnet 内核对身份后自动关联，可以在「管理策略」中查看、手动绑定或解除关联。使用 Tailnet 传输文件还需选择「Tailnet 通道」。原生 TCP 和 QUIC 继续沿用现有 Compose 端口。授权和切换需要管理员复验，Tailnet 状态保存在当前节点的状态卷。
+
+自动关联和定期更新设备名称使用应用内 Tailnet TCP 22001，文件同步桥使用 TCP 22000。两端的 Tailnet 访问策略需允许相应连接。无需额外映射宿主机端口。仅登录宿主机的 Tailscale 不会代替 SyncCat 授权。备注只保存在当前服务节点，清空后恢复最近收到的对端名称。
 
 1. 在服务节点开放配对窗口，用 `status` 查阅容器的 `deviceId`。
 
@@ -144,6 +150,8 @@ docker compose -p synccat -f compose.yaml -f compose.nas.yaml exec -T synccat te
 docker compose -p synccat exec -T synccat synccat-server ctl device add WINDOWS_DEVICE_ID
 docker compose -p synccat exec -T synccat synccat-server ctl device address WINDOWS_DEVICE_ID tcp://HOST:PORT
 ```
+
+修改固定地址前，请先在设备策略中切回原生通道。容器内可用 `synccat-server ctl device pause DEVICE_ID` 暂停指定设备，用 `synccat-server ctl device resume DEVICE_ID` 恢复。
 
 全部命令见 `docker compose -p synccat exec -T synccat synccat-server ctl --help`。
 

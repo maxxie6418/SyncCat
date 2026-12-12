@@ -8,7 +8,7 @@ import type { Snapshot, Space } from './model';
 import { Badge, Card, Icon, Tip } from './ui';
 import { Topology } from './Topology';
 import { usePairing } from './usePairing';
-import type { Workspace } from './useWorkspace';
+import { useScanAll, type Workspace } from './useWorkspace';
 import { useFileQueue } from './web/ActivityPage';
 import { useConflicts } from './useConflicts';
 import type { Conflicts, ConflictNotice } from './useConflicts';
@@ -73,7 +73,7 @@ function SpaceTable({ spaces, open, title, emptyText, conflicts, showConflict }:
       <tbody>{spaces?.length ? spaces.map(space => {
         const items = conflicts?.items.filter(item => item.space === space.id) ?? [];
         return <tr key={space.id}>
-        <td><button className="table-link" onClick={() => open(space.id)}>{space.label || space.id}</button></td>
+        <td><button className="table-link" title={space.path} onClick={() => open(space.id)}>{space.label || space.id}</button></td>
         <td className="mono muted" title={space.path}>{space.path}</td>
         <td className="mono muted">{space.peers == null ? '—' : `${space.peers.length + 1} 台`}</td>
         <td><Badge status={spaceStatus(space)} />{items.length ? <button type="button" className="text-btn" onClick={() => showConflict(items[0])}>{items.length} 项近期冲突</button> : null}</td>
@@ -84,15 +84,14 @@ function SpaceTable({ spaces, open, title, emptyText, conflicts, showConflict }:
   </Card>;
 }
 
-function PendingNotices({ snapshot, open, showPairing, conflicts, showConflict, conflictError }: {
-  snapshot: Snapshot | null; open: GoToSpace; showPairing: () => void; conflicts?: Conflicts;
+function PendingNotices({ snapshot, pairing, open, showPairing, conflicts, showConflict, conflictError }: {
+  snapshot: Snapshot | null; pairing: ReturnType<typeof usePairing>; open: GoToSpace; showPairing: () => void; conflicts?: Conflicts;
   showConflict: (notice: ConflictNotice) => void; conflictError?: string;
 }) {
   const [visible, setVisible] = useState(false);
   const id = useId();
   const container = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
-  const pairing = usePairing(snapshot);
   const ready = snapshot?.engineState === 'ready';
   const invites = ready ? snapshot.invitations ?? [] : [];
   const devices = new Map(snapshot?.devices?.map(device => [device.id, device.name]));
@@ -147,40 +146,30 @@ function PendingNotices({ snapshot, open, showPairing, conflicts, showConflict, 
   </div>;
 }
 
-export function Overview({ ws, open, samples, createSpace, showPairing, showQueue, showActivity, showConflict, guide }: {
+export function Overview({ ws, open, samples, createSpace, showPairing, showQueue, showActivity, showConflict, showNetwork, guide }: {
   ws: Workspace; open: GoToSpace; samples: ReturnType<typeof useTrafficHistory>; createSpace: () => void;
   showPairing: () => void; showQueue: (space?: string) => void; showActivity: () => void;
   showConflict: (notice: ConflictNotice) => void;
+  showNetwork: () => void;
   guide?: ReactNode;
 }) {
-  const [scanning, setScanning] = useState(false);
-  const [scanFailures, setScanFailures] = useState<Space[]>([]);
+  const { scanning, scanFailures, scanAll, disabled: scanDisabled } = useScanAll(ws);
   const { snapshot, pending } = ws;
   const ready = snapshot?.engineState === 'ready';
   const spaces = ready ? snapshot.spaces : null;
   const paused = Boolean(snapshot?.transferPaused);
+  const peers = ready ? snapshot.devices : undefined;
+  const connected = peers?.filter(device => device.connected && !device.paused).length;
   const pauseLabel = paused ? '恢复传输' : '暂停传输';
   const status = engineStatus(snapshot, ws.readError, ws.connected);
   const issues = spaces?.filter(space => spaceStatus(space).tone === 'error') ?? [];
   const emptyText = spaces ? (ws.web ? '尚无同步空间 · 点击「新建空间」' : '尚无同步空间 · 点击「新建空间」选择本地目录') : !ws.connected
     ? '打开 SyncCat 桌面应用即可读取本机空间' : ws.problem ? '无法读取同步空间' : '等待读取同步空间';
-  const scannable = spaces?.filter(space => !space.paused) ?? [];
   const conflictNotices = useConflicts(ws);
-
-  async function scanAll() {
-    setScanning(true);
-    setScanFailures([]);
-    const failed: Space[] = [];
-    try {
-      for (const space of scannable) {
-        const result = await ws.scan(space.id);
-        if (!result.ok) failed.push(space);
-      }
-    } finally {
-      setScanFailures(failed);
-      setScanning(false);
-    }
-  }
+  const pairing = usePairing(snapshot);
+  const invites = ready ? snapshot.invitations ?? [] : [];
+  const requests = ready ? pairing.requests ?? [] : [];
+  const conflicts = conflictNotices.value?.items ?? [];
 
   function renderCard({ id, title }: typeof overviewLayout[number]['cards'][number]) {
     switch (id) {
@@ -188,15 +177,15 @@ export function Overview({ ws, open, samples, createSpace, showPairing, showQueu
         return <Metric title={title} badge={<Badge status={{ ...status, label: ready ? '正常' : status.label }} />} detail={`本次引擎运行 ${ready ? engineUptime(snapshot) : '—'}`}>
           <span className={`indicator tone-${status.tone}`} />{status.label}</Metric>;
       case 'spaceCount':
-        return <Metric title={title} detail={spaces ? <>{spaces.filter(space => space.paused).length} 已暂停 · {issues.length ? <IssueLink issues={issues} open={open} /> : '0 异常'}</> : '等待读取空间配置'}>
+        return <Metric title={title} detail={spaces ? <>{spaces.filter(space => space.paused).length} 已暂停 · {issues.length} 异常</> : '等待读取空间配置'}>
           {spaces ? `${spaces.length} 个` : '—'}</Metric>;
       case 'devices':
-        return <Metric title={title} detail={ready && snapshot.devices && snapshot.onlineDeviceCount != null
-          ? `${snapshot.onlineDeviceCount} 台在线 · ${Math.max(0, snapshot.devices.length + 1 - snapshot.onlineDeviceCount)} 台离线` : '含本机与已连接设备'}>
-          <span className="mono">{ready && snapshot.onlineDeviceCount != null
-            ? snapshot.devices ? `${snapshot.onlineDeviceCount} / ${snapshot.devices.length + 1}` : `${snapshot.onlineDeviceCount} 台` : '—'}</span></Metric>;
+        return <Metric title={title} detail={peers && snapshot?.onlineDeviceCount != null
+          ? `本机与 ${connected} 台同步已连接的对端` : '等待读取同步连接'}>
+          <span className="mono">{peers && connected != null && snapshot?.onlineDeviceCount != null
+            ? `${connected + 1} / ${peers.length + 1}` : '—'}</span></Metric>;
       case 'topology':
-        return <Topology title={title} ws={ws} samples={samples} />;
+        return <Topology title={title} ws={ws} samples={samples} openNetwork={showNetwork} />;
       case 'tasks':
         return <Tasks title={title} spaces={spaces} ws={ws} showQueue={showQueue} />;
       case 'spaces':
@@ -208,24 +197,33 @@ export function Overview({ ws, open, samples, createSpace, showPairing, showQueu
   return <div className="overview">
     <header className="page-header"><div className="page-title-wrap"><h1>总概览</h1><Tip text="查看本机引擎、空间任务和最近一次读取的状态。" /></div>
       <div className="page-actions">
-        <button className="text-btn" type="button" onClick={showActivity}>最近变动</button>
-        <button className="btn" type="button" disabled={!scannable.length || scanning || Boolean(pending)} onClick={() => void scanAll()}>
+        <div className="overview-secondary"><button className="text-btn" type="button" onClick={showActivity}>最近变动</button>
+        <button className="btn" type="button" disabled={scanDisabled} onClick={() => void scanAll()}>
           {scanning ? '正在提交扫描' : '扫描全部'}
-        </button>
+        </button></div>
+        <div className="overview-primary">
         <button className="icon-btn" aria-label="刷新" title="刷新节点状态" disabled={!ws.connected || Boolean(pending)} onClick={() => void ws.refresh()}><Icon name="refresh" /></button>
         <button className="icon-btn" type="button" title={pauseLabel} aria-label={pauseLabel}
           disabled={!ready || Boolean(pending) || (!paused && !spaces?.some(space => !space.paused))} onClick={() => void ws.pauseSpaces(!paused)}>
           <Icon name={paused ? 'play' : 'pause'} />
         </button>
         <button className="icon-btn primary" aria-label="新建空间" title="新建空间" disabled={!ready || Boolean(pending)} onClick={createSpace}><Icon name="plus" /></button>
-        <PendingNotices snapshot={snapshot} open={open} showPairing={showPairing}
+        <PendingNotices snapshot={snapshot} pairing={pairing} open={open} showPairing={showPairing}
           conflicts={conflictNotices.value} conflictError={conflictNotices.error} showConflict={showConflict} />
+        </div>
       </div>
     </header>
     {guide && <div className="overview-guide">{guide}</div>}
     {scanFailures.length ? <div className="console-actions" role="status">扫描请求未提交
       {scanFailures.map(space => <button type="button" className="text-btn" key={space.id} onClick={() => open(space.id)}>{space.label || space.id}</button>)}
     </div> : null}
+    {issues.length + invites.length + requests.length + conflicts.length > 0 && <div className="overview-attention" role="group" aria-label="待处理事项">
+      <strong>待处理</strong>
+      {issues.length > 0 && <IssueLink issues={issues} open={open} />}
+      {invites.length > 0 && <button type="button" className="text-btn" onClick={() => open(undefined, true)}>{invites.length} 个空间分享<Icon name="next" /></button>}
+      {requests.length > 0 && <button type="button" className="text-btn" onClick={showPairing}>{requests.length} 个配对请求<Icon name="next" /></button>}
+      {conflicts.length > 0 && <button type="button" className="text-btn" onClick={() => showConflict(conflicts[0])}>{conflicts.length} 项近期冲突<Icon name="next" /></button>}
+    </div>}
     {overviewLayout.map(row => <div key={row.row} className={`overview-row row-${row.row}`}>{row.cards.map(card => <div key={card.id} className="slot">{renderCard(card)}</div>)}</div>)}
   </div>;
 }

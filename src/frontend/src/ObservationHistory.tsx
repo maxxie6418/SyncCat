@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { formatBytes, nativePathLabel } from './model';
+import { formatBytes, observedPathLabel } from './model';
 import type { ObservationPage, ObservationQuery, ObservationRecord, ObservationUsage } from './model';
 import { desktop } from './runtime';
 import './observation.css';
@@ -30,17 +30,6 @@ const reasonLabels: Record<string, string> = {
 
 export function observationReason(reason: string) {
   return Object.hasOwn(reasonLabels, reason) ? reasonLabels[reason] : '原因未知';
-}
-
-export function observedPathLabel(channel?: string, path?: string) {
-  if (channel === 'tailnet') {
-    if (path === 'direct') return 'Tailnet · 直连';
-    if (path === 'derp') return 'Tailnet · DERP';
-    if (path === 'peer-relay') return 'Tailnet · Peer Relay';
-    return 'Tailnet · 路径未知';
-  }
-  if (path === 'tcp' || path === 'quic' || path === 'relay') return nativePathLabel(path);
-  return channel === 'native' ? '原生 · 路径未知' : '未知';
 }
 
 function resourceText(usage?: ObservationUsage) {
@@ -136,16 +125,17 @@ export function ObservationHistory({ mode, deviceId, available, sessionStart, se
       {mode === 'diagnostic' ? <button className="btn" type="button" disabled={!current?.page || exporting}
         onClick={() => void exportRecords()}>{exporting ? '正在导出' : '导出脱敏 JSONL'}</button> : null}
     </div>
-    {mode === 'diagnostic' ? <small className="muted">按所选时长导出至点击时刻，包含组件版本、活动时间、设备代号和网络路径类型。存储缺口会写入导出摘要。</small> : null}
+    {mode === 'diagnostic' ? <small className="muted">导出包含组件版本、活动时间、设备代号和网络路径类型。</small> : null}
     {feedback ? <p role="status" className="muted">{feedback}</p> : null}
     {current?.page?.gap || current?.page?.writeGap ? <p role="status" className="muted">部分存储记录存在缺口。</p> : null}
     <div className="network-table-scroll"><table className="network-table">
       <thead><tr>{['时间', '事件', '设备代号', '通道 / 路径', '观测数据'].map(label => <th scope="col" key={label}>{label}</th>)}</tr></thead>
       <tbody>{current?.page?.records.length ? current.page.records.map((item, index) =>
         <tr key={`${item.at}/${item.kind}/${index}`}>
-          <td className="mono">{new Date(item.at).toLocaleString('zh-CN', { hour12: false })}</td>
-          <td>{recordLabels[item.kind] ?? '网络事件'}</td><td className="mono">{item.device ?? '—'}</td>
-          <td>{item.channel ? observedPathLabel(item.channel, item.path) : '—'}</td><td className="mono">{evidenceText(item)}</td>
+          <td data-label="时间" className="mono">{new Date(item.at).toLocaleString('zh-CN', { hour12: false })}</td>
+          <td data-label="事件">{recordLabels[item.kind] ?? '网络事件'}</td><td data-label="设备代号" className="mono">{item.device ?? '—'}</td>
+          <td data-label="通道 / 路径">{item.channel ? observedPathLabel(item.channel, item.path) : '—'}</td>
+          <td data-label="观测数据" className="mono"><div>{evidenceText(item)}</div></td>
         </tr>) : <tr><td className="network-empty" colSpan={5}>{current?.error ?? (current ? '当前范围暂无观测记录' : '正在查询网络记录')}</td></tr>}</tbody>
     </table></div>
   </div>;
