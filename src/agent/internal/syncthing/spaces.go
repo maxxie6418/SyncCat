@@ -20,21 +20,23 @@ import (
 )
 
 type Space struct {
-	ID         string         `json:"id"`
-	Label      string         `json:"label"`
-	Path       string         `json:"path"`
-	MarkerName string         `json:"markerName"`
-	Mode       string         `json:"type"`
-	Paused     bool           `json:"paused"`
-	State      string         `json:"state"`
-	Issue      string         `json:"issue,omitempty"`
-	LocalFiles *int64         `json:"localFiles,omitempty"`
-	LocalBytes *int64         `json:"localBytes,omitempty"`
-	Members    []folderMember `json:"devices,omitempty"`
-	Peers      []PeerProgress `json:"peers,omitempty"`
-	Watcher    *bool          `json:"fsWatcherEnabled,omitempty"`
-	ScanEvery  *int           `json:"rescanIntervalS,omitempty"`
-	needItems  int64
+	ContainerPath string         `json:"containerPath,omitempty"`
+	Storage       string         `json:"storage,omitempty"`
+	ID            string         `json:"id"`
+	Label         string         `json:"label"`
+	Path          string         `json:"path"`
+	MarkerName    string         `json:"markerName"`
+	Mode          string         `json:"type"`
+	Paused        bool           `json:"paused"`
+	State         string         `json:"state"`
+	Issue         string         `json:"issue,omitempty"`
+	LocalFiles    *int64         `json:"localFiles,omitempty"`
+	LocalBytes    *int64         `json:"localBytes,omitempty"`
+	Members       []folderMember `json:"devices,omitempty"`
+	Peers         []PeerProgress `json:"peers,omitempty"`
+	Watcher       *bool          `json:"fsWatcherEnabled,omitempty"`
+	ScanEvery     *int           `json:"rescanIntervalS,omitempty"`
+	needItems     int64
 }
 
 type Request struct {
@@ -257,8 +259,17 @@ func (m *Manager) allowedDir(input string) (string, error) {
 	if filepath.Dir(p) == p || overlap(m.root, p) {
 		return "", errors.New("无法选择磁盘根目录、应用数据目录或其上级目录。")
 	}
-	if m.spaceRoot != "" && filepath.Dir(p) != m.ServiceStorageRoot(p) {
-		return "", errors.New("服务节点只能选择空间数据目录下的直属目录。")
+	if m.spaceRoot != "" {
+		root := m.ServiceStorageRoot(p)
+		if root == "" || filepath.Clean(input) != p || (root == m.spaceRoot && filepath.Dir(p) != root) {
+			return "", errNAS
+		}
+		if root == m.nasSpaceRoot {
+			rel, err := filepath.Rel(root, p)
+			if err != nil || !validNASPath(filepath.ToSlash(rel)) {
+				return "", errNAS
+			}
+		}
 	}
 	return p, nil
 }

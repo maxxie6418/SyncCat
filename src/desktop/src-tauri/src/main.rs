@@ -265,17 +265,34 @@ async fn authorize_tailnet(backend: State<'_, Backend>) -> Result<bool, String> 
     Ok(true)
 }
 
+async fn choose_space_folder(window: &WebviewWindow, title: &str) -> Result<Option<String>, String> {
+    let mut picker = rfd::AsyncFileDialog::new().set_parent(window).set_title(title);
+    while let Some(folder) = picker.pick_folder().await {
+        let path = folder.path().to_str().ok_or("目录路径无法表示为 UTF-8")?;
+        let choice = rfd::AsyncMessageDialog::new()
+            .set_parent(window)
+            .set_title("确认同步目录")
+            .set_description(format!("将在以下目录同步文件：\n\n{path}"))
+            .set_buttons(rfd::MessageButtons::YesNoCancelCustom(
+                "确认".into(), "重新选择".into(), "取消".into(),
+            ))
+            .show()
+            .await;
+        match choice {
+            rfd::MessageDialogResult::Yes => return Ok(Some(path.to_owned())),
+            rfd::MessageDialogResult::No => (),
+            rfd::MessageDialogResult::Custom(label) if label == "确认" => return Ok(Some(path.to_owned())),
+            rfd::MessageDialogResult::Custom(label) if label == "重新选择" => (),
+            _ => return Ok(None),
+        }
+        picker = rfd::AsyncFileDialog::new().set_parent(window).set_title(title).set_directory(path);
+    }
+    Ok(None)
+}
+
 #[tauri::command]
 async fn add_space(window: WebviewWindow, backend: State<'_, Backend>, label: Option<String>) -> CommandResult {
-    let picked = rfd::AsyncFileDialog::new()
-        .set_parent(&window)
-        .set_title("选择同步空间的本机目录")
-        .pick_folder()
-        .await;
-    let Some(folder) = picked else {
-        return Ok(Value::Null);
-    };
-    let path = folder.path().to_str().ok_or("目录路径无法表示为 UTF-8")?;
+    let Some(path) = choose_space_folder(&window, "选择同步空间的本机目录").await? else { return Ok(Value::Null); };
     backend
         .request(json!({"action":"add_space","path":path,"label":label}))
         .await
@@ -342,15 +359,7 @@ async fn link_invite(
 ) -> CommandResult {
     let mut payload = json!({"action":"link_invite","invite":request});
     if matches!(request, LinkInviteRequest::Join { .. }) {
-        let picked = rfd::AsyncFileDialog::new()
-            .set_parent(&window)
-            .set_title("选择空文件夹或新建文件夹以加入同步空间")
-            .pick_folder()
-            .await;
-        let Some(folder) = picked else {
-            return Ok(Value::Null);
-        };
-        let path = folder.path().to_str().ok_or("目录路径无法表示为 UTF-8")?;
+        let Some(path) = choose_space_folder(&window, "选择空文件夹或新建文件夹以加入同步空间").await? else { return Ok(Value::Null); };
         payload["path"] = json!(path);
     }
     backend.request(payload).await
@@ -392,15 +401,7 @@ async fn accept_space(
     window: WebviewWindow,
     backend: State<'_, Backend>,
 ) -> CommandResult {
-    let picked = rfd::AsyncFileDialog::new()
-        .set_parent(&window)
-        .set_title("选择空文件夹或新建文件夹以接收共享空间")
-        .pick_folder()
-        .await;
-    let Some(folder) = picked else {
-        return Ok(Value::Null);
-    };
-    let path = folder.path().to_str().ok_or("目录路径无法表示为 UTF-8")?;
+    let Some(path) = choose_space_folder(&window, "选择空文件夹或新建文件夹以接收共享空间").await? else { return Ok(Value::Null); };
     backend
         .request(
             json!({"action":"accept_space","id":id,"deviceId":device_id,"path":path,"mode":mode}),

@@ -262,8 +262,8 @@ function AcceptSpace({ invite, ws, dismiss, accepted }: { invite: Invitation; ws
     <p><strong>{invite.label || invite.folderId}</strong> · 来自 {deviceName(invite.deviceId, source)}</p>
     <div className="sp-confirm-path"><small>来源设备 ID</small><code>{invite.deviceId}</code></div>
     {ws.web && <>
-      <SpaceStorageSelect value={storage} onChange={setStorage} available={ws.snapshot?.nasStorage} disabled={busy} />
-      <label className="app-modal-field">服务器目录名<input required maxLength={120} value={directory} onChange={event => setDirectory(event.target.value)} /></label>
+      <SpaceStorageSelect value={storage} onChange={setStorage} snapshot={ws.snapshot} disabled={busy}
+          directory={directory} select={setDirectory} />
     </>}
     <SyncModeSelect mode={mode} change={setMode} locked={busy} allowReceive />
     <small>{mode === 'receiveonly' ? '本机修改不会向对端发送。此模式在加入后锁定。'

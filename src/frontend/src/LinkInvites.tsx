@@ -232,12 +232,10 @@ export function JoinLinkInvite({ initial, ws, onClose, onJoined }: {
         pattern="[0-9]{4,12}" placeholder="4 至 12 位数字" maxLength={12} autoComplete="off" autoFocus disabled={busy} />
     </label> : null}
     {ready && web ? <>
-      <SpaceStorageSelect value={storage} onChange={setStorage} available={ws.snapshot?.nasStorage} disabled={busy} />
-      <label className="app-modal-field">服务器目录名
-        <input value={directory} onChange={event => setDirectory(event.target.value)} maxLength={120} placeholder="输入已有空目录名或新目录名" autoFocus disabled={busy} />
-      </label>
+      <SpaceStorageSelect value={storage} onChange={setStorage} snapshot={ws.snapshot} disabled={busy}
+          directory={directory} select={setDirectory} />
     </> : null}
-    {ready && <small>{web ? '只填写存储位置下的目录名。' : '请选择已有空文件夹或新建文件夹。'}加入时会登记发送方设备并开始同步，请确认邀请来源可信。</small>}
+    {ready && <small>{web ? '请选择空目录或新建文件夹。' : '请选择已有空文件夹或新建文件夹。'}加入时会登记发送方设备并开始同步，请确认邀请来源可信。</small>}
     {busy ? <small role="status">正在处理邀请…</small> : null}
     {error ? <p className="app-modal-problem" role="alert">{error}</p> : null}
   </Modal>;

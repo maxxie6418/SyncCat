@@ -9,7 +9,9 @@ const spaces = ['设计资料', '工作文档', '照片', '笔记'].map((label, 
   label, id: 'space-' + i, state: 'idle', type: 'sendreceive', path: '/data/' + label, peers: [],
 }));
 const stamp = new Date().toISOString();
+spaces[0].peers = [{ deviceId: 'peer', state: 'valid', observedAt: stamp, completion: 64.2, needItems: 408, needDeletes: 0 }];
 const snapshot = {
+  nasStorage: true, nasHostRoot: '/vol1/1000/Sync',
   engineState: 'ready', deviceId: 'local', deviceName: '测试节点', observedAt: stamp,
   devices: [{ id: 'peer', name: '对端', connected: true }], onlineDeviceCount: 1, spaces, activityAvailable: true,
   invitations: [{ folderId: 'new', label: '接收测试', deviceId: 'peer', receivedAt: stamp }],
@@ -18,7 +20,7 @@ const items = spaces.map(({ id: space }, id) => ({
   id, space, action: 'modified', device: 'peer', path: '文件' + id + '.md', at: Date.now() - id * 60000,
 }));
 const responses = {
-  workspace: snapshot, 'activity/conflicts': { items: [], partial: false }, activity: { items },
+  workspace: snapshot, 'activity/queue': { items: [], partial: false }, 'activity/conflicts': { items: [], partial: false }, activity: { items },
   'files/access': { mode: 'read' }, files: { items: [] },
   backups: { restic: true, webdav: true, tasks: [{ id: '1', name: '冷备', backend: 'local', space: spaces[0].id, enabled: true }] },
 };
@@ -35,6 +37,11 @@ try {
     if (url.pathname.startsWith('/api/auth/')) return route.fulfill({ json: { signedIn: true } });
     if (url.pathname.startsWith('/api/console/')) {
       const key = url.pathname.slice('/api/console/'.length);
+      if (key === 'nas/directories') {
+        const { directory, create } = route.request().postDataJSON();
+        if (create) assert.deepEqual([directory, create], ['资料', '项目']);
+        return route.fulfill({ json: { names: directory ? [] : ['资料'], selectable: Boolean(directory) } });
+      }
       return key in responses ? route.fulfill({ json: responses[key] }) : route.fulfill({ status: 404, json: {} });
     }
     return /^\/(web\.html|assets\/[\w.-]+)$/.test(url.pathname)
@@ -47,7 +54,44 @@ try {
     await page.locator('.nav-item').filter({ hasText: label }).click();
   }
   await page.goto(origin + '/web.html');
+  await page.locator('.overview-table tbody tr').first().waitFor();
+  const sending = page.locator('.task-row').filter({ hasText: '对端待同步' });
+  await sending.waitFor();
+  assert.match(await sending.innerText(), /对端 · 64.2% · 408 项待同步/);
+  for (const width of [2552, 1280, 1000, 390]) {
+    await page.setViewportSize({ width, height: width === 2552 ? 1274 : 800 });
+    const boxes = await page.locator('.row-activity .slot, .row-details .slot').evaluateAll(nodes =>
+      nodes.map(node => node.getBoundingClientRect().toJSON()));
+    assert.equal(boxes.length, 4);
+    assert.ok(await page.locator('.overview-table .space-path').first().isVisible());
+    if (width > 940) {
+      assert.equal(boxes[0].y, boxes[1].y);
+      assert.equal(boxes[2].y, boxes[3].y);
+      assert.equal(boxes[0].width, boxes[2].width);
+      assert.ok(boxes[0].width > boxes[1].width);
+      assert.ok(boxes[2].bottom >= (width === 2552 ? 1240 : 765));
+    } else assert.ok(boxes[1].top >= boxes[0].bottom);
+    assert.ok(boxes.every(box => box.right <= width));
+  }
+  await page.setViewportSize({ width: 1280, height: 800 });
   await navigate('同步空间');
+  await button('新建同步空间').click();
+  const dialog = page.locator('dialog[open]');
+  await dialog.getByLabel('存储位置').selectOption('nas');
+  await button('资料').click();
+  await button('＋ 新建文件夹').click();
+  await dialog.getByLabel('新文件夹名称').fill('项目');
+  await button('创建').click();
+  await dialog.getByText('/vol1/1000/Sync/资料/项目', { exact: true }).waitFor();
+  await button('选择此目录').click();
+  assert.ok(await button('创建空间').isEnabled());
+  await button('更改目录').click();
+  assert.ok(await button('创建空间').isDisabled());
+  await button('上一级').click();
+  await dialog.getByText('/vol1/1000/Sync/资料', { exact: true }).waitFor();
+  await dialog.getByLabel('存储位置').selectOption('default');
+  assert.equal(await dialog.getByLabel('服务器目录名').inputValue(), '');
+  await button('取消').click();
   const entry = page.locator('.sp-entry').first();
   for (const [width, height] of [[1000, 700], [390, 844], [640, 360]]) {
     await page.setViewportSize({ width, height });

@@ -8,6 +8,7 @@ import { useScanAll, type Workspace } from './useWorkspace';
 import { useConflicts } from './useConflicts';
 import type { ConflictNotice } from './useConflicts';
 import { SpaceActivity, SpaceInvitations, SpaceSharing } from './SpaceSharing';
+import { SpacePath } from './SpacePath';
 import { SpaceStorageSelect } from './SpaceStorageSelect';
 import { SyncModeSettings } from './SyncModeSettings';
 import { desktop } from './runtime';
@@ -187,7 +188,16 @@ function Details({ space, ws, change, openBrowser, openActivity, showConflict, o
     </Card>}
     <Card title="空间详情" action={!ws.web && <button type="button" className="text-btn" disabled={disabled} onClick={() => void ws.open(space.id)}>打开目录</button>}>
       <dl className="sp-facts">
-        <div><dt>本地路径</dt><dd><button className="sp-copy mono" title={'点击复制：' + space.path} aria-label="复制本地路径" onClick={() => void ws.copyValue(space.path, '空间路径')}>{space.path}</button></dd></div>
+        <div className="sp-location">
+          <dt>{!ws.web ? '本地路径' : !space.containerPath ? '目录名称' : space.containerPath === space.path ? '容器路径' : '宿主机路径'}
+            {space.storage === 'default' && <span> · Docker 卷 {ws.snapshot?.volumeName || 'space-data'}</span>}
+            <button type="button" className="text-btn" aria-label="复制本地路径" onClick={() => void ws.copyValue(space.path, '空间路径')}>复制路径</button>
+          </dt>
+          <dd>
+            <SpacePath space={space} web={ws.web} openBrowser={openBrowser} />
+            {space.containerPath && space.containerPath !== space.path && <small>容器路径 · {space.containerPath}</small>}
+          </dd>
+        </div>
         <div><dt>Folder ID</dt><dd><button className="sp-copy mono" title={'点击复制：' + space.id} aria-label="复制 Folder ID" onClick={() => void ws.copyValue(space.id, 'Folder ID')}>{space.id}</button></dd></div>
         <div><dt>本机索引规模</dt><dd className="mono">{indexedSize(space) || '未取得索引数据'}</dd></div>
         <div><dt>最近观测</dt><dd className="mono">{time || '尚无观测'}</dd></div>
@@ -348,7 +358,7 @@ export function SpacesView({ ws, selectedId, onSelect, focusInvitations, startCr
     {creating && <Modal title="新建同步空间" size="medium" busy={Boolean(ws.pending)} onCancel={() => setCreating(false)}
       onSubmit={event => {
         event.preventDefault();
-        if (ready && !inactive) void addSpace();
+        if (ready && !inactive && (!ws.web || directory)) void addSpace();
       }} actions={<>
         <button type="button" className="btn" disabled={Boolean(ws.pending)} onClick={() => setCreating(false)}>取消</button>
         <button type="submit" className="btn primary" disabled={!ready || inactive || ws.web && !directory}> {ws.web ? '创建空间' : '选择目录并创建'}</button>
@@ -356,8 +366,8 @@ export function SpacesView({ ws, selectedId, onSelect, focusInvitations, startCr
       <label className="app-modal-field">空间名称<input autoFocus={!ws.web} placeholder="留空使用目录名称" maxLength={120}
         value={label} disabled={inactive} onChange={event => setLabel(event.target.value)} /></label>
       {ws.web ? <>
-        <SpaceStorageSelect value={storage} onChange={setStorage} available={ws.snapshot?.nasStorage} disabled={Boolean(ws.pending)} />
-        <label className="app-modal-field">服务器目录名<input autoFocus required maxLength={120} value={directory} onChange={event => setDirectory(event.target.value)} /></label>
+        <SpaceStorageSelect value={storage} onChange={setStorage} snapshot={ws.snapshot} disabled={Boolean(ws.pending)}
+          directory={directory} select={setDirectory} />
       </> : <>
         <label className="app-modal-field">本机目录<input placeholder="通过目录选择器指定" disabled /></label>
       </>}

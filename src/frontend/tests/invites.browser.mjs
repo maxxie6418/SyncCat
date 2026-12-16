@@ -15,7 +15,7 @@ async function exercise(web) {
   page.setDefaultTimeout(10000);
   const errors = [], requests = [];
   page.on('pageerror', error => errors.push(error.message));
-  const snapshot = { engineState: 'ready', deviceId: 'LOCAL', devices: [], invitations: [], spaces: [space('Old')] };
+  const snapshot = { nasStorage: web, nasHostRoot: '/vol1/1000/Sync', engineState: 'ready', deviceId: 'LOCAL', devices: [], invitations: [], spaces: [space('Old')] };
   const changes = [];
   const conflicts = { partial: false, items: [] };
   function workspace(input) {
@@ -51,6 +51,10 @@ async function exercise(web) {
     if (/^\/(web\.html|index\.html|assets\/[\w.-]+)$/.test(pathname)) {
       return route.fulfill({ path: join(web ? webDir : desktopDir, pathname) });
     }
+    if (pathname.endsWith('/nas/directories')) {
+      const { directory } = route.request().postDataJSON();
+      return route.fulfill({ json: { names: !directory ? ['资料'] : directory === '资料' ? ['收件箱'] : [], selectable: !!directory } });
+    }
     if (pathname.endsWith('/invites')) {
       try { return route.fulfill({ json: invite(route.request().postDataJSON()) }); }
       catch (error) { return route.fulfill({ status: 400, json: { error: error.message } }); }
@@ -80,6 +84,13 @@ async function exercise(web) {
   const click = name => page.getByRole('button', { name, exact: true }).click();
   const dialog = page.locator('dialog[open]');
   const field = label => dialog.getByLabel(label);
+  const chooseNAS = async () => {
+    await field('存储位置').selectOption('nas');
+    await click('资料');
+    await click('收件箱');
+    await dialog.getByText('/vol1/1000/Sync/资料/收件箱').waitFor();
+    await click('选择此目录');
+  };
   await page.goto(origin + (web ? '/web.html' : '/index.html'));
   await click('同步空间');
   await click('分享');
@@ -125,10 +136,14 @@ async function exercise(web) {
   await click('查看邀请');
   if (web) {
     assert.equal(await field('服务器目录名').inputValue(), '');
-    await field('服务器目录名').fill('new-directory');
+    await chooseNAS();
   }
   await click(web ? '确认加入' : '选择文件夹并加入');
   await page.getByText('已加入，正在读取空间').waitFor();
+  if (web) {
+    assert.equal(requests.at(-1).storage, 'nas');
+    assert.equal(requests.at(-1).directory, '资料/收件箱');
+  }
   assert.equal(requests.at(-1).password, '');
   assert.equal(requests.at(-1).link, 'synccat://join/second');
   assert.equal(await filter.inputValue(), '');
@@ -216,11 +231,11 @@ async function exercise(web) {
   snapshot.invitations = [{ folderId: 'inbox', label: 'Inbox', deviceId: 'A' }];
   await click('刷新空间列表');
   await click('接受');
-  if (web) await field('服务器目录名').fill('inbox');
+  if (web) await chooseNAS();
   await click(web ? '接受分享' : '选择文件夹');
   await page.locator('.sp-entry[aria-current="true"]').filter({ hasText: 'inbox' }).waitFor();
   assert.deepEqual(changes, [{ action: 'accept_space', id: 'inbox', deviceId: 'A', mode: 'sendreceive',
-    ...(web ? { storage: 'default', directory: 'inbox' } : {}) }]);
+    ...(web ? { storage: 'nas', directory: '资料/收件箱' } : {}) }]);
 
   snapshot.spaces.push(...Array.from({ length: 20 }, (_, i) => space('long-name-'.repeat(6) + i)));
   snapshot.invitations = ['first', 'second', 'third'].map(folderId => ({ folderId, label: folderId, deviceId: 'A' }));

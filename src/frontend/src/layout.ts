@@ -21,11 +21,11 @@ export const overviewLayout = [
     { id: 'devices', title: '在线设备' },
   ] },
   { row: 'activity', cards: [
+    { id: 'topology', title: '实时网络拓扑与数据流向' },
     { id: 'tasks', title: '任务队列' },
-    { id: 'spaces', title: '同步空间速览' },
   ] },
   { row: 'details', cards: [
-    { id: 'topology', title: '连接摘要' },
+    { id: 'spaces', title: '同步空间速览' },
     { id: 'application', title: '当前应用状态' },
   ] },
 ] as const;

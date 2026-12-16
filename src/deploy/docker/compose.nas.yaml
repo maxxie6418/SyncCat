@@ -2,6 +2,7 @@ services:
   synccat:
     environment:
       SYNCCAT_NAS_STORAGE: "1"
+      SYNCCAT_NAS_HOST_ROOT: "${SYNCCAT_NAS_SPACE_DIR}"
     volumes:
       - type: bind
         source: ${SYNCCAT_NAS_SPACE_DIR:?Set the NAS sync directory on the Docker host}

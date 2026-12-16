@@ -34,6 +34,21 @@ export function peerProgress(space: Space, peer: PeerProgress, device: Device | 
   return space.state === 'idle' && completion === 100 && needItems === 0 && needDeletes === 0 ? 'complete' : 'pending';
 }
 
+// Remote need describes outstanding index entries, not measured upload traffic.
+export function pendingPeers(space: Space, devices?: Device[] | null, observedAt?: string) {
+  return (space.peers ?? []).flatMap(peer => {
+    const device = devices?.find(item => item.id === peer.deviceId);
+    if (!device || peerProgress(space, peer, device, observedAt) !== 'pending' ||
+        !(peer.needItems || peer.needDeletes)) return [];
+    return [{ id: device.id, text: (device.name || device.id) + ' · ' + progressText(peer) }];
+  });
+}
+
+export function queueStatus(space: Space, pending: boolean, fallback: Status): Status {
+  return pending && space.state === 'idle' && !space.paused && !space.issue
+    ? { tone: 'active', label: '对端待同步' } : fallback;
+}
+
 type QueueEvidence = {
   partial: boolean;
   items: { space: string; path: string; direction: string; device?: string }[];

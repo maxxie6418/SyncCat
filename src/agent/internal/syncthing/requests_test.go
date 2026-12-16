@@ -33,7 +33,9 @@ func TestPeerProgressKeepsPendingDeletesScopedToFolderAndDevice(t *testing.T) {
 	}
 	online := peerConnection{Connected: true}
 	key := folderPeerKey{folder: "pending", device: "peer"}
-	current := m.readProgress(t.Context(), key, online)
+	spaces := []Space{{ID: key.folder, Members: []folderMember{{DeviceID: key.device}}}}
+	m.observeSpaceProgress(t.Context(), spaces, map[string]peerConnection{key.device: online})
+	current := spaces[0].Peers[0]
 	if current.Stale || current.NeedDeletes == nil || *current.NeedDeletes != 2 {
 		t.Fatalf("pending deletions missing: %+v", current)
 	}
@@ -186,5 +188,92 @@ func TestUnscheduledDirectoryProbeIsNotAnError(t *testing.T) {
 	defer cancel()
 	if issue := checkFolderPath(ctx, t.TempDir()); issue != "" {
 		t.Fatal("unobserved directory marked unavailable")
+	}
+}
+
+func TestQueueSampleChecksConfigurationAndPermissions(t *testing.T) {
+	var files atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/rest/system/status":
+			fmt.Fprint(w, `{"myID":"self"}`)
+		case "/rest/config/folders":
+			fmt.Fprint(w, `[{"id":"a","path":"dir","devices":[{"deviceID":"peer"}]}]`)
+		case "/rest/db/remoteneed":
+			files.Add(1)
+			fmt.Fprint(w, `{"files":[{"name":"incoming.txt","type":"FILE","size":123}]}`)
+		default:
+			t.Errorf("unexpected duplicate request %s", r.URL)
+		}
+	}))
+	defer server.Close()
+	m := Manager{engineAPI: engineAPI{client: server.Client(), address: strings.TrimPrefix(server.URL, "https://")}, cmd: &exec.Cmd{}, verified: true, networkPrepared: true, device: "self"}
+	n := int64(1)
+	original := Space{ID: "a", Path: "dir", State: "idle", Members: []folderMember{{DeviceID: "peer"}}, Peers: []PeerProgress{{DeviceID: "peer", State: "valid", NeedItems: &n}}}
+	m.queueSample = newQueueSample(time.Now(), []Space{original})
+	hidden, err := m.ActivityQueue(t.Context(), func(context.Context, Space) (bool, error) { return false, nil })
+	if err != nil || len(hidden.Spaces) != 0 || files.Load() != 0 {
+		t.Fatalf("permissions ignored: %+v %v", hidden, err)
+	}
+	allowed, err := m.ActivityQueue(t.Context(), nil)
+	if err != nil || len(allowed.Items) != 1 || allowed.Items[0].Direction != "send" || files.Load() != 1 {
+		t.Fatalf("missing live file: %+v %v", allowed, err)
+	}
+	changed := original
+	changed.Path = "new"
+	if m.queueSample.apply([]Space{changed}) {
+		t.Fatal("reused changed folder")
+	}
+	changed = original
+	changed.Members[0].DeviceID = "other"
+	if m.queueSample.apply([]Space{changed}) {
+		t.Fatal("reused changed membership")
+	}
+	m.queueSample.at = time.Now().Add(-2 * time.Second)
+	if m.queueSample.apply([]Space{m.queueSample.spaces["a"]}) {
+		t.Fatal("reused expired progress")
+	}
+}
+
+func TestProgressBoundedParallelReads(t *testing.T) {
+	var running, peak atomic.Int32
+	ready := make(chan struct{})
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := running.Add(1)
+		defer running.Add(-1)
+		for old := peak.Load(); n > old; old = peak.Load() {
+			if peak.CompareAndSwap(old, n) {
+				if n == 3 {
+					close(ready)
+				}
+				break
+			}
+		}
+		select {
+		case <-ready:
+		case <-r.Context().Done():
+			return
+		}
+		fmt.Fprint(w, `{"remoteState":"valid","needItems":1}`)
+	}))
+	defer server.Close()
+	m := Manager{engineAPI: engineAPI{client: server.Client(), address: strings.TrimPrefix(server.URL, "https://")}}
+	spaces := []Space{{ID: "f"}}
+	online := map[string]peerConnection{}
+	for i := range 8 {
+		id := fmt.Sprint(i)
+		spaces[0].Members = append(spaces[0].Members, folderMember{DeviceID: id})
+		online[id] = peerConnection{Connected: true}
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	m.observeSpaceProgress(ctx, spaces, online)
+	if peak.Load() != 3 || len(m.peerProgress) != 8 {
+		t.Fatalf("peak %d, progress %d", peak.Load(), len(m.peerProgress))
+	}
+	for i, p := range spaces[0].Peers {
+		if p.DeviceID != fmt.Sprint(i) || p.State != "valid" {
+			t.Fatalf("wrong peer %d: %+v", i, p)
+		}
 	}
 }

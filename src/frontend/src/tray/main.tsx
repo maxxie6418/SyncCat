@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { invoke } from '@tauri-apps/api/core';
 import logo from '../assets/synccat-logo.svg';
 import { trafficRates, useTrafficHistory } from '../EngineActivity';
+import { pendingPeers, queueStatus } from '../spaceProgress';
 import { engineStatus, engineUptime, formatBytes, isQueuedSpace, spaceStatus } from '../model';
 import type { Snapshot, Space, Status, TailnetStatus } from '../model';
 import { desktop } from '../runtime';
@@ -97,7 +98,10 @@ function TrayMenu() {
   const byId = new Map(spaces.map(space => [space.id, space]));
   const tasks = ready ? snapshot.queue ?? [] : [];
   const taskSpaces = new Set(tasks.map(task => task.space));
-  const otherSpaces = ready ? spaces.filter(space => !taskSpaces.has(space.id) && isQueuedSpace(space)) : [];
+  const pending = new Map(ready ? spaces.map(space =>
+    [space.id, pendingPeers(space, snapshot.devices, snapshot.observedAt).map(peer => peer.text).join(' / ')] as const) : []);
+  const otherSpaces = ready ? spaces.filter(space => !taskSpaces.has(space.id)
+    && (isQueuedSpace(space) || pending.get(space.id))) : [];
   const current = [...tasks.filter(task => task.state !== 'sync-waiting'), ...tasks.filter(task => task.state === 'sync-waiting')];
   const recent = ready ? snapshot.recent?.filter(item => byId.has(item.space)) ?? [] : [];
   const tab = selectedTab ?? (current.length || otherSpaces.length || !recent.length ? 'queue' : 'recent');
@@ -171,13 +175,13 @@ function TrayMenu() {
     memory: ready && serviceMemory != null ? formatBytes(serviceMemory) : '—',
   };
 
-  function row(space: Space, { path, at, status = spaceStatus(space) }: { path?: string; at?: string; status?: Status } = {}) {
+  function row(space: Space, { path, at, status = queueStatus(space, !!pending.get(space.id), spaceStatus(space)) }: { path?: string; at?: string; status?: Status } = {}) {
     return <li key={JSON.stringify([space.id, path])} className="tray-row">
-      <button className="tray-task" disabled={Boolean(operation)} title={path ?? space.label}
+      <button className="tray-task" disabled={Boolean(operation)} title={path ?? (pending.get(space.id) || space.label)}
         onClick={() => void run('正在打开', () => trayAction({ action: 'open', space: space.id }))}>
         <Icon name={path ? 'file' : space.paused ? 'pause' : 'refresh'} />
         <span><strong>{path ? path.split(/[\\/]/).at(-1) : space.label}</strong>
-          <small>{path ? (at ? space.label : '接收 · ' + space.label) : '同步空间'}</small></span>
+          <small>{path ? (at ? space.label : '接收 · ' + space.label) : pending.get(space.id) || '同步空间'}</small></span>
         <span className="tray-task-status"><Badge status={status} />
           {at ? <small><time dateTime={at}>{completionTime.format(new Date(at))}</time></small> : null}</span>
       </button>

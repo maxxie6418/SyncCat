@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/url"
 	"sort"
+	"sync"
 	"time"
 )
 
@@ -30,7 +31,7 @@ func (m *Manager) readProgress(ctx context.Context, key folderPeerKey, connectio
 		previous.Stale = true
 		unknown = previous
 	}
-	if !connection.Connected {
+	if !connection.Connected || ctx.Err() != nil {
 		return unknown
 	}
 	query := url.Values{"folder": {key.folder}, "device": {key.device}}
@@ -51,7 +52,6 @@ func (m *Manager) readProgress(ctx context.Context, key folderPeerKey, connectio
 	default:
 		return unknown
 	}
-	m.peerProgress[key] = result
 	return result
 }
 
@@ -115,24 +115,52 @@ func (m *Manager) observePeers(ctx context.Context, network NetworkProvider, res
 			}
 		}
 	}
+	m.observeSpaceProgress(ctx, result.Spaces, observed.Connections)
+}
+
+func (m *Manager) observeSpaceProgress(ctx context.Context, spaces []Space, connections map[string]peerConnection) {
 	if m.peerProgress == nil {
 		m.peerProgress = make(map[folderPeerKey]PeerProgress)
 	}
-	members := make(map[folderPeerKey]struct{})
-	for i := range result.Spaces {
-		space := &result.Spaces[i]
+	// Workers only read the previous sample. Publish after all reads finish.
+	type job struct {
+		key    folderPeerKey
+		target *PeerProgress
+	}
+	var jobs []job
+	for i := range spaces {
+		space := &spaces[i]
+		space.Peers = make([]PeerProgress, 0, len(space.Members))
 		for _, member := range space.Members {
 			if member.DeviceID == m.device {
 				continue
 			}
 			key := folderPeerKey{folder: space.ID, device: member.DeviceID}
-			members[key] = struct{}{}
-			space.Peers = append(space.Peers, m.readProgress(ctx, key, observed.Connections[member.DeviceID]))
+			space.Peers = append(space.Peers, PeerProgress{})
+			jobs = append(jobs, job{key, &space.Peers[len(space.Peers)-1]})
 		}
 	}
-	for key := range m.peerProgress {
-		if _, ok := members[key]; !ok {
-			delete(m.peerProgress, key)
+	var wg sync.WaitGroup
+	work := make(chan job)
+	for range min(3, len(jobs)) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := range work {
+				*j.target = m.readProgress(ctx, j.key, connections[j.key.device])
+			}
+		}()
+	}
+	for _, j := range jobs {
+		work <- j
+	}
+	close(work)
+	wg.Wait()
+	next := make(map[folderPeerKey]PeerProgress, len(jobs))
+	for _, j := range jobs {
+		if j.target.State != "unknown" {
+			next[j.key] = *j.target
 		}
 	}
+	m.peerProgress = next
 }

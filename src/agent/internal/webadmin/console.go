@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"synccat/agent/internal/connectivity"
@@ -34,6 +35,7 @@ type Console struct {
 
 func (a *webAdmin) consoleHandler(c *Console) http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/console/nas/directories", c.nasDirectories)
 	mux.HandleFunc("GET /api/console/workspace", c.workspace)
 	mux.HandleFunc("POST /api/console/workspace", c.workspaceAction)
 	mux.HandleFunc("POST /api/console/invites", c.linkInvite)
@@ -207,10 +209,39 @@ func (c *Console) snapshot(ctx context.Context) syncthing.Snapshot {
 	return c.decorate(ctx, c.Manager.Snapshot(ctx))
 }
 
-func (c *Console) decorate(ctx context.Context, snapshot syncthing.Snapshot) syncthing.Snapshot {
-	for i := range snapshot.Spaces {
-		snapshot.Spaces[i].Path = filepath.Base(snapshot.Spaces[i].Path)
+func (c *Console) nasDirectories(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		Directory string
+		Create    string
 	}
+	if !readJSON(w, r, &input) {
+		return
+	}
+	c.withManager(w, r, func(ctx context.Context) {
+		listing, err := c.Manager.NASDirectories(ctx, input.Directory, input.Create)
+		if err != nil {
+			consoleError(w, http.StatusBadRequest, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, listing)
+	})
+}
+
+func displayRoot(key string) string {
+	value := os.Getenv(key)
+	if !filepath.IsAbs(value) || strings.ContainsAny(value, "\r\n") {
+		return ""
+	}
+	return filepath.Clean(value)
+}
+
+func (c *Console) decorate(ctx context.Context, snapshot syncthing.Snapshot) syncthing.Snapshot {
+	if snapshot.NASStorage {
+		snapshot.NASHostRoot = displayRoot("SYNCCAT_NAS_HOST_ROOT")
+	}
+	snapshot.VolumeHostRoot = displayRoot("SYNCCAT_VOLUME_HOST_ROOT")
+	snapshot.VolumeName = os.Getenv("SYNCCAT_VOLUME_NAME")
+	c.Manager.DescribeStorage(&snapshot)
 	connectivity.Decorate(ctx, &snapshot, c.Tailnet)
 	c.Activity.FillDeviceDetails(ctx, snapshot.Devices)
 	snapshot.ActivityAvailable = c.Activity != nil
@@ -315,7 +346,7 @@ func (c *Console) workspaceAction(w http.ResponseWriter, r *http.Request) {
 	c.withManager(w, r, func(ctx context.Context) {
 		switch input.Action {
 		case "add_space", "accept_space":
-			path, err := c.Manager.PrepareServiceSpace(input.Storage, input.Directory)
+			path, err := c.Manager.PrepareServiceSpace(ctx, input.Storage, input.Directory)
 			if err != nil {
 				consoleError(w, http.StatusBadRequest, err)
 				return

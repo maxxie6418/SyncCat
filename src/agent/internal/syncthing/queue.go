@@ -97,18 +97,75 @@ func (file neededFile) isTransfer() bool {
 	}
 }
 
+// Only reuse recent observations for the file queue. Configuration, access
+// checks and file names are always read live. Never serve these to Snapshot.
+type queueSample struct {
+	at     time.Time
+	spaces map[string]Space
+}
+
+func newQueueSample(at time.Time, spaces []Space) queueSample {
+	sample := queueSample{at: at, spaces: make(map[string]Space, len(spaces))}
+	for _, s := range spaces {
+		s.Members = slices.Clone(s.Members)
+		s.Peers = slices.Clone(s.Peers)
+		sample.spaces[s.ID] = s
+	}
+	return sample
+}
+
+func (q queueSample) apply(spaces []Space) bool {
+	if time.Since(q.at) > time.Second || len(q.spaces) != len(spaces) {
+		return false
+	}
+	for _, s := range spaces {
+		old, ok := q.spaces[s.ID]
+		if !ok || old.Path != s.Path || old.MarkerName != s.MarkerName || old.Mode != s.Mode ||
+			old.Paused != s.Paused || !slices.Equal(old.Members, s.Members) {
+			return false
+		}
+	}
+	for i := range spaces {
+		s := &spaces[i]
+		old := q.spaces[s.ID]
+		s.State, s.Issue, s.needItems, s.Peers = old.State, old.Issue, old.needItems, old.Peers
+	}
+	return true
+}
+
+func (m *Manager) queueSpaces(ctx context.Context) ([]Space, error) {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	if state, _ := m.status(ctx); state != "ready" || m.prepareNetwork(ctx) != nil {
+		return nil, errUnavailable
+	}
+	spaces, err := m.spaces(ctx, false)
+	if err != nil {
+		return nil, errUnavailable
+	}
+	if m.queueSample.apply(spaces) {
+		return spaces, nil
+	}
+	m.reviewMarkers(ctx, spaces)
+	m.readStates(ctx, spaces)
+	peers, stop := context.WithTimeout(ctx, 700*time.Millisecond)
+	defer stop()
+	observed, _ := m.connections(peers)
+	m.observeSpaceProgress(peers, spaces, observed.Connections)
+	return spaces, nil
+}
+
 // ActivityQueue is called under the same manager lock as a workspace snapshot.
 // The file-level engine endpoints are bounded separately from routine polling.
 func (m *Manager) ActivityQueue(ctx context.Context, allow func(context.Context, Space) (bool, error)) (FileQueue, error) {
 	queue := FileQueue{Items: []QueueFile{}}
-	state := m.Snapshot(ctx)
-	if state.State != "ready" {
-		return queue, errUnavailable
+	spaces, err := m.queueSpaces(ctx)
+	if err != nil {
+		return queue, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
 	defer cancel()
 
-	spaces := state.Spaces
 	slices.SortStableFunc(spaces, func(a, b Space) int {
 		if (a.State == "syncing") == (b.State == "syncing") {
 			return 0

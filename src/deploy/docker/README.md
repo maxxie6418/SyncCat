@@ -96,7 +96,13 @@ docker compose -p synccat -f compose.yaml -f compose.nas.yaml up -d --wait
 docker compose -p synccat -f compose.yaml -f compose.nas.yaml exec -T synccat test -w /nas-spaces
 ```
 
-之后手动管理和接入宿主机更新器时都带上同一覆盖文件。配置更新器时把 `--compose /opt/synccat/compose.nas.yaml` 放在主文件之后，并保留已有的更新器覆盖文件。网页中选择「NAS 目录」并输入单个子目录名，例如 `照片`，文件将存到配置的宿主机目录下的 `照片/`。原卷中的空间继续使用各自的原路径。
+新建、接收分享和通过链接加入时，在「NAS 目录」中逐级浏览或新建文件夹，再点击「选择此目录」。例如授权根为 /vol1/1000/Sync，进入「工作资料」后新建「项目」，选中后的完整路径为 /vol1/1000/Sync/工作资料/项目。根目录本身、符号链接、隐藏目录与已有空间内部不可选。新建文件夹立即生效，取消配置不会删除它。
+
+空间详情可复制完整路径。点击路径在 Web 中打开受空间权限约束的内容浏览，在 Windows 中打开资源管理器。Docker 部署请同步升级 Compose 配置，保留原私有设置和挂载。新版 compose.nas.yaml 自动将挂载来源传给服务用于显示。deploy.sh 会读取默认命名卷的真实挂载点。手动部署、后续直接执行 Compose 或使用宿主机更新器时，可将下列命令输出写入私有 .env 的 SYNCCAT_VOLUME_HOST_ROOT（替换项目名，迁移后重新核对）。未提供宿主机映射时仅显示容器完整路径和卷标识。容器不需要 Docker 套接字。
+
+    docker volume inspect --format '{{.Mountpoint}}' synccat_space-data
+
+之后手动管理和接入宿主机更新器时都带上同一覆盖文件。配置更新器时把 `--compose /opt/synccat/compose.nas.yaml` 放在主文件之后，并保留已有的更新器覆盖文件。原卷中的空间继续使用各自的原路径。
 
 执行卷级备份时，默认同步卷与 NAS 挂载分别归档。备份与恢复 NAS 目录时，沿用宿主机路径、容器内的 `/nas-spaces` 挂载及读写权限。
 

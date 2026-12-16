@@ -35,6 +35,7 @@ type Manager struct {
 	nativePort                        uint16
 	spaceRoot, nasSpaceRoot           string
 	markerReviews                     map[string]markerReview
+	queueSample                       queueSample
 	peerProgress                      map[folderPeerKey]PeerProgress
 	names                             deviceNames
 	namesErr                          error
@@ -59,6 +60,9 @@ type engineAPI struct {
 	client       *http.Client
 }
 type Snapshot struct {
+	NASHostRoot       string                  `json:"nasHostRoot,omitempty"`
+	VolumeHostRoot    string                  `json:"volumeHostRoot,omitempty"`
+	VolumeName        string                  `json:"volumeName,omitempty"`
 	AppVersion        string                  `json:"appVersion"`
 	Expected          string                  `json:"expectedEngineVersion"`
 	EngineVersion     string                  `json:"engineVersion"`
@@ -311,6 +315,8 @@ func (m *Manager) status(ctx context.Context) (state, reason string) {
 	return "ready", ""
 }
 func (m *Manager) Snapshot(ctx context.Context) Snapshot {
+	m.queueSample = queueSample{}
+	sampled := time.Now()
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	state, reason := m.status(ctx)
@@ -342,6 +348,7 @@ func (m *Manager) Snapshot(ctx context.Context) Snapshot {
 			result.TransferPaused = m.transferPaused(spaces)
 			result.EngineMemoryBytes = m.engineMemoryBytes
 			m.observePeers(ctx, m.engineAPI, &result)
+			m.queueSample = newQueueSample(sampled, spaces)
 			if m.namesErr != nil {
 				result.Error = m.namesErr.Error()
 			}
@@ -382,6 +389,7 @@ func (m *Manager) stop() {
 	m.client = nil
 	m.verified = false
 	m.networkPrepared = false
+	m.queueSample = queueSample{}
 	m.names, m.namesErr = deviceNames{}, nil
 	m.device = ""
 	m.version = ""

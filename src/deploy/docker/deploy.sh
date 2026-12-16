@@ -56,7 +56,16 @@ fi
 
 export SYNCCAT_ACTIVATION_CODE="$code"
 if [[ "$compose_file" == */compose.source.yaml && -z "${activation:-}" ]]; then
-  "${compose[@]}" up -d --build --wait
-else
-  "${compose[@]}" up -d --no-build --pull never --wait
+  "${compose[@]}" build synccat
 fi
+
+# Discover the actual named volume on the host. Never mount the Docker socket in the app.
+volume="${COMPOSE_PROJECT_NAME:-synccat}_space-data"
+if ! docker volume inspect "$volume" >/dev/null 2>&1; then
+  "${compose[@]}" create --no-recreate --no-build --pull never synccat
+fi
+mountpoint="$(docker volume inspect --format '{{.Mountpoint}}' "$volume" 2>/dev/null || true)"
+if [[ "$mountpoint" == /* ]]; then
+  export SYNCCAT_VOLUME_HOST_ROOT="$mountpoint"
+fi
+"${compose[@]}" up -d --no-build --pull never --wait

@@ -6,6 +6,8 @@ import { overviewLayout } from './layout';
 import { displayTime, engineStatus, engineUptime, formatBytes, isQueuedSpace, spaceStatus } from './model';
 import type { Snapshot, Space } from './model';
 import { Badge, Card, Icon, Tip } from './ui';
+import { pendingPeers, queueStatus } from './spaceProgress';
+import { SpacePath } from './SpacePath';
 import { Topology } from './Topology';
 import { usePairing } from './usePairing';
 import { useScanAll, type Workspace } from './useWorkspace';
@@ -45,25 +47,29 @@ function Tasks({ spaces, ws, title, showQueue }: { spaces: Space[] | null; ws: W
     if (files) files.push(file);
     else filesBySpace.set(file.space, [file]);
   }
-  const tasks = spaces?.filter(space => isQueuedSpace(space) || filesBySpace.has(space.id)) ?? [];
+  const tasks = spaces?.map(space => ({
+    space, peers: ws.connected && !ws.readError ? pendingPeers(space, ws.snapshot?.devices, ws.snapshot?.observedAt) : [],
+  })).filter(({ space, peers }) => isQueuedSpace(space) || peers.length || filesBySpace.has(space.id)) ?? [];
   return <Card title={title} action={<button className="text-btn" onClick={() => showQueue()}>查看全部<Icon name="next" /></button>}>
-    {tasks.length ? <div className="overview-tasks">{tasks.map(space => {
-      const files = space.paused ? [] : filesBySpace.get(space.id) ?? [];
+    {tasks.length ? <div className="overview-tasks">{tasks.map(({ space, peers }) => {
+      const listed = space.paused || space.issue ? [] : filesBySpace.get(space.id) ?? [];
+      const files = listed.filter(file => file.direction !== 'send');
       const active = files.filter(file => file.state === 'syncing');
       const progress = active.length === 1 ? active[0] : undefined;
-      const status = active.length > 0 ? { tone: 'active' as const, label: '传输中' } : spaceStatus(space);
+      const status = active.length > 0 ? { tone: 'active' as const, label: '传输中' } : queueStatus(space, peers.length > 0 || listed.length > files.length, spaceStatus(space));
       return <button className="task-row" key={space.id} onClick={() => showQueue(space.id)}>
         <span className={`indicator tone-${status.tone}`} /><strong>{space.label || space.id}</strong><Badge status={status} />
+        {peers.map(peer => <small key={peer.id} className="muted">{peer.text}</small>)}
         {files.length > 0 && <small className="muted">传输中 {active.length} · 等待中 {files.length - active.length}
           {progress?.done != null && progress.size ? ` · ${Math.floor(progress.done * 100 / progress.size)}%` : ''}
           {progress?.rate != null ? ` · 约 ${formatBytes(progress.rate)}/s` : ''}</small>}
       </button>;
-    })}</div> : <div className="activity-empty"><span>{queue.error || (queue.value ? '暂无活动任务' : '等待读取任务状态')}</span></div>}
-    {queue.value?.partial && <small className="muted">部分队列未读取</small>}
+    })}</div> : <div className="activity-empty"><span>{queue.error || (queue.value?.partial ? '队列未读全' : queue.value ? '暂无活动任务' : '等待读取任务状态')}</span></div>}
+    {tasks.length > 0 && queue.value?.partial && <small className="muted">部分队列未读取</small>}
   </Card>;
 }
 
-function SpaceTable({ spaces, open, title, emptyText, conflicts, showConflict }: { spaces: Space[] | null; open: GoToSpace; title: string;
+function SpaceTable({ spaces, open, title, emptyText, conflicts, showConflict, web, openBrowser }: { web: boolean; openBrowser: (id: string) => void; spaces: Space[] | null; open: GoToSpace; title: string;
   emptyText: string; conflicts?: Conflicts; showConflict: (notice: ConflictNotice) => void;
 }) {
   const bytes = spaces?.every(space => space.localBytes != null)
@@ -74,7 +80,7 @@ function SpaceTable({ spaces, open, title, emptyText, conflicts, showConflict }:
         const items = conflicts?.items.filter(item => item.space === space.id) ?? [];
         return <tr key={space.id}>
         <td><button className="table-link" title={space.path} onClick={() => open(space.id)}>{space.label || space.id}</button></td>
-        <td className="mono muted" title={space.path}>{space.path}</td>
+        <td><SpacePath space={space} web={web} openBrowser={openBrowser} /></td>
         <td className="mono muted">{space.peers == null ? '—' : `${space.peers.length + 1} 台`}</td>
         <td><Badge status={spaceStatus(space)} />{items.length ? <button type="button" className="text-btn" onClick={() => showConflict(items[0])}>{items.length} 项近期冲突</button> : null}</td>
       </tr>;
@@ -146,7 +152,8 @@ function PendingNotices({ snapshot, pairing, open, showPairing, conflicts, showC
   </div>;
 }
 
-export function Overview({ conflictNotices, search, ws, open, samples, createSpace, showPairing, showQueue, showActivity, showConflict, showNetwork, guide }: {
+export function Overview({ openBrowser, conflictNotices, search, ws, open, samples, createSpace, showPairing, showQueue, showActivity, showConflict, showNetwork, guide }: {
+  openBrowser: (id: string) => void;
   conflictNotices: ReturnType<typeof useConflicts>;
   search: () => void; ws: Workspace; open: GoToSpace; samples: ReturnType<typeof useTrafficHistory>; createSpace: () => void;
   showPairing: () => void; showQueue: (space?: string) => void; showActivity: () => void;
@@ -189,7 +196,7 @@ export function Overview({ conflictNotices, search, ws, open, samples, createSpa
       case 'tasks':
         return <Tasks title={title} spaces={spaces} ws={ws} showQueue={showQueue} />;
       case 'spaces':
-        return <SpaceTable title={title} spaces={spaces} open={open} emptyText={emptyText} conflicts={conflictNotices.value} showConflict={showConflict} />;
+        return <SpaceTable web={ws.web} openBrowser={openBrowser} title={title} spaces={spaces} open={open} emptyText={emptyText} conflicts={conflictNotices.value} showConflict={showConflict} />;
       case 'application':
         return <EngineActivity title={title} snapshot={snapshot} samples={samples} />;
     }

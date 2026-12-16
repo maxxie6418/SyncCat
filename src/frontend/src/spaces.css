@@ -235,3 +235,19 @@
   .spaces-view .sp-detail .sp-tools .btn { padding-inline: 8px; }
   .share-name .text-btn, .sharing-detail .text-btn, .check-facts .text-btn, .space-attention .text-btn { min-height: 36px; }
 }
+
+.sp-facts .sp-location { grid-column: 1 / -1; }
+.sp-location dt .text-btn { margin-inline-start: 10px; }
+.space-path { display: block; max-width: 100%; padding: 0; border: 0; background: transparent; color: var(--brand); text-align: left; font-size: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
+.space-path:hover { text-decoration: underline; }
+.app-modal[data-size='medium']:has(.nas-picker) { height: min(640px, calc(100dvh - 24px)); }
+.sp-location small, .storage-preview { color: var(--text-muted); font-weight: 400; overflow-wrap: anywhere; }
+.nas-picker { display: grid; gap: 8px; min-width: 0; padding: 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.nas-picker legend, .nas-picker small { color: var(--text-muted); font-size: 12px; }
+.nas-picker code { overflow-wrap: anywhere; font-size: 12px; }
+.nas-tools, .nas-list button { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
+.nas-tools input { flex: 1; min-width: 0; width: 0; }
+.nas-list { max-height: min(24vh, 200px); overflow: auto; padding: 4px; background: var(--bg-subtle); border-radius: var(--radius-sm); }
+.nas-list button { width: 100%; padding: 8px; border: 0; background: transparent; color: inherit; }
+.nas-list button:hover, .nas-list button:focus-visible { color: var(--brand); background: var(--brand-soft); }
+.nas-list button span { flex: 1; min-width: 0; text-align: left; overflow-wrap: anywhere; }

@@ -6,6 +6,8 @@ services:
     pull_policy: never
     command: ["serve", "--port", "${SYNCCAT_SYNC_PORT:-22001}", "--web-listen", ":17680"]
     environment:
+      SYNCCAT_VOLUME_NAME: "${COMPOSE_PROJECT_NAME}_space-data"
+      SYNCCAT_VOLUME_HOST_ROOT: "${SYNCCAT_VOLUME_HOST_ROOT:-}"
       SYNCCAT_WEB_ORIGIN: "${SYNCCAT_WEB_ORIGIN:-}"
       SYNCCAT_ACTIVATION_CODE: "${SYNCCAT_ACTIVATION_CODE:-}"
     init: true

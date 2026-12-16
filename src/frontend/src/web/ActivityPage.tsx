@@ -1,5 +1,6 @@
 import { Fragment, useCallback, useDeferredValue, useState } from 'react';
 import { displayTime, formatBytes, isQueuedSpace, spaceStatus } from '../model';
+import { pendingPeers, queueStatus } from '../spaceProgress';
 import { useConflicts } from '../useConflicts';
 import { Modal } from '../Modal';
 import { Badge, Blank, Card, Tabs } from '../ui';
@@ -185,7 +186,10 @@ function Queue({ ws, openSpace, initialSpace }: { ws: Workspace; openSpace: (id:
   const [selected, setDetails] = useState<FileQueue['items'][number]>();
   const ready = snapshot?.engineState === 'ready' && (web || desktopConnected) && !ws.readError;
   const queue = useFileQueue(web, ready);
-  const candidates = ready ? snapshot.spaces.filter(item => isQueuedSpace(item) && (!space || item.id === space)) : [];
+  const pending = new Map(ready ? snapshot.spaces.map(item =>
+    [item.id, pendingPeers(item, snapshot.devices, snapshot.observedAt)] as const) : []);
+  const candidates = ready ? snapshot.spaces.filter(item => (isQueuedSpace(item) || pending.get(item.id)?.length)
+    && (!space || item.id === space)) : [];
   const paused = candidates.filter(item => item.paused);
   const pausedIds = new Set(paused.map(item => item.id));
   const files = (queue.value?.items ?? []).filter(item => (!space || item.space === space) && !pausedIds.has(item.space));
@@ -242,7 +246,8 @@ function Queue({ ws, openSpace, initialSpace }: { ws: Workspace; openSpace: (id:
     </ul>
     <ul className="transfer-queue">{spaces.map(space => <li key={space.id}>
       <button className="table-link" type="button" onClick={() => openSpace(space.id)}>{space.label || space.id}</button>
-      <Badge status={spaceStatus(space)} />
+      {pending.get(space.id)?.map(peer => <small className="muted" key={peer.id}>{peer.text}</small>)}
+      <Badge status={queueStatus(space, !!pending.get(space.id)?.length, spaceStatus(space))} />
       <button className="btn" onClick={() => void ws.togglePause(space)} disabled={!!ws.pending}>{space.paused ? '继续' : '暂停'}</button>
     </li>)}</ul>
     {selected ? <Modal title="队列任务详情" busy={false} onCancel={() => setDetails(undefined)}

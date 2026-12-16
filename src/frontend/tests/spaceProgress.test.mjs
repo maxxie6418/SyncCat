@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { filePeerStatus, peerProgress, progressText, syncCheck } from '../src/spaceProgress.ts';
+import { pendingPeers, queueStatus, filePeerStatus, peerProgress, progressText, syncCheck } from '../src/spaceProgress.ts';
 
 const at = '2026-12-12T01:00:00.000Z';
 const peer = { deviceId: 'B', state: 'valid', completion: 100, needItems: 0, needDeletes: 0, observedAt: '2026-12-12T01:00:00.232Z' };
@@ -50,4 +50,17 @@ test('target removal, conflict evidence and receive-only mode stay explicit', ()
     assert.notEqual(syncCheck(folder, device.id, [device], at, conflicts).tone, 'good');
   }
   assert.match(check({ type: 'receiveonly' }).reason, /本地修改不会发送/);
+});
+
+test('idle sender uses current peer observations even when the file queue is empty', () => {
+  const pending = (p = {}, d = {}, s = {}) => pendingPeers({
+    ...folder, ...s, peers: [{ ...peer, needItems: 23, ...p }],
+  }, [{ ...device, ...d }], at);
+  assert.match(pending()[0].text, /23 项待同步/);
+  assert.match(pending({ needItems: 0, needDeletes: 3 })[0].text, /待删除 3 项/);
+  assert.equal(queueStatus(folder, true, { label: '空闲' }).label, '对端待同步');
+  for (const args of [[{ stale: true }], [{ needItems: 0 }], [{ observedAt: '' }], [{ state: 'paused' }],
+    [{}, { connected: false }], [{}, {}, { paused: true }], [{}, {}, { issue: '错误' }]]) {
+    assert.deepEqual(pending(...args), []);
+  }
 });

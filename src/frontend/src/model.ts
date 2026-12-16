@@ -1,4 +1,6 @@
 export interface Space {
+  containerPath?: string;
+  storage?: SpaceStorage;
   id: string;
   label: string;
   path: string;
@@ -178,6 +180,9 @@ export interface Snapshot {
   error: string;
   spaces: Space[];
   nasStorage?: boolean;
+  nasHostRoot?: string;
+  volumeHostRoot?: string;
+  volumeName?: string;
   transferPaused?: boolean;
   devices?: Device[] | null;
   pendingDevices?: PendingDevice[] | null;

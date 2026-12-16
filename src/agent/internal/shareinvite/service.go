@@ -279,7 +279,7 @@ func (s *Service) join(ctx context.Context, request Request) (string, error) {
 		}
 		if s.spaces != "" {
 			var err error
-			req.Path, err = s.manager.PrepareServiceSpace(request.Storage, request.Directory)
+			req.Path, err = s.manager.PrepareServiceSpace(ctx, request.Storage, request.Directory)
 			if err != nil {
 				return err
 			}
