@@ -36,7 +36,12 @@ func TestTransferPauseOnlyResumesOwnedSpaces(t *testing.T) {
 	if binary == "" {
 		t.Skip("set SYNCCAT_TEST_ENGINE and SYNCCAT_TEST_ENGINE_VERSION to run the official engine integration")
 	}
-	base := t.TempDir()
+	// Windows can return an 8.3 alias for TEMP. Match the resolved paths
+	// stored by allowedDir while still checking the exact path after resume.
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	manager, err := New(binary, filepath.Join(base, "app"), "test", os.Getenv("SYNCCAT_TEST_ENGINE_VERSION"))
 	if err != nil {
 		t.Fatal(err)
