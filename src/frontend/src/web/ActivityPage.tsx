@@ -3,7 +3,7 @@ import { displayTime, formatBytes, isQueuedSpace, spaceStatus } from '../model';
 import { useConflicts } from '../useConflicts';
 import { Modal } from '../Modal';
 import { Badge, Blank, Card, Tabs } from '../ui';
-import type { Workspace } from '../useWorkspace';
+import { useCurrentObservation, type Workspace } from '../useWorkspace';
 import { consoleURL, errorMessage, ResultNotice, useConsoleQuery, useResourceQuery } from './consoleState';
 import { api } from './requests';
 import { desktop } from '../runtime';
@@ -166,17 +166,23 @@ const queueReasons: Record<string, string> = {
 
 const queueURL = consoleURL('activity/queue');
 
-export function useFileQueue(web: boolean, enabled: boolean) {
+export function useFileQueue(web: boolean, enabled: boolean, scope = '') {
   const read = useCallback((signal: AbortSignal) =>
-    web ? api<FileQueue>(queueURL, undefined, signal) : desktop.activityQueue<FileQueue>(), [web]);
-  return useResourceQuery(enabled ? read : null, 5000);
+    web ? api<FileQueue>(queueURL, undefined, signal) : desktop.activityQueue<FileQueue>(), [web, scope]);
+  const result = useResourceQuery(enabled ? read : null, 5000);
+  const current = useCurrentObservation(result.value);
+  return { ...result, value: current ? result.value : undefined };
+}
+
+function queueKey(file: FileQueue['items'][number]) {
+  return JSON.stringify([file.space, file.direction, file.device, file.path]);
 }
 
 function Queue({ ws, openSpace, initialSpace }: { ws: Workspace; openSpace: (id: string) => void; initialSpace?: string }) {
   const { snapshot, web, desktopConnected } = ws;
   const [status, setStatus] = useState<'' | 'paused' | keyof typeof queueStates>('');
   const [space, setSpace] = useState(initialSpace ?? '');
-  const [details, setDetails] = useState<FileQueue['items'][number]>();
+  const [selected, setDetails] = useState<FileQueue['items'][number]>();
   const ready = snapshot?.engineState === 'ready' && (web || desktopConnected) && !ws.readError;
   const queue = useFileQueue(web, ready);
   const candidates = ready ? snapshot.spaces.filter(item => isQueuedSpace(item) && (!space || item.id === space)) : [];
@@ -184,6 +190,7 @@ function Queue({ ws, openSpace, initialSpace }: { ws: Workspace; openSpace: (id:
   const pausedIds = new Set(paused.map(item => item.id));
   const files = (queue.value?.items ?? []).filter(item => (!space || item.space === space) && !pausedIds.has(item.space));
   const rows = status ? files.filter(file => file.state === status) : files;
+  const details = selected && files.find(file => queueKey(file) === queueKey(selected));
   const visibleSpaces = new Set(rows.map(file => file.space));
   const spaces = !status ? candidates : status === 'paused' ? paused : candidates.filter(item => visibleSpaces.has(item.id));
   const spaceNames = new Map(snapshot?.spaces.map(space => [space.id, space.label || space.id]));
@@ -212,7 +219,7 @@ function Queue({ ws, openSpace, initialSpace }: { ws: Workspace; openSpace: (id:
     {ready && status === 'paused' && !paused.length && <Blank title="没有已暂停的空间" />}
     {status !== 'paused' && queue.value && rows.length === 0 ? <Blank title={spaces.length ? '暂无符合条件的文件详情' : '暂无符合条件的同步任务'} /> : null}
     <ul className="console-list">
-      {rows.map(file => <li className="activity-queue-file" key={`${file.space}\0${file.direction}\0${file.device ?? ''}\0${file.path}`}>
+      {rows.map(file => <li className="activity-queue-file" key={queueKey(file)}>
         <div><strong className="activity-path" title={file.path}>{file.path}</strong>
           <button type="button" className="text-btn" onClick={() => openSpace(file.space)}>{spaceNames.get(file.space) ?? file.space}</button>
         </div>
@@ -238,17 +245,21 @@ function Queue({ ws, openSpace, initialSpace }: { ws: Workspace; openSpace: (id:
       <Badge status={spaceStatus(space)} />
       <button className="btn" onClick={() => void ws.togglePause(space)} disabled={!!ws.pending}>{space.paused ? '继续' : '暂停'}</button>
     </li>)}</ul>
-    {details ? <Modal title="队列任务详情" busy={false} onCancel={() => setDetails(undefined)}
+    {selected ? <Modal title="队列任务详情" busy={false} onCancel={() => setDetails(undefined)}
       onSubmit={event => { event.preventDefault(); setDetails(undefined); }}
       actions={<button type="submit" className="btn" autoFocus>关闭</button>}>
       <dl className="device-facts">
-        <div><dt>同步空间</dt><dd>{spaceNames.get(details.space) ?? details.space}</dd></div>
-        <div><dt>相对路径</dt><dd className="activity-path mono">{details.path}</dd></div>
-        <div><dt>方向</dt><dd>{details.direction === 'receive' ? '接收' : '发送'}</dd></div>
+        <div><dt>同步空间</dt><dd>{spaceNames.get(selected.space) ?? selected.space}</dd></div>
+        <div><dt>相对路径</dt><dd className="activity-path mono">{selected.path}</dd></div>
+        <div><dt>方向</dt><dd>{selected.direction === 'receive' ? '接收' : '发送'}</dd></div>
+        {selected.device && <div><dt>关联设备</dt><dd>{deviceNames.get(selected.device) ?? selected.device}</dd></div>}
+        {!details ? <div><dt>状态</dt><dd role="status">{!ready || !queue.value ? '等待最新队列'
+          : pausedIds.has(selected.space) ? '空间已暂停' : '当前队列未列出，完成状态未知'}</dd></div> : <>
         <div><dt>状态</dt><dd><Badge status={queueStates[details.state]} /></dd></div>
         <div><dt>大小</dt><dd>{details.size == null ? '未知' : formatBytes(details.size)}</dd></div>
         {details.direction === 'receive' ? <div><dt>接收进度</dt><dd>{details.done == null ? '未知' : formatBytes(details.done)}</dd></div> : null}
         {details.reason && queueReasons[details.reason] ? <div><dt>等待原因</dt><dd>{queueReasons[details.reason]}</dd></div> : null}
+        </>}
       </dl>
     </Modal> : null}
   </Card>;

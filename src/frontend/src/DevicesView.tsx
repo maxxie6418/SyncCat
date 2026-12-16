@@ -293,7 +293,7 @@ function PeerDetails({ ws, device, samples, dismiss, openSpace }: {
   const ready = !ws.readError && snapshot?.engineState === 'ready';
   const current = ready ? snapshot.devices?.find(item => item.id === device.id) : undefined;
   const evidence = current && deviceEvidence(current, snapshot, samples);
-  const speed = ws.connected && !ws.readError ? evidence?.speed : undefined;
+  const speed = ws.currentObservation && ws.connected && !ws.readError ? evidence?.speed : undefined;
   const spaces = ready ? snapshot.spaces.flatMap(space => {
     const peer = space.peers?.find(item => item.deviceId === device.id);
     return peer ? [{ space, peer }] : [];

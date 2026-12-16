@@ -35,8 +35,8 @@ export function BrowserView({ ws, selectedId, onSelect, initialPath, showRecover
         {spaces.map(item => <option key={item.id} value={item.id}>{item.label || item.id}</option>)}
       </select>}
     </header>
-    {space && ws.web ? <ServerFiles key={space.id} spaceId={space.id} initialPath={target} copyPath={ws.copyValue} showRecovery={showRecovery} />
-      : space && ws.desktopConnected ? <Directory key={space.id} space={space.id} writable local localRoot={space.path} initialPath={target} copyPath={ws.copyValue} />
+    {space && ws.web ? <ServerFiles key={space.id} spaceId={space.id} initialPath={target} ws={ws} showRecovery={showRecovery} />
+      : space && ws.desktopConnected ? <Directory key={space.id} space={space.id} writable local localRoot={space.path} initialPath={target} ws={ws} />
         : <Card title="同步空间"><Blank title={space ? '等待桌面客户端接入' : ready ? '暂无可浏览空间' : '等待读取同步空间'} />
           {latest && <p role="status">草稿已暂存于当前会话。连接恢复后将重新核对权限和文件版本。</p>}
         </Card>}

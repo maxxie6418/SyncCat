@@ -46,6 +46,10 @@ async function dailyActions() {
   const json = { ...entry, name: 'test.json', path: 'test.json' };
   const conflict = { id: 12, at: Date.now(), space: 'A', path: 'same.txt', action: 'conflict-detected' };
   const state = { ...snapshot, activityAvailable: true, spaces: snapshot.spaces.map(item => ({ ...item, paused: item.id === 'B' })) };
+  state.devices = ['Laptop', 'Office'].map(id => ({ id, connected: true, name: id }));
+  state.spaces[0].peers = state.devices.map(device => ({ deviceId: device.id, state: 'valid', completion: 90,
+    needItems: 1, needDeletes: 0, observedAt: state.observedAt }));
+  let showFile = false, hideActive = false;
   let writes = 0;
   const { page, button, editor } = await fixture(webDir, (route, url) => {
     const path = url.pathname;
@@ -53,9 +57,12 @@ async function dailyActions() {
     if (path.endsWith('/workspace')) return route.fulfill({ json: state });
     if (path.endsWith('/activity/conflicts')) return route.fulfill({ json: { items: [conflict] } });
     if (path.endsWith('/activity')) return route.fulfill({ json: { items: [conflict, { ...conflict, id: 10, at: conflict.at - 60000 }] } });
+    if (path.endsWith('/activity/queue') && showFile) return route.fulfill({ json: { partial: false, items: [
+      { space: 'A', path: json.path, state: 'sync-waiting', direction: 'send', device: 'Laptop' },
+    ] } });
     if (path.endsWith('/activity/queue')) return route.fulfill({ json: { partial: true, items: [
       { space: 'A', path: 'waiting', state: 'sync-waiting', direction: 'receive' },
-      { space: 'A', path: 'active', state: 'syncing', direction: 'receive' },
+      ...(hideActive ? [] : [{ space: 'A', path: 'active', state: 'syncing', direction: 'receive' }]),
     ] } });
     if (path.endsWith('/files/access')) return route.fulfill({ json: { mode: 'write' } });
     if (path.endsWith('/files')) return route.fulfill({ json: { items: [json] } });
@@ -82,13 +89,34 @@ async function dailyActions() {
   const filter = page.getByLabel('按队列状态筛选');
   await filter.selectOption('syncing');
   await page.getByText('文件 1 / 2 项 · 部分队列未读取').waitFor();
+  await button('查看任务 active').click();
+  hideActive = true;
+  const task = page.getByRole('dialog', { name: '队列任务详情' });
+  await task.getByText('当前队列未列出，完成状态未知').waitFor();
+  await task.getByRole('button', { name: '关闭', exact: true }).last().click();
   await filter.selectOption('paused');
   await page.getByText('已暂停 1 个空间').waitFor();
   assert.equal(await page.locator('.activity-queue-file').count(), 0);
   assert.equal(await page.locator('.transfer-queue li').count(), 1);
+  showFile = true;
   await page.setViewportSize({ width: 1200, height: 900 });
   await button('内容浏览').click();
   await page.locator('.console-list-button').filter({ hasText: json.name }).first().click();
+  const target = page.getByLabel('文件目标设备');
+  const facts = page.locator('.file-facts');
+  const poll = () => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await facts.getByText('对端待接收').waitFor();
+  await target.selectOption('Office');
+  await facts.getByText('当前队列未列出').waitFor();
+  state.devices[1].connected = false;
+  await poll();
+  await facts.getByText('同步未连接').waitFor();
+  state.spaces[0].peers.pop();
+  await poll();
+  await facts.getByText('目标已移出分享列表').waitFor();
+  assert.equal(await target.inputValue(), 'Office');
+  await target.selectOption('Laptop');
+  await facts.getByText('对端待接收').waitFor();
   await button('编辑文本').click();
   assert.equal(await button('复制完整路径').count(), 0);
   await editor.fill('{"n":9007199254740993,"n":[{},true,"a, b"]}');
@@ -97,6 +125,7 @@ async function dailyActions() {
   await editor.fill('{"bad":}');
   await button('格式化 JSON').click();
   await page.getByText(/草稿已保留/).waitFor();
+  await facts.getByText('草稿尚未保存').waitFor();
   assert.equal(await editor.inputValue(), '{"bad":}');
   assert.equal(writes, 0);
   await page.close();
@@ -426,7 +455,10 @@ async function network() {
   await page.locator('.network-scopes').getByText('Beta').click();
   await table.getByText('Beta.txt').waitFor();
   assert.equal(await table.locator('tbody tr').count(), 1);
-  await page.getByRole('tab', { name: '链路明细' }).click();
+  await page.getByRole('tab', { name: '节点状态' }).click();
+  await table.getByText(/↓ .*\/s · ↑ .*\/s/).waitFor();
+  await table.getByRole('button', { name: 'Beta', exact: true }).click();
+  await page.getByRole('tab', { name: '链路明细', selected: true }).waitFor();
   await table.locator('tr').filter({ hasText: 'Tailnet · DERP' }).getByText('活跃').waitFor();
   await table.locator('tr').filter({ hasText: 'TCP 直连' }).getByText('无流量').waitFor();
   expired = true;
@@ -434,7 +466,7 @@ async function network() {
   await table.getByText('Tailnet · 路径未知').waitFor();
   paused = true;
   await poll();
-  await table.getByText('暂无已连接链路').waitFor();
+  await table.getByText('设备已暂停 · 暂无已连接链路').waitFor();
   await page.getByRole('tab', { name: '节点状态' }).click();
   await table.getByText('同步已暂停').waitFor();
   assert.deepEqual(policyWrites, []);
@@ -765,6 +797,9 @@ async function desktop() {
   await page.addInitScript(({ snapshot, entry }) => {
     window.isTauri = true;
     snapshot.spaces[0].path = 'C:\\Sync\\';
+    snapshot.devices = [{ id: 'remote', connected: true, name: 'Office' }];
+    snapshot.spaces[0].peers = [{ deviceId: 'remote', state: 'valid', observedAt: snapshot.observedAt,
+      completion: 100, needItems: 0, needDeletes: 0 }];
     Object.defineProperty(navigator, 'clipboard', { value: { async writeText(text) { window.copied = text; } } });
     window.destroyed = false;
     window.cancelled = 0;
@@ -782,6 +817,9 @@ async function desktop() {
         }
         if (command === 'plugin:window|destroy') throw new Error('Unexpected destroy capability');
         if (command === 'snapshot') return snapshot;
+        if (command === 'activity_queue') return { partial: false, items: [
+          { space: 'A', path: entry.path, direction: 'receive', state: 'syncing', done: 50, size: 100, rate: 200 },
+        ] };
         if (command === 'activity_query') return { items: ['.git/HEAD', 'vault/.obsidian/config.json', 'vault/.env', 'sample.txt']
           .map((path, id) => ({ path, id, at: Date.now(), space: 'A', action: 'applied' })) };
         if (command === 'update_status') return { phase: window.updating ? 'downloading' : 'idle', supported: true };
@@ -814,6 +852,10 @@ async function desktop() {
   await browse();
   await page.evaluate(() => { window.updating = true; });
   await select();
+  await page.locator('.file-facts').getByText('接收中 · 50% · 约 200 B/s').waitFor();
+  await page.locator('.file-facts').getByText('当前队列未列出').waitFor();
+  await page.locator('.file-facts').getByText('100% · 0 项待同步', { exact: false }).waitFor();
+  assert.equal(await page.locator('.file-facts div').filter({ hasText: '对端送达' }).locator('dd').innerText(), '未知');
   await button('复制完整路径').click();
   assert.equal(await page.evaluate(() => window.copied), 'C:\\Sync\\sample.txt');
   await button('复制相对路径').click();

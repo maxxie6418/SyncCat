@@ -1,5 +1,7 @@
 import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Badge, Blank, Card, Icon } from '../ui';
+import { Badge, Blank, Card, Icon, Tip } from '../ui';
+import type { Workspace } from '../useWorkspace';
+import { filePeerStatus, peerProgress, progressText } from '../spaceProgress';
 import { formatBytes } from '../model';
 import { api, request, RequestError } from './requests';
 import { consoleURL, errorMessage, ResultNotice, useResourceQuery, VerifyDialog } from './consoleState';
@@ -11,7 +13,7 @@ import { DirectoryTree, listFiles } from './DirectoryTree';
 import type { Entry } from './DirectoryTree';
 
 type Preview = { text: string; tag?: string; image?: string; mime?: string; updating?: boolean };
-type CopyPath = (path: string, label: string) => Promise<boolean>;
+
 type ShowRecovery = (space: string, view: 'conflicts' | 'versions', path: string) => void;
 
 function FileSystemAction({ label, complete, run }: { label: string; complete?: string; run: () => Promise<boolean | null> }) {
@@ -96,22 +98,55 @@ export function useTextPreview(url: string | null) {
 
 const dateTime = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'medium', hour12: false });
 
-function FileFacts({ item, space, local }: { item: Entry; space: string; local: boolean }) {
-  const queue = useFileQueue(!local, true);
-  const matches = queue.value?.items.filter(entry => entry.space === space && entry.path === item.path) ?? [];
-  const states = new Set(matches.map(entry => entry.direction === 'send'
-    ? entry.state === 'syncing' ? '发送中' : '对端待接收'
-    : entry.state === 'syncing' ? '接收中' : '等待接收'));
+function FileFacts({ item, space, ws, dirty }: { item: Entry; space: string; ws: Workspace; dirty: boolean }) {
+  const { snapshot, currentObservation } = ws;
+  const folder = snapshot?.spaces.find(value => value.id === space);
+  const peers = folder?.peers ?? [];
+  const [target, setTarget] = useState(peers[0]?.deviceId ?? '');
+  const peer = peers.find(candidate => candidate.deviceId === target);
+  const device = snapshot?.devices?.find(value => value.id === target);
+  const observedAt = currentObservation ? snapshot?.observedAt : undefined;
+  const progress = folder && peer ? peerProgress(folder, peer, device, observedAt) : 'unknown';
+  const scope = JSON.stringify([space, item.path, item.modifiedAt, target, device?.connected, device?.paused, peer?.state, peer?.stale]);
+  const queue = useFileQueue(ws.web, currentObservation && !!folder && !folder.paused && !folder.issue, scope);
+  const incoming = queue.value?.items.find(entry => entry.space === space && entry.path === item.path && entry.direction === 'receive');
+  const status = folder && target && filePeerStatus(folder, target, device, observedAt, item.path, queue.value);
+  const observed = Date.parse(peer?.observedAt ?? '');
   const last = item.lastAppliedAt;
   return <dl className="file-facts">
     <div><dt>文件大小</dt><dd>{formatBytes(item.size)}</dd></div>
     <div><dt>修改时间</dt><dd>{dateTime.format(item.modifiedAt)}</dd></div>
     <div><dt>创建时间</dt><dd>{item.createdAt ? dateTime.format(item.createdAt) : '未知'}</dd></div>
-    <div><dt>同步状态</dt><dd>{states.size ? [...states].join(' / ') : '未知'}{queue.value?.partial && '（队列不完整）'}</dd></div>
+    <div><dt>本机接收队列</dt><dd>{folder?.paused ? '已暂停' : incoming
+      ? incoming.state === 'syncing' ? '接收中' : '等待接收'
+      : queue.value ? queue.value.partial ? '队列不完整' : '未列出' : '未知'}
+      {incoming?.state === 'syncing' && <>
+        {incoming.done != null && incoming.size != null && incoming.size > 0 &&
+          <span> · {Math.floor(incoming.done * 100 / incoming.size)}%</span>}
+        {incoming.rate != null && <span> · 约 {formatBytes(incoming.rate)}/s</span>}
+      </>}
+    </dd></div>
     <div title="当前空间、同一路径最近一次成功应用的记录，不能确认对端已收到当前版本。">
       <dt>本机最近应用</dt><dd>{last ? dateTime.format(last) : '未知'}</dd>
     </div>
-    <div><dt>对端送达</dt><dd>未知</dd></div>
+    <div><dt>对端送达 <Tip text="队列按路径匹配，空间进度反映整库索引。缺少此文件版本的对端回执，无法确认落盘。" /></dt>
+      <dd>{dirty ? '草稿尚未保存' : '未知'}</dd></div>
+    {(peers.length > 0 || target) && <>
+      <div><dt>目标设备</dt><dd>
+        <select className="setting-select" aria-label="文件目标设备" value={target} onChange={event => setTarget(event.target.value)}>
+          {!peer && <option value={target} disabled>{target ? '原设备已移出分享列表' : '选择设备'}</option>}
+          {peers.map(candidate => {
+            const name = snapshot?.devices?.find(value => value.id === candidate.deviceId)?.name;
+            return <option key={candidate.deviceId} value={candidate.deviceId}>{name || '设备'} · {candidate.deviceId.split('-')[0]}</option>;
+          })}
+        </select>
+      </dd></div>
+      <div><dt>该文件的对端队列</dt><dd role="status">{status ? <Badge status={status} /> : '未知'}</dd></div>
+      <div><dt>对端空间索引</dt><dd>{peer && (progress === 'complete' || progress === 'pending')
+        ? progressText(peer) : '未知'}
+        {peer && Number.isFinite(observed) && <small className="muted file-observed">上次观测 {dateTime.format(observed)}</small>}
+      </dd></div>
+    </>}
   </dl>;
 }
 
@@ -140,8 +175,8 @@ function formatJSONText(source: string) {
   return new TextEncoder().encode(result).length <= maxBytes ? result : undefined;
 }
 
-function FilePreview({ item, space, refresh, revision, writable, local, localRoot, copyPath, showRecovery }: {
-  item: Entry; space: string; refresh: () => void; revision: number; writable: boolean; local: boolean; localRoot?: string; copyPath: CopyPath; showRecovery?: ShowRecovery;
+function FilePreview({ item, space, refresh, revision, writable, local, localRoot, ws, showRecovery }: {
+  item: Entry; space: string; refresh: () => void; revision: number; writable: boolean; local: boolean; localRoot?: string; ws: Workspace; showRecovery?: ShowRecovery;
 }) {
   const { files, put, drop, revoke, protected: guarded } = useDrafts();
   const draft = writable ? files.find(file => file.space === space && file.path === item.path) : undefined;
@@ -209,15 +244,15 @@ function FilePreview({ item, space, refresh, revision, writable, local, localRoo
     refresh();
   }
   return <Card title={item.name} action={<div className="console-row">
-    <button type="button" className="btn" onClick={() => void copyPath(item.path, '相对路径')}>复制相对路径</button>
+    <button type="button" className="btn" onClick={() => void ws.copyValue(item.path, '相对路径')}>复制相对路径</button>
     {local && localRoot && <button type="button" className="btn" onClick={() =>
-      void copyPath(localRoot.replace(/[\\/]+$/, '') + '\\' + item.path.replaceAll('/', '\\'), '完整路径')}>复制完整路径</button>}
+      void ws.copyValue(localRoot.replace(/[\\/]+$/, '') + '\\' + item.path.replaceAll('/', '\\'), '完整路径')}>复制完整路径</button>}
     {local ? <>
       <FileSystemAction label="系统打开" run={() => desktop.openLocation(space, item.path, false)} />
       <FileExport space={space} path={item.path} />
     </> : <a className="btn" href={link} download>下载</a>}
   </div>}>
-    <FileFacts item={item} space={space} local={local} />
+    <FileFacts item={item} space={space} ws={ws} dirty={!!draft?.dirty} />
     {showRecovery && <div className="console-actions">
       <button type="button" className="text-btn" onClick={() => showRecovery(space, 'versions', item.path)}>文件历史</button>
       <button type="button" className="text-btn" onClick={() => showRecovery(space, 'conflicts', item.path)}>相关冲突</button>
@@ -260,8 +295,8 @@ function FilePreview({ item, space, refresh, revision, writable, local, localRoo
   </Card>;
 }
 
-export function Directory({ space, writable, local = false, localRoot, initialPath, copyPath, showRecovery }: {
-  space: string; writable: boolean; local?: boolean; localRoot?: string; initialPath?: string; copyPath: CopyPath; showRecovery?: ShowRecovery;
+export function Directory({ space, writable, local = false, localRoot, initialPath, ws, showRecovery }: {
+  space: string; writable: boolean; local?: boolean; localRoot?: string; initialPath?: string; ws: Workspace; showRecovery?: ShowRecovery;
 }) {
   const { files, drop, revoke } = useDrafts();
   const drafts = writable ? files.filter(file => file.space === space && file.dirty) : [];
@@ -357,7 +392,7 @@ export function Directory({ space, writable, local = false, localRoot, initialPa
         <button className="btn" disabled={!listing.value?.next} onClick={() => setOffset(listing.value?.next ?? 0)}>下一页</button>
       </div> : null}
     </Card>
-    {selected ? <FilePreview key={selected.path} item={selected} space={space} revision={revision} writable={writable} refresh={() => { listing.refresh(); located.refresh(); }} local={local} localRoot={localRoot} copyPath={copyPath} showRecovery={showRecovery} />
+    {selected ? <FilePreview key={selected.path} item={selected} space={space} revision={revision} writable={writable} refresh={() => { listing.refresh(); located.refresh(); }} local={local} localRoot={localRoot} ws={ws} showRecovery={showRecovery} />
       : <Card title="文件预览">{target ? <ResultNotice error={located.error} pending={!located.value} /> : <Blank title="选择文件查看详情" />}
         {missing && <>
           <p>无法核对原文件。请复制草稿，或刷新目录后重试。</p>
@@ -371,7 +406,7 @@ export function Directory({ space, writable, local = false, localRoot, initialPa
   </div>;
 }
 
-export function ServerFiles({ spaceId, initialPath, copyPath, showRecovery }: { spaceId: string; initialPath?: string; copyPath: CopyPath; showRecovery: ShowRecovery }) {
+export function ServerFiles({ spaceId, initialPath, ws, showRecovery }: { spaceId: string; initialPath?: string; ws: Workspace; showRecovery: ShowRecovery }) {
   const [permission, setPermission] = useState<string>();
   const { files, revoke, setActiveSpace } = useDrafts();
   const editing = files.some(file => file.space === spaceId);
@@ -390,7 +425,7 @@ export function ServerFiles({ spaceId, initialPath, copyPath, showRecovery }: { 
       {editing && <small role="status">无法确认空间权限。当前会话已保留草稿，暂时不能保存。</small>}
       <button type="button" className="btn" onClick={access.refresh}>重试读取权限</button>
     </div>}
-    {access.value && access.value.mode !== 'hidden' && <Directory space={spaceId} writable={access.value.mode === 'write'} initialPath={initialPath} copyPath={copyPath} showRecovery={showRecovery} />}
+    {access.value && access.value.mode !== 'hidden' && <Directory space={spaceId} writable={access.value.mode === 'write'} initialPath={initialPath} ws={ws} showRecovery={showRecovery} />}
     {access.value?.mode === 'hidden' && <Card title="同步空间"><Blank title="此空间已关闭网页文件访问" /></Card>}
     {permission && <VerifyDialog title="设置网页访问权限" close={() => setPermission(undefined)} run={async () => {
       await request(access.url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode: permission }) });

@@ -125,6 +125,7 @@ export function NetworkView({ ws, samples, openExit, exitRecords, initialTopolog
 }) {
   const [selected, setSelected] = useState('');
   const graph = useRef<HTMLDivElement>(null);
+  const [record, setRecord] = useState('transfers');
   const [compact] = useState(() => window.matchMedia('(max-width: 1059px), (max-height: 720px)'));
   const [expanded, setExpanded] = useState(() => initialTopology || !compact.matches);
   useEffect(() => {
@@ -158,22 +159,25 @@ export function NetworkView({ ws, samples, openExit, exitRecords, initialTopolog
   }, [commands, peerId]);
   const tailnetAddress = useResourceQuery(ready && (ws.web || ws.desktopConnected) ? readTailnetAddress : null, 10000);
   const observation = snapshot?.observation;
-  const activeLinks = scopedPeers.map(item => ({ item, ...deviceEvidence(item, snapshot, samples) }));
+  const activeLinks = (ws.currentObservation ? scopedPeers : []).map(item => ({ item, ...deviceEvidence(item, snapshot, samples) }));
   const paths = activeLinks.flatMap(({ links }) => links.map(({ path, transport }) =>
     path === 'tailnet' ? `tailnet-${transport ?? 'unknown'}` : path || 'unknown'));
-  const rates = trafficRates(snapshot, samples, peer?.id, 60_000);
-  const nodes = activeLinks.map(({ item, sync, presence, route, paths, activity, pathAt, trafficAt }) => ({
+  const rates = trafficRates(ws.currentObservation ? snapshot : null, samples, peer?.id, 60_000);
+  const nodes = activeLinks.map(({ item, sync, presence, route, paths, activity, pathAt, trafficAt, speed }) => ({
     id: item.id,
-    cells: [<button className="text-btn" type="button" onClick={() => setSelected(item.id)}>{peerName(item)}</button>,
-      <Badge status={sync} />, paths, route, activity, presence?.label ?? (item.tailnetBound === false ? '未绑定' : '未知'), displayTime(pathAt) || '未知', displayTime(trafficAt) || '未知',
+    cells: [<button className="text-btn" type="button" title="查看此设备的链路明细"
+        onClick={() => { setSelected(item.id); setRecord('links'); }}>{peerName(item)}</button>,
+      <Badge status={sync} />, paths, route, activity,
+      <span className="mono">{speed ? `↓ ${formatBytes(speed.incoming)}/s · ↑ ${formatBytes(speed.outgoing)}/s` : '未知'}</span>,
+      presence?.label ?? (item.tailnetBound === false ? '未绑定' : '未知'), displayTime(pathAt) || '未知', displayTime(trafficAt) || '未知',
       '未知', item.id === peerId ? (tailnetAddress.value ?? '未知') : '未知',
       item.lastConnectedAt ? new Date(item.lastConnectedAt).toLocaleString('zh-CN') : '未知',
     ],
   }));
-  if (local && !peer) nodes.unshift({
+  if (local && !peer && ws.currentObservation) nodes.unshift({
     id: local.id,
     cells: [<button className="text-btn" type="button" onClick={() => setSelected(local.id)}>{local.label} · 本机</button>,
-      <Badge status={engineStatus(snapshot, ws.readError, ws.connected)} />, '—', '—', '—', '—', '—', '—',
+      <Badge status={engineStatus(snapshot, ws.readError, ws.connected)} />, '—', '—', '—', '—', '—', '—', '—',
       ws.web ? 'Docker 服务节点' : '桌面节点', tailnetAddress.value ?? '未知', engineUptime(snapshot)],
   });
 
@@ -193,21 +197,21 @@ export function NetworkView({ ws, samples, openExit, exitRecords, initialTopolog
           <RateChart rates={rates} windowMs={60_000} />
           <div className="network-time-axis"><span>60 秒前</span><span>30 秒前</span><span>现在</span></div>
         </Card>
-        <Card title="路径分布" tip="按当前连接计数。Tailnet 外层采样缺失、过期或无法对应当前连接时计入未知路径。" action={<small className="mono">{ready && snapshot.devices ? `已观测 ${paths.length} 条` : '待读取'}</small>}>
+        <Card title="路径分布" tip="按当前连接计数。Tailnet 外层采样缺失、过期或无法对应当前连接时计入未知路径。" action={<small className="mono">{ready && ws.currentObservation && snapshot.devices ? `已观测 ${paths.length} 条` : '待读取'}</small>}>
           <ul className="network-paths">
             {pathGroups.map(group => {
               const count = paths.filter(path => group.paths.some(item => item === path)).length;
               const percent = paths.length ? Math.round(100 * count / paths.length) : null;
               return <li key={group.label} className={`tone-${group.tone}`}><span>{group.label}</span>
                 <span className="meter-track" aria-hidden="true"><i style={{ width: (percent ?? 0) + '%' }} /></span>
-                <span className="mono">{ready && snapshot.devices ? count + ' 条' : '—'}</span>
+                <span className="mono">{ready && ws.currentObservation && snapshot.devices ? count + ' 条' : '—'}</span>
                 <strong className="mono">{percent == null ? '—' : percent + '%'}</strong></li>;
             })}
           </ul>
         </Card>
       </div>
     <section className="card network-records" aria-label="网络观测记录">
-      <Tabs label="观测记录类型" items={[
+      <Tabs label="观测记录类型" selection={{ id: record, change: setRecord }} items={[
         { id: 'transfers', label: '最近传输', content: <RecentFiles ws={ws} deviceId={peerId} /> },
         { id: 'events', label: '观测历史', content: <>
           <p className="muted observation-empty">常规观测按 7 天、32 MiB 双重上限留存。</p>
@@ -215,8 +219,8 @@ export function NetworkView({ ws, samples, openExit, exitRecords, initialTopolog
           {observation?.writeGap && <p className="muted observation-empty" role="status">记录写入中断，部分时段缺少记录。</p>}
           <ObservationHistory mode="regular" available={ws.connected} commands={ws.commands} deviceId={peer?.id} />
         </> },
-        { id: 'nodes', label: '节点状态', content: <NetworkTable visible={6} columns={['节点', '同步状态', '实际路径', '所选通道', '活跃路径', 'Tailnet 状态', '路径采样', '流量采样', '角色', 'Tailnet IP', '本机运行时长／对端最近连接']} rows={nodes} empty="暂无节点数据" /> },
-        { id: 'links', label: '链路明细', content: <NetworkTable visible={7} columns={['对端设备', '所选通道', '实际链路', '流量状态', '接收', '发送', '本机出口', '连接时长', 'RTT', '路径采样', '流量采样']} empty="暂无已连接链路"
+        { id: 'nodes', label: '节点状态', content: <NetworkTable visible={7} columns={['节点', '同步状态', '实际路径', '所选通道', '活跃路径', '收发速率', 'Tailnet 状态', '路径采样', '流量采样', '角色', 'Tailnet IP', '本机运行时长／对端最近连接']} rows={nodes} empty={ws.currentObservation ? '暂无节点数据' : '等待最新节点观测'} /> },
+        { id: 'links', label: '链路明细', content: <NetworkTable visible={7} columns={['对端设备', '所选通道', '实际链路', '流量状态', '接收', '发送', '本机出口', '连接时长', 'RTT', '路径采样', '流量采样']} empty={!ws.currentObservation ? '等待最新链路观测' : peer?.paused ? '设备已暂停 · 暂无已连接链路' : peer?.connected === false ? '同步未连接 · 暂无已连接链路' : '暂无已连接链路'}
           rows={activeLinks.flatMap(({ item, route, links, trafficAt }) => {
             return links.map(({ link, label, active, rate, at }, index) => {
               const record = exitRecords[item.id];

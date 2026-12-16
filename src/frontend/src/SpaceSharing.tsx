@@ -107,18 +107,7 @@ export function SpaceSharing({ space, ws, openDevice, openQueue, showConflict }:
   const [inviteError, setInviteError] = useState('');
   const [stopping, setStopping] = useState<{ id: string; pending: boolean }>();
   const { snapshot } = ws;
-  const [expired, setExpired] = useState<typeof snapshot>(null);
-  useEffect(() => {
-    const expire = () => setExpired(snapshot);
-    const timer = window.setTimeout(expire, 15000);
-    document.addEventListener('visibilitychange', expire);
-    return () => {
-      window.clearTimeout(timer);
-      document.removeEventListener('visibilitychange', expire);
-    };
-  }, [snapshot]);
-
-  const current = expired !== snapshot && !document.hidden;
+  const current = ws.currentObservation;
   const devices = new Map(snapshot?.devices?.map(device => [device.id, device]));
   const rows = (space.peers ?? []).map(peer => {
     const device = devices.get(peer.deviceId);

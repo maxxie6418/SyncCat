@@ -34,6 +34,37 @@ export function peerProgress(space: Space, peer: PeerProgress, device: Device | 
   return space.state === 'idle' && completion === 100 && needItems === 0 && needDeletes === 0 ? 'complete' : 'pending';
 }
 
+type QueueEvidence = {
+  partial: boolean;
+  items: { space: string; path: string; direction: string; device?: string }[];
+};
+
+// Remote need is a bounded list of paths, without version or receipt data.
+export function filePeerStatus(space: Space, target: string, device: Device | undefined, observedAt: string | undefined,
+  path: string, queue: QueueEvidence | undefined): Status {
+  const unknown = (label: string): Status => ({ label, tone: 'neutral' });
+  const waiting = (label: string): Status => ({ label, tone: 'warning' });
+  const peer = space.peers?.find(item => item.deviceId === target);
+  if (!peer) return unknown('目标已移出分享列表');
+  if (!observedAt) return unknown('等待最新观测');
+  if (space.issue || space.state === 'error') return { label: '空间异常', tone: 'error' };
+  if (space.paused) return waiting('本机空间已暂停');
+  if (space.type === 'receiveonly') return unknown('只接收，不发送本机修改');
+  if (device?.id !== target) return unknown('设备状态未知');
+  if (device.paused) return waiting('设备已暂停');
+  if (device.connected !== true) return unknown(device.connected === false ? '同步未连接' : '连接未知');
+  const progress = peerProgress(space, peer, device, observedAt);
+  if (progress === 'paused') return waiting('对端已暂停');
+  if (progress === 'invited') return waiting('等待接受分享');
+  if (progress === 'unknown') return unknown('对端进度未知');
+  if (!queue) return unknown('暂无队列数据');
+  const needed = queue.items.some(item => item.direction === 'send' && item.device === target &&
+    item.space === space.id && item.path === path);
+  if (needed) return peer.needItems === 0 ? unknown('队列与索引待复核') : waiting('对端待接收');
+  if (queue.partial) return unknown('队列不完整');
+  return unknown('当前队列未列出');
+}
+
 export function syncCheck(space: Space, target: string, devices: Device[] | null | undefined, observedAt: string | undefined,
   conflicts: { count: number; partial: boolean } | undefined): Status & { reason: string } {
   const peer = space.peers?.find(item => item.deviceId === target);

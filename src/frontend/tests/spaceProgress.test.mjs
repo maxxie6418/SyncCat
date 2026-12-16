@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { peerProgress, progressText, syncCheck } from '../src/spaceProgress.ts';
+import { filePeerStatus, peerProgress, progressText, syncCheck } from '../src/spaceProgress.ts';
 
 const at = '2026-12-12T01:00:00.000Z';
 const peer = { deviceId: 'B', state: 'valid', completion: 100, needItems: 0, needDeletes: 0, observedAt: '2026-12-12T01:00:00.232Z' };
@@ -23,6 +23,25 @@ test('peer index requires current connection, observation, known counts and an i
   }
   assert.match(progressText({ ...peer, completion: 99.99 }), /^<100%/);
   assert.match(progressText({ ...peer, needDeletes: 2 }), /待删除 2 项/);
+});
+
+test('remote need is scoped to the exact space, path, direction and peer, never a version receipt', () => {
+  const file = { space: 'work', path: 'draft/notes.md', device: 'B', direction: 'send' };
+  const status = (patch = {}, p = {}, d = {}, s = {}, partial = false, time = at) =>
+    filePeerStatus({ ...folder, ...s, peers: [{ ...peer, needItems: 1, ...p }] }, 'B', { ...device, ...d },
+      time, file.path, { partial, items: [{ ...file, ...patch }] });
+  assert.equal(status().label, '对端待接收');
+  assert.equal(status({}, {}, {}, {}, true).label, '对端待接收');
+  for (const patch of [{ space: 'other' }, { device: 'C' }, { device: undefined }, { direction: 'receive' }, { path: 'notes.md' }]) {
+    assert.equal(status(patch).label, '当前队列未列出');
+  }
+  assert.equal(status({ device: 'C' }, {}, {}, {}, true).label, '队列不完整');
+  assert.equal(status({}, { needItems: 0 }).label, '队列与索引待复核');
+  assert.equal(status({}, { stale: true }).label, '对端进度未知');
+  assert.equal(status({}, {}, { connected: false, tailnetOnline: true }).label, '同步未连接');
+  assert.equal(status({}, {}, {}, { paused: true }).label, '本机空间已暂停');
+  assert.equal(status({}, {}, {}, { type: 'receiveonly' }).label, '只接收，不发送本机修改');
+  assert.equal(status({}, {}, {}, {}, false, '').label, '等待最新观测');
 });
 
 test('target removal, conflict evidence and receive-only mode stay explicit', () => {

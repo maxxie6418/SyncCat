@@ -19,10 +19,27 @@ const noticeDuration = 3600;
 const maxNotices = 3;
 type OperationResult<T extends Snapshot | null> = { ok: true; snapshot: T } | { ok: false; error: string };
 
+// Expire the observation where it was received, even if the user changes pages.
+export function useCurrentObservation<T>(value: T | null | undefined) {
+  const [expired, setExpired] = useState<T | null | undefined>();
+  useEffect(() => {
+    if (!value) return;
+    const expire = () => setExpired(value);
+    const timer = window.setTimeout(expire, 15000);
+    document.addEventListener('visibilitychange', expire);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', expire);
+    };
+  }, [value]);
+  return !!value && expired !== value && !document.hidden;
+}
+
 export function useWorkspace(web = false) {
   const commands = web ? webCommands : desktop;
   const connected = web || desktopConnected;
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
+  const currentObservation = useCurrentObservation(snapshot);
   const [readError, setReadError] = useState('');
   const [notices, setNotices] = useState<Notice[]>([]);
   const nextNotice = useRef(0);
@@ -165,7 +182,7 @@ export function useWorkspace(web = false) {
   }
 
   return {
-    snapshot, readError, problem, notices: notices.slice(-capacity), pending, refresh, desktopConnected, connected, web, commands, copyValue,
+    snapshot, currentObservation, readError, problem, notices: notices.slice(-capacity), pending, refresh, desktopConnected, connected, web, commands, copyValue,
     copyDeviceId: () => copyValue(snapshot?.deviceId ?? '', '本机 Device ID'), reportError,
     add: (directory?: string, storage?: SpaceStorage, label?: string) => run(web ? '正在新建空间' : '选择本地目录',
       () => web ? webCommands.add(directory, storage, label) : desktop.add(label),

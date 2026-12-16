@@ -18,13 +18,14 @@ export function SpaceCheck({ ws, space, current, close, openDevice, openQueue, s
   const [scanning, setScanning] = useState(false);
   // A scan can discover new conflicts. Invalidate the pre-scan result before
   // showing a verdict for the first idle observation.
-  const conflicts = useConflicts(ws, JSON.stringify([revision, target, space.state, space.paused, space.issue]));
-  const reports = conflicts.value?.items.filter(item => item.space === space.id);
   const peer = space.peers?.find(item => item.deviceId === target);
   const device = snapshot?.devices?.find(item => item.id === target);
+  const conflicts = useConflicts(ws, JSON.stringify([revision, target, space.id, space.state, space.paused, space.issue,
+    device?.connected, device?.paused, peer?.state, peer?.stale]), current);
+  const reports = conflicts.value?.items.filter(item => item.space === space.id);
   const observed = peer?.observedAt && new Date(peer.observedAt);
   const busy = Boolean(ws.pending) || scanning;
-  const checking = busy || baseline === snapshot || (snapshot?.activityAvailable && !conflicts.value && !conflicts.error);
+  const checking = busy || (current && (baseline === snapshot || (snapshot?.activityAvailable && !conflicts.value && !conflicts.error)));
   const result = syncCheck(space, target, snapshot?.devices, current ? snapshot?.observedAt : undefined,
     conflicts.value && { count: reports?.length ?? 0, partial: conflicts.value.partial });
 
@@ -72,22 +73,22 @@ export function SpaceCheck({ ws, space, current, close, openDevice, openQueue, s
       </select>
     </label>
     <div className="check-verdict" role="status">
-      {checking ? '正在读取本次同步状态…' : scanError ? <p className="app-modal-problem">{scanError}</p>
+      {checking ? '正在读取本次同步状态…' : !current ? '观测已过期，请重新检测。' : scanError ? <p className="app-modal-problem">{scanError}</p>
         : <><Badge status={result} /><span>{result.reason}</span></>}
     </div>
     <dl className="check-facts">
       <div><dt>本机空间</dt><dd><Badge status={spaceStatus(space)} />
         <button type="button" className="text-btn" disabled={busy} onClick={() => openQueue(space.id)}>查看队列</button></dd></div>
-      <div><dt>同步连接</dt><dd>{device && peer ? <>
+      <div><dt>同步连接</dt><dd>{current && device && peer ? <>
         <Badge status={deviceSyncStatus(device)} />
-        {device.connected && !device.paused && <span>{deviceEvidence(device, snapshot, []).paths}</span>}
+        {current && device.connected && !device.paused && <span>{deviceEvidence(device, snapshot, []).paths}</span>}
         <button type="button" className="text-btn" disabled={busy} onClick={() => openDevice(device.id)}>设备详情</button>
       </> : '未知'}</dd></div>
       <div><dt>对端索引</dt><dd>{peer ? <>{(peer.stale || !current) && '上次观测 · '}{progressText(peer)}</> : '未知'}
         {observed && Number.isFinite(observed.getTime()) && <time className="mono">{observed.toLocaleString('zh-CN')}</time>}</dd></div>
       <div><dt>近期冲突</dt><dd>{reports?.length
         ? <button type="button" className="text-btn" disabled={busy} onClick={() => showConflict(reports[0])}>查看冲突（{reports.length}）</button>
-        : conflicts.error || !snapshot?.activityAvailable ? '无法读取' : !reports ? '读取中…'
+        : conflicts.error || !current || !snapshot?.activityAvailable ? '无法读取' : !reports ? '读取中…'
         : conflicts.value?.partial ? '记录不完整' : '近 30 天可见记录中未发现'}
         {!!reports?.length && conflicts.value?.partial && '仅部分记录'}</dd></div>
     </dl>

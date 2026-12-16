@@ -67,7 +67,7 @@ export function Topology({ ws, samples, title, selected, onSelect, openNetwork, 
           <div className="topo-peers">
             {nodes.map(({ device, evidence, tone }) => {
               const { speed, totals } = evidence;
-              const traffic = ws.connected && !ws.readError && totals;
+              const traffic = ws.currentObservation && ws.connected && !ws.readError && totals;
               const details = <>
                 <span className="mono">速率 {traffic && speed ? `↓ ${formatBytes(speed.incoming)}/s · ↑ ${formatBytes(speed.outgoing)}/s` : '未知'}</span>
                 <br /><span className="mono">当前连接累计 {traffic ? `↓ ${formatBytes(traffic.incoming)} · ↑ ${formatBytes(traffic.outgoing)}` : '未知'}</span>
