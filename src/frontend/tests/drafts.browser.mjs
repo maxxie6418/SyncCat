@@ -314,6 +314,10 @@ async function recovery() {
   await button('恢复管理').click();
   await show(review.source);
   await show(review.target);
+  await button('逐行对比').click();
+  await page.locator('.archive-diff .added').getByText('+ ' + review.source).waitFor();
+  await page.locator('.archive-diff .removed').getByText('− ' + review.target).waitFor();
+  await button('逐行对比').click();
   await current.click();
   await button('取消').click();
   assert.equal(posts.length, 0);
@@ -365,6 +369,100 @@ async function recovery() {
   await button('重试连接').click();
   await show(review.source);
   assert.equal(posts.length, 3);
+  await page.close();
+}
+
+async function storage() {
+  const versions = Array.from({ length: 23 }, (_, id) => ({ id: String(id), space: 'A', size: 42, reason: 'edit',
+    path: id < 2 ? 'work/file.md' : 'other/' + id + '.txt', archivedAt: Date.now() - id * 1000, modifiedAt: 1 }));
+  const plan = { id: 'A1', name: 'Photos', backend: 'local', space: 'A', everyHours: 24, keep: 3, enabled: true,
+    lastAttempt: Date.now(), lastStatus: 'failed' };
+  const snapshots = ['a', 'b'].map((letter, i) => ({ id: letter.repeat(64), time: new Date(1000 + i * 1000).toISOString() }));
+  const actions = [];
+  const state = structuredClone(snapshot);
+  let restic = true;
+  const { page, button } = await fixture(webDir, (route, url) => {
+    const path = url.pathname;
+    if (path.startsWith('/api/auth/')) return route.fulfill({ json: { signedIn: true } });
+    if (path.endsWith('/workspace')) return route.fulfill({ json: state });
+    if (path.endsWith('/versions')) return route.fulfill({ json: { versions, conflicts: [], writable: false, policyEditable: true, policy: '' } });
+    if (path.endsWith('/version')) return route.fulfill({ body: 'preview-' + url.searchParams.get('id') });
+    if (path.endsWith('/backups/action')) actions.push(route.request().postDataJSON());
+    if (path.endsWith('/backups')) return route.fulfill({ json: { tasks: [plan], restic } });
+    if (path.endsWith('/backups/snapshots')) return route.fulfill({ json: snapshots });
+    return route.fulfill({ json: { items: [] } });
+  });
+  await page.goto(origin + '/web.html');
+  await button('恢复管理').click();
+  await page.getByRole('tab', { name: '历史版本' }).click();
+  await page.getByText('22 个文件 · 23 个版本').waitFor();
+  await button('下一页').click();
+  await page.getByText('2 / 2', { exact: true }).waitFor();
+  await button('上一页').click();
+  await page.getByLabel('所选文件的版本').selectOption('1');
+  for (const mode of ['timeline', 'directories', 'files']) {
+    await page.getByLabel('历史版本布局').selectOption(mode);
+    assert.equal(await page.getByLabel('所选文件的版本').inputValue(), '1');
+    await page.getByText('preview-1', { exact: true }).waitFor();
+  }
+  assert(await button('恢复到原位置').isDisabled());
+  await page.getByLabel('文件格式').selectOption('.md');
+  await page.getByText('1 个文件 · 2 个版本').waitFor();
+  await page.getByLabel('搜索归档路径').fill('not-here');
+  await page.getByText('没有符合筛选条件的版本').waitFor();
+  await button('清空筛选').click();
+  await page.getByLabel('历史版本布局').selectOption('directories');
+  await page.getByLabel('所选文件的版本').selectOption('1');
+  versions.splice(0, 2);
+  await page.locator('.page-header').getByRole('button', { name: '刷新', exact: true }).click();
+  await page.getByText('原选版本已不可用，请重新选择。').waitFor();
+  assert.equal(await page.getByLabel('归档目录').inputValue(), 'other/');
+  assert.equal(await page.locator('.archive-row').count(), 20);
+  assert.equal(await button('恢复到原位置').count(), 0);
+  await button('版本保留设置').click();
+  await page.getByRole('spinbutton').fill('88');
+  state.spaces.shift();
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await page.getByText('原空间已不可用，请重新选择').waitFor();
+  await page.locator('dialog').waitFor({ state: 'hidden' });
+  assert.equal(await page.getByLabel('恢复来源空间').inputValue(), '');
+  await page.getByLabel('恢复来源空间').selectOption('B');
+  await button('版本保留设置').click();
+  assert.equal(await page.getByRole('spinbutton').inputValue(), '0');
+  await button('取消').click();
+  await button('容灾与备份').click();
+  await button('重试备份').click();
+  plan.lastAttempt = plan.lastSuccess = Date.now();
+  plan.lastStatus = 'success';
+  await page.locator('dialog [name=password]').fill('fixture');
+  await button('确认').click();
+  await page.getByText('已有新的备份记录，请关闭后核对结果。').waitFor();
+  assert.equal(actions.length, 0);
+  await button('取消').click();
+  await button('查看快照').click();
+  await page.getByLabel('按快照 ID 筛选').fill('bbb');
+  await page.getByText('1 / 2 个快照').waitFor();
+  const restore = button('恢复到隔离目录');
+  const confirm = async () => {
+    await page.locator('dialog [name=password]').fill('fixture');
+    await button('确认').click();
+  };
+  await restore.click();
+  await page.getByText(snapshots[1].id, { exact: false }).waitFor();
+  plan.keep = 2;
+  await confirm();
+  await page.getByText('备份计划已变化，请关闭后重新核对。').waitFor();
+  assert.equal(actions.length, 0);
+  await button('取消').click();
+  await page.getByText(/保留 2 份快照/).waitFor();
+  await restore.click();
+  await confirm();
+  await page.locator('dialog').waitFor({ state: 'hidden' });
+  assert.deepEqual(actions, [{ id: 'A1', snapshot: snapshots[1].id, action: 'restore' }]);
+  restic = false;
+  await page.getByText('此节点未安装 Restic').waitFor();
+  assert(await button('立即备份').isDisabled());
+  assert(await button('查看快照').isDisabled());
   await page.close();
 }
 
@@ -906,6 +1004,7 @@ try {
   await trayReturn();
   await web();
   await recovery();
+  await storage();
   await network();
   await webDevices();
   await desktopDevices();
