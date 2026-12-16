@@ -33,7 +33,7 @@ func TestMarkerMigration(t *testing.T) {
 		t.Skip("set SYNCCAT_TEST_ENGINE and SYNCCAT_TEST_ENGINE_VERSION to run the official engine integration")
 	}
 	ctx := context.Background()
-	base := t.TempDir()
+	base := engineTempDir(t)
 	m, err := New(binary, filepath.Join(base, "app"), "test", os.Getenv("SYNCCAT_TEST_ENGINE_VERSION"))
 	if err != nil {
 		t.Fatal(err)

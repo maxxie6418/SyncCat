@@ -53,13 +53,25 @@ func waitReady(t *testing.T, m *Manager) Snapshot {
 	t.Fatal("engine readiness timed out")
 	return Snapshot{}
 }
+
+// Windows TEMP may use an 8.3 alias. Use the same resolved directory as
+// allowedDir for engine fixtures and exact path comparisons.
+func engineTempDir(t *testing.T) string {
+	t.Helper()
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return base
+}
+
 func TestManagedEngine(t *testing.T) {
 	binary := os.Getenv("SYNCCAT_TEST_ENGINE")
 	if binary == "" {
 		t.Skip("set SYNCCAT_TEST_ENGINE and SYNCCAT_TEST_ENGINE_VERSION to run the official engine integration")
 	}
 	version := os.Getenv("SYNCCAT_TEST_ENGINE_VERSION")
-	base := t.TempDir()
+	base := engineTempDir(t)
 	root := filepath.Join(base, "app")
 	directory := filepath.Join(base, "space")
 	if err := os.Mkdir(directory, 0700); err != nil {
