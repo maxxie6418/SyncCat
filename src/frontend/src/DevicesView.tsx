@@ -293,6 +293,7 @@ function PeerDetails({ ws, device, samples, dismiss, openSpace }: {
   const ready = !ws.readError && snapshot?.engineState === 'ready';
   const current = ready ? snapshot.devices?.find(item => item.id === device.id) : undefined;
   const evidence = current && deviceEvidence(current, snapshot, samples);
+  const speed = ws.connected && !ws.readError ? evidence?.speed : undefined;
   const spaces = ready ? snapshot.spaces.flatMap(space => {
     const peer = space.peers?.find(item => item.deviceId === device.id);
     return peer ? [{ space, peer }] : [];
@@ -311,6 +312,7 @@ function PeerDetails({ ws, device, samples, dismiss, openSpace }: {
       <div><dt>本机备注</dt><dd>{localAlias(device) || '未设置'}</dd></div>
       <div><dt>同步引擎版本</dt><dd className="mono">{device.engineVersion ? `Syncthing ${device.engineVersion}` : '暂无记录'}</dd></div>
       <div><dt>引擎资料更新时间</dt><dd><ConnectionTime value={device.engineVersionAt} /></dd></div>
+      <div><dt>连接收发速率</dt><dd className="mono">{speed ? `↓ ${formatBytes(speed.incoming)}/s · ↑ ${formatBytes(speed.outgoing)}/s` : '未知'}</dd></div>
       <div><dt>最近连接</dt><dd><ConnectionTime value={device.lastConnectedAt} /></dd></div>
       {evidence && <>
         <div><dt>所选通道</dt><dd>{evidence.route}</dd></div>

@@ -30,6 +30,8 @@ test('Tailnet replies, sync connectivity, pause and selected route remain distin
     assert.equal(evidence.route, '原生');
     assert.equal(evidence.activity, '未知');
     assert.equal(evidence.trafficAt, undefined);
+    assert.equal(evidence.speed, undefined);
+    assert.equal(evidence.totals, undefined);
     assert.deepEqual(evidence.links, []);
   }
 });
@@ -46,6 +48,17 @@ test('parallel paths report positive byte deltas independently of preference and
   assert.equal(deviceEvidence(device, snapshot, [sample(-5000, device.connections), current]).activity, '无流量');
   const expired = deviceEvidence(device, { ...snapshot, observation: { ...snapshot.observation, at: at - 15000 } }, history);
   assert.equal(expired.activity, 'Tailnet · 路径未知 / Syncthing 中继');
+});
+
+test('peer rates require comparable counters for every live link', () => {
+  const evidence = deviceEvidence(device, snapshot, history);
+  assert.deepEqual(evidence.speed, { incoming: 500, outgoing: 500 });
+  assert.deepEqual(evidence.totals, { incoming: 2600, outgoing: 2500 });
+  const partial = sample(-5000, [link('tcp', 100), link('tailnet')]);
+  assert.equal(deviceEvidence(device, snapshot, [partial, current]).speed, undefined);
+  const stale = deviceEvidence(device, { ...snapshot, observedAt: time(15000) }, history);
+  assert.equal(stale.speed, undefined);
+  assert.equal(stale.totals, undefined);
 });
 
 test('stale, reset, ambiguous or missing counters cannot establish live paths', () => {

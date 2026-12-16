@@ -358,7 +358,8 @@ function linkTrafficRate(snapshot: Snapshot | null, samples: TrafficSample[], pe
   const key = linkKey(link);
   const previousLink = before.peers[peerId]?.links[key];
   const currentLink = current.peers[peerId]?.links[key];
-  if (!previousLink || !currentLink || currentLink.received < previousLink.received || currentLink.sent < previousLink.sent) return undefined;
+  if (!previousLink || !currentLink || ![previousLink.received, previousLink.sent, currentLink.received, currentLink.sent].every(Number.isFinite) ||
+      currentLink.received < previousLink.received || currentLink.sent < previousLink.sent) return undefined;
   const seconds = (current.time - before.time) / 1000;
   return { incoming: (currentLink.received - previousLink.received) / seconds, outgoing: (currentLink.sent - previousLink.sent) / seconds };
 }
@@ -387,12 +388,18 @@ export function deviceEvidence(device: Device, snapshot: Snapshot | null, sample
   });
   const active = links.filter(item => item.active);
   const names = (rows: typeof links) => rows.map(row => row.label).join(' / ');
+  const rates = links.flatMap(item => item.rate ? [item.rate] : []);
+  const counters = links.flatMap(({ link }) => link && Number.isFinite(link.inBytesTotal) && Number.isFinite(link.outBytesTotal) ? [link] : []);
+  const speed = rates.length && rates.length === links.length
+    ? { incoming: rates.reduce((n, r) => n + r.incoming, 0), outgoing: rates.reduce((n, r) => n + r.outgoing, 0) } : undefined;
+  const totals = counters.length && counters.length === links.length && freshTraffic(snapshot)
+    ? { incoming: counters.reduce((n, r) => n + r.inBytesTotal, 0), outgoing: counters.reduce((n, r) => n + r.outBytesTotal, 0) } : undefined;
   const trafficAt = links.some(item => item.rate) ? snapshot?.traffic?.at : undefined;
   const activity = active.length ? names(active) : links.length && links.every(item => item.rate) ? '无流量' : '未知';
   return {
     route: device.selectedRoute === 'tailnet' ? 'Tailnet' : device.selectedRoute === 'native' ? '原生' : '未知',
     sync: deviceSyncStatus(device), presence: tailnetPresenceStatus(device),
-    paths: names(links) || '未知', links, activity, trafficAt,
+    paths: names(links) || '未知', links, activity, trafficAt, speed, totals,
     syncAt: snapshot?.observedAt,
     pathAt: links.find(link => link.transport)?.at ?? links[0]?.at,
   };

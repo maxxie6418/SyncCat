@@ -48,13 +48,13 @@ function Tasks({ spaces, ws, title, showQueue }: { spaces: Space[] | null; ws: W
   const tasks = spaces?.filter(space => isQueuedSpace(space) || filesBySpace.has(space.id)) ?? [];
   return <Card title={title} action={<button className="text-btn" onClick={() => showQueue()}>查看全部<Icon name="next" /></button>}>
     {tasks.length ? <div className="overview-tasks">{tasks.map(space => {
-      const files = filesBySpace.get(space.id) ?? [];
+      const files = space.paused ? [] : filesBySpace.get(space.id) ?? [];
       const active = files.filter(file => file.state === 'syncing');
       const progress = active.length === 1 ? active[0] : undefined;
       const status = active.length > 0 ? { tone: 'active' as const, label: '传输中' } : spaceStatus(space);
       return <button className="task-row" key={space.id} onClick={() => showQueue(space.id)}>
         <span className={`indicator tone-${status.tone}`} /><strong>{space.label || space.id}</strong><Badge status={status} />
-        {files.length > 0 && <small className="muted">{files.length} 项 · {active.length} 项传输中
+        {files.length > 0 && <small className="muted">传输中 {active.length} · 等待中 {files.length - active.length}
           {progress?.done != null && progress.size ? ` · ${Math.floor(progress.done * 100 / progress.size)}%` : ''}
           {progress?.rate != null ? ` · 约 ${formatBytes(progress.rate)}/s` : ''}</small>}
       </button>;
@@ -146,8 +146,8 @@ function PendingNotices({ snapshot, pairing, open, showPairing, conflicts, showC
   </div>;
 }
 
-export function Overview({ ws, open, samples, createSpace, showPairing, showQueue, showActivity, showConflict, showNetwork, guide }: {
-  ws: Workspace; open: GoToSpace; samples: ReturnType<typeof useTrafficHistory>; createSpace: () => void;
+export function Overview({ search, ws, open, samples, createSpace, showPairing, showQueue, showActivity, showConflict, showNetwork, guide }: {
+  search: () => void; ws: Workspace; open: GoToSpace; samples: ReturnType<typeof useTrafficHistory>; createSpace: () => void;
   showPairing: () => void; showQueue: (space?: string) => void; showActivity: () => void;
   showConflict: (notice: ConflictNotice) => void;
   showNetwork: () => void;
@@ -174,7 +174,7 @@ export function Overview({ ws, open, samples, createSpace, showPairing, showQueu
   function renderCard({ id, title }: typeof overviewLayout[number]['cards'][number]) {
     switch (id) {
       case 'engine':
-        return <Metric title={title} badge={<Badge status={{ ...status, label: ready ? '正常' : status.label }} />} detail={`本次引擎运行 ${ready ? engineUptime(snapshot) : '—'}`}>
+        return <Metric title={title} badge={<Badge status={ready && !ws.readError && ws.connected && paused ? { tone: 'warning', label: spaces?.some(space => !space.paused) ? '部分传输暂停' : '传输已暂停' } : { ...status, label: ready && !ws.readError && ws.connected ? '正常' : status.label }} />} detail={`本次引擎运行 ${ready ? engineUptime(snapshot) : '—'}`}>
           <span className={`indicator tone-${status.tone}`} />{status.label}</Metric>;
       case 'spaceCount':
         return <Metric title={title} detail={spaces ? <>{spaces.filter(space => space.paused).length} 已暂停 · {issues.length} 异常</> : '等待读取空间配置'}>
@@ -197,7 +197,9 @@ export function Overview({ ws, open, samples, createSpace, showPairing, showQueu
   return <div className="overview">
     <header className="page-header"><div className="page-title-wrap"><h1>总概览</h1><Tip text="查看本机引擎、空间任务和最近一次读取的状态。" /></div>
       <div className="page-actions">
-        <div className="overview-secondary"><button className="text-btn" type="button" onClick={showActivity}>最近变动</button>
+        <div className="overview-secondary">
+        <button className="icon-btn" type="button" aria-label="快速检索" title="快速检索 (Ctrl+K)" onClick={search}><Icon name="search" /></button>
+        <button className="text-btn" type="button" onClick={showActivity}>最近变动</button>
         <button className="btn" type="button" disabled={scanDisabled} onClick={() => void scanAll()}>
           {scanning ? '正在提交扫描' : '扫描全部'}
         </button></div>

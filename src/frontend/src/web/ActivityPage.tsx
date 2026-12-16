@@ -1,5 +1,6 @@
 import { Fragment, useCallback, useDeferredValue, useState } from 'react';
 import { displayTime, formatBytes, isQueuedSpace, spaceStatus } from '../model';
+import { useConflicts } from '../useConflicts';
 import { Modal } from '../Modal';
 import { Badge, Blank, Card, Tabs } from '../ui';
 import type { Workspace } from '../useWorkspace';
@@ -37,6 +38,7 @@ function History({ ws, recover, openFile, initialSpace = '', initialPath = '', i
   const { web, desktopConnected } = ws;
   const query = { q, space, action, device, from, to };
   const items = useActivityHistory(web, validRange && (web || desktopConnected), { ...query, offset });
+  const pending = useConflicts(ws, '', web && !!items.value?.items.some(item => item.action === 'conflict-detected'));
   const spaces = ws.snapshot?.spaces ?? [];
   const devices = new Map(ws.snapshot?.devices?.map(item => [item.id, item.name || item.id]));
   if (ws.snapshot?.deviceId) devices.set(ws.snapshot.deviceId, '本机');
@@ -75,7 +77,10 @@ function History({ ws, recover, openFile, initialSpace = '', initialPath = '', i
       <span className="activity-device" title={event.device}>{event.device ? (devices.get(event.device) ?? event.device) : '未知'}</span>
       <div className="activity-result">
         {deliveryEvents.has(event.action) ? <span className="muted">送达：未知</span> : null}
-        {web && historyActions.has(event.action) ?
+        {web && event.action === 'conflict-detected' && !pending.value?.items.some(item =>
+          item.id === event.id && item.space === event.space && item.path === event.path)
+          ? <span className="muted">{pending.error || pending.value?.partial || !pending.value ? '待处理状态未知' : '未匹配当前冲突'}</span>
+          : web && historyActions.has(event.action) ?
           <button className="text-btn" onClick={() => recover(event.space, event.action === 'conflict-detected' ? 'conflicts' : 'versions', event.path)}>查看恢复管理</button> : null}
       </div>
     </li>;
@@ -169,14 +174,18 @@ export function useFileQueue(web: boolean, enabled: boolean) {
 
 function Queue({ ws, openSpace, initialSpace }: { ws: Workspace; openSpace: (id: string) => void; initialSpace?: string }) {
   const { snapshot, web, desktopConnected } = ws;
-  const [status, setStatus] = useState<'' | keyof typeof queueStates>('');
+  const [status, setStatus] = useState<'' | 'paused' | keyof typeof queueStates>('');
   const [space, setSpace] = useState(initialSpace ?? '');
   const [details, setDetails] = useState<FileQueue['items'][number]>();
-  const ready = snapshot?.engineState === 'ready';
-  const queue = useFileQueue(web, ready && (web || desktopConnected));
-  const spaces = ready ? snapshot.spaces.filter(item => isQueuedSpace(item) && (!space || item.id === space)) : [];
-  const files = (queue.value?.items ?? []).filter(item => !space || item.space === space);
+  const ready = snapshot?.engineState === 'ready' && (web || desktopConnected) && !ws.readError;
+  const queue = useFileQueue(web, ready);
+  const candidates = ready ? snapshot.spaces.filter(item => isQueuedSpace(item) && (!space || item.id === space)) : [];
+  const paused = candidates.filter(item => item.paused);
+  const pausedIds = new Set(paused.map(item => item.id));
+  const files = (queue.value?.items ?? []).filter(item => (!space || item.space === space) && !pausedIds.has(item.space));
   const rows = status ? files.filter(file => file.state === status) : files;
+  const visibleSpaces = new Set(rows.map(file => file.space));
+  const spaces = !status ? candidates : status === 'paused' ? paused : candidates.filter(item => visibleSpaces.has(item.id));
   const spaceNames = new Map(snapshot?.spaces.map(space => [space.id, space.label || space.id]));
   const deviceNames = new Map(snapshot?.devices?.map(device => [device.id, device.name || device.id]));
   return <Card title="当前队列">
@@ -185,20 +194,23 @@ function Queue({ ws, openSpace, initialSpace }: { ws: Workspace; openSpace: (id:
         <option value="">全部空间</option>
         {Array.from(spaceNames, ([id, label]) => <option key={id} value={id}>{label}</option>)}
       </select>
-      <select className="setting-select" aria-label="按队列状态筛选" value={status} onChange={event => {
+      <select className="setting-select" disabled={!ready} aria-label="按队列状态筛选" value={status} onChange={event => {
         const value = event.target.value;
-        setStatus(value === 'syncing' || value === 'sync-waiting' ? value : '');
+        setStatus(value === 'paused' || value === 'syncing' || value === 'sync-waiting' ? value : '');
       }}>
         <option value="">全部状态</option>
+        <option value="paused">已暂停（{paused.length} 个空间）</option>
         {Object.entries(queueStates).map(([id, state]) =>
           <option key={id} value={id}>{state.label}（{files.filter(file => file.state === id).length}）</option>)}
       </select>
       <button type="button" className="btn" disabled={!ready} onClick={queue.refresh}>刷新</button>
-      {queue.value && <span role="status" className="muted">显示 {rows.length} 项{queue.value.partial ? ' · 部分队列未读取' : ''}</span>}
+      {ready && status === 'paused' ? <span role="status" className="muted mono">已暂停 {paused.length} 个空间</span>
+        : queue.value && <span role="status" className="muted mono">文件 {rows.length} / {files.length} 项{queue.value.partial ? ' · 部分队列未读取' : ''}</span>}
     </div>
-    <ResultNotice error={queue.error} pending={ready && !queue.value} />
-    {!ready ? <Blank title="等待读取任务状态" /> : null}
-    {queue.value && rows.length === 0 ? <Blank title={spaces.length ? '暂无符合条件的文件详情' : '暂无符合条件的同步任务'} /> : null}
+    {status !== 'paused' && <ResultNotice error={queue.error} pending={ready && !queue.value} />}
+    {!ready ? <Blank title="等待服务恢复后读取队列" /> : null}
+    {ready && status === 'paused' && !paused.length && <Blank title="没有已暂停的空间" />}
+    {status !== 'paused' && queue.value && rows.length === 0 ? <Blank title={spaces.length ? '暂无符合条件的文件详情' : '暂无符合条件的同步任务'} /> : null}
     <ul className="console-list">
       {rows.map(file => <li className="activity-queue-file" key={`${file.space}\0${file.direction}\0${file.device ?? ''}\0${file.path}`}>
         <div><strong className="activity-path" title={file.path}>{file.path}</strong>

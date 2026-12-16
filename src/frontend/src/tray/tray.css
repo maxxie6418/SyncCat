@@ -26,6 +26,7 @@ button:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
 .badge.tone-error { background: var(--red-soft); color: var(--red); }
 .tray-queue-tabs { display: flex; gap: 4px; padding: 6px 10px 4px; border-bottom: 1px solid var(--border); }
 .tray-queue-tabs button { padding: 4px 8px; border: 1px solid transparent; border-radius: var(--radius-sm); background: transparent; min-height: 26px; color: var(--text-secondary); }
+.tray-queue-tabs .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 .tray-queue-tabs button:hover { background: var(--bg-hover); }
 .tray-queue-tabs button[aria-pressed='true'] { background: var(--brand-soft); color: var(--brand); font-weight: 600; }
 .tray-queue-stage { position: relative; flex: 1; min-height: 0; }

@@ -33,7 +33,7 @@ export function Card({ title, action, children, tip }: { title: string, action?:
   return <section className="card"><div className="card-head"><div className="page-title-wrap"><h2>{title}</h2>{tip && <Tip text={tip} />}</div>{action}</div>{children}</section>;
 }
 
-export function Tip({ text }: { text: string }) {
+export function Tip({ text, children }: { text: ReactNode; children?: ReactNode }) {
   const id = useId();
   const [position, setPosition] = useState<{ left: number; top: number; above: boolean } | null>(null);
   function show(element: HTMLElement) {
@@ -62,9 +62,9 @@ export function Tip({ text }: { text: string }) {
   }, [visible]);
 
   return <>
-    <span className="tip-icon" aria-label="帮助" aria-describedby={visible ? id : undefined} tabIndex={0}
+    <span className={children ? undefined : 'tip-icon'} aria-label={children ? undefined : '帮助'} aria-describedby={visible ? id : undefined} tabIndex={0}
       onPointerEnter={event => show(event.currentTarget)} onPointerLeave={() => setPosition(null)}
-      onFocus={event => show(event.currentTarget)} onBlur={() => setPosition(null)}>?</span>
+      onFocus={event => show(event.currentTarget)} onBlur={() => setPosition(null)}>{children ?? '?'}</span>
     {position && createPortal(<span id={id} className="global-tooltip" role="tooltip" data-above={position.above}
       style={{ left: position.left, top: position.top }}>{text}</span>, document.body)}
   </>;

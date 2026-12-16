@@ -1,8 +1,8 @@
 import type { useTrafficHistory } from './EngineActivity';
-import { deviceEvidence, displayTime, engineStatus } from './model';
+import { deviceEvidence, displayTime, engineStatus, formatBytes } from './model';
 import type { Device } from './model';
 import type { Workspace } from './useWorkspace';
-import { Card, Icon } from './ui';
+import { Card, Icon, Tip } from './ui';
 
 export function peerName(device: Device) {
   return device.name || device.id.split('-')[0];
@@ -66,8 +66,14 @@ export function Topology({ ws, samples, title, selected, onSelect, openNetwork, 
           </div>
           <div className="topo-peers">
             {nodes.map(({ device, evidence, tone }) => {
+              const { speed, totals } = evidence;
+              const traffic = ws.connected && !ws.readError && totals;
+              const details = <>
+                <span className="mono">速率 {traffic && speed ? `↓ ${formatBytes(speed.incoming)}/s · ↑ ${formatBytes(speed.outgoing)}/s` : '未知'}</span>
+                <br /><span className="mono">当前连接累计 {traffic ? `↓ ${formatBytes(traffic.incoming)} · ↑ ${formatBytes(traffic.outgoing)}` : '未知'}</span>
+              </>;
               const contents = <>
-                <strong><i className={`indicator tone-${tone}`} /><span title={peerName(device)}>{peerName(device)}</span></strong>
+                <strong><i className={`indicator tone-${tone}`} />{preview ? <Tip text={details}>{peerName(device)}</Tip> : <span title={peerName(device)}>{peerName(device)}</span>}</strong>
                 <span>{evidence.sync.label} · 已选 {evidence.route}</span>
                 {evidence.presence && <span>{evidence.presence.label}</span>}
                 {evidence.links.length > 0 && <>

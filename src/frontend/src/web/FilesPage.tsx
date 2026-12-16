@@ -115,8 +115,33 @@ function FileFacts({ item, space, local }: { item: Entry; space: string; local: 
   </dl>;
 }
 
-function FilePreview({ item, space, refresh, revision, writable, local, copyPath, showRecovery }: {
-  item: Entry; space: string; refresh: () => void; revision: number; writable: boolean; local: boolean; copyPath: CopyPath; showRecovery?: ShowRecovery;
+// Validate first, then change only whitespace. Re-serializing parsed values
+// would round large integers, remove duplicate keys and reorder numeric keys.
+function formatJSONText(source: string) {
+  const maxBytes = 1 << 20; // Match the text editor's server-side limit.
+  if (source.length > maxBytes) return;
+  try { JSON.parse(source); } catch { return; }
+  const tokens = source.match(/"(?:[^"\\]|\\.)*"|[{}[\],:]|[^\s{}[\],:"]+/g) ?? [];
+  let result = '', depth = 0;
+  const indent = () => '\n' + '  '.repeat(depth);
+  for (const [index, token] of tokens.entries()) {
+    if (token === '{' || token === '[') {
+      result += token;
+      if (++depth > 128) return;
+      if (!['}', ']'].includes(tokens[index + 1])) result += indent();
+    } else if (token === '}' || token === ']') {
+      depth--;
+      if (!['{', '['].includes(tokens[index - 1])) result += indent();
+      result += token;
+    } else if (token === ',') result += ',' + indent();
+    else result += token === ':' ? ': ' : token;
+    if (result.length > maxBytes) return;
+  }
+  return new TextEncoder().encode(result).length <= maxBytes ? result : undefined;
+}
+
+function FilePreview({ item, space, refresh, revision, writable, local, localRoot, copyPath, showRecovery }: {
+  item: Entry; space: string; refresh: () => void; revision: number; writable: boolean; local: boolean; localRoot?: string; copyPath: CopyPath; showRecovery?: ShowRecovery;
 }) {
   const { files, put, drop, revoke, protected: guarded } = useDrafts();
   const draft = writable ? files.find(file => file.space === space && file.path === item.path) : undefined;
@@ -129,6 +154,7 @@ function FilePreview({ item, space, refresh, revision, writable, local, copyPath
   useEffect(() => () => { if (draft && !draft.dirty) drop(draft); }, [draft, drop]);
   const [confirm, setConfirm] = useState(false);
   const [version, setVersion] = useState(0);
+  const [formatError, setFormatError] = useState(false);
   const [formatJSON, setFormatJSON] = useState(true);
   const [renderMarkdown, setRenderMarkdown] = useState(true);
   const view = consoleURL('file', { space, path: item.path, view: 'preview', version: version + revision });
@@ -152,8 +178,7 @@ function FilePreview({ item, space, refresh, revision, writable, local, copyPath
   const markdown = item.name.toLowerCase().endsWith('.md');
   const json = useMemo(() => {
     if (!item.name.toLowerCase().endsWith('.json') || source === undefined) return undefined;
-    try { return JSON.stringify(JSON.parse(source), null, 2); }
-    catch { return undefined; }
+    return formatJSONText(source);
   }, [item.name, source]);
   const image = local ? text?.image && `data:${text.mime};base64,${text.image}` : view;
   const link = consoleURL('file', { space, path: item.path });
@@ -184,7 +209,9 @@ function FilePreview({ item, space, refresh, revision, writable, local, copyPath
     refresh();
   }
   return <Card title={item.name} action={<div className="console-row">
-    <button type="button" className="btn" onClick={() => void copyPath(item.path, '相对路径')}>复制路径</button>
+    <button type="button" className="btn" onClick={() => void copyPath(item.path, '相对路径')}>复制相对路径</button>
+    {local && localRoot && <button type="button" className="btn" onClick={() =>
+      void copyPath(localRoot.replace(/[\\/]+$/, '') + '\\' + item.path.replaceAll('/', '\\'), '完整路径')}>复制完整路径</button>}
     {local ? <>
       <FileSystemAction label="系统打开" run={() => desktop.openLocation(space, item.path, false)} />
       <FileExport space={space} path={item.path} />
@@ -206,14 +233,21 @@ function FilePreview({ item, space, refresh, revision, writable, local, copyPath
       {draft === undefined && source !== undefined && (renderMarkdown && markdown ? <MarkdownPreview source={source} />
         : <pre className="file-preview-text">{formatJSON && json !== undefined ? json : source}</pre>)}
       {draft && <textarea aria-label="文件内容" className="file-editor" value={draft.text} readOnly={!guarded || !text || !!conflict}
-        onChange={event => put({ ...draft, text: event.target.value, dirty: event.target.value !== source })} />}
+        onChange={event => { setFormatError(false); put({ ...draft, text: event.target.value, dirty: event.target.value !== source }); }} />}
       {conflict && <p role="alert" className="app-modal-problem">文件已变化。请先复制草稿，取消编辑后核对最新版本。</p>}
       {text?.updating && <small role="status">更新可能自动退出应用，请在更新结束后刷新目录再编辑。</small>}
       {writable && (draft || (text?.tag && !text.updating)) && <div className="console-actions">
         {!draft ? <button className="btn" onClick={() => {
           if (text?.tag) put({ space, path: item.path, tag: text.tag, text: text.text, dirty: false });
         }}>编辑文本</button> : <>
-          <button className="btn" onClick={() => drop(draft)}>取消编辑</button>
+          {item.name.toLowerCase().endsWith('.json') && <button type="button" className="btn" disabled={!guarded || !text || !!conflict}
+            onClick={() => {
+              const formatted = formatJSONText(draft.text);
+              setFormatError(formatted === undefined);
+              if (formatted !== undefined) put({ ...draft, text: formatted, dirty: formatted !== source });
+            }}>格式化 JSON</button>}
+          {formatError && <small role="alert">请检查 JSON 语法、嵌套深度或长度，草稿已保留。</small>}
+          <button className="btn" onClick={() => { setFormatError(false); drop(draft); }}>取消编辑</button>
           <button className="btn primary" disabled={!canSave} onClick={() => setConfirm(true)}>保存修改</button>
           {draft.dirty && <small role="status">草稿仅保留在当前会话</small>}
         </>}
@@ -226,8 +260,8 @@ function FilePreview({ item, space, refresh, revision, writable, local, copyPath
   </Card>;
 }
 
-export function Directory({ space, writable, local = false, initialPath, copyPath, showRecovery }: {
-  space: string; writable: boolean; local?: boolean; initialPath?: string; copyPath: CopyPath; showRecovery?: ShowRecovery;
+export function Directory({ space, writable, local = false, localRoot, initialPath, copyPath, showRecovery }: {
+  space: string; writable: boolean; local?: boolean; localRoot?: string; initialPath?: string; copyPath: CopyPath; showRecovery?: ShowRecovery;
 }) {
   const { files, drop, revoke } = useDrafts();
   const drafts = writable ? files.filter(file => file.space === space && file.dirty) : [];
@@ -323,7 +357,7 @@ export function Directory({ space, writable, local = false, initialPath, copyPat
         <button className="btn" disabled={!listing.value?.next} onClick={() => setOffset(listing.value?.next ?? 0)}>下一页</button>
       </div> : null}
     </Card>
-    {selected ? <FilePreview key={selected.path} item={selected} space={space} revision={revision} writable={writable} refresh={() => { listing.refresh(); located.refresh(); }} local={local} copyPath={copyPath} showRecovery={showRecovery} />
+    {selected ? <FilePreview key={selected.path} item={selected} space={space} revision={revision} writable={writable} refresh={() => { listing.refresh(); located.refresh(); }} local={local} localRoot={localRoot} copyPath={copyPath} showRecovery={showRecovery} />
       : <Card title="文件预览">{target ? <ResultNotice error={located.error} pending={!located.value} /> : <Blank title="选择文件查看详情" />}
         {missing && <>
           <p>无法核对原文件。请复制草稿，或刷新目录后重试。</p>

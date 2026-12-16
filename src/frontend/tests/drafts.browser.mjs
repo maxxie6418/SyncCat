@@ -25,7 +25,7 @@ async function fixture(dist, api) {
     const url = new URL(route.request().url());
     if (url.origin !== origin) return route.abort();
     if (url.pathname.startsWith('/api/')) return api(route, url);
-    if (/^\/(web\.html|index\.html|assets\/[\w.-]+)$/.test(url.pathname)) {
+    if (/^\/(web\.html|index\.html|tray\.html|assets\/[\w.-]+)$/.test(url.pathname)) {
       return route.fulfill({ path: join(dist, url.pathname) });
     }
     return route.abort();
@@ -40,6 +40,82 @@ async function fixture(dist, api) {
     await editor.fill(text);
   }
   return { page, button, browse, select, editor, edit };
+}
+
+async function dailyActions() {
+  const json = { ...entry, name: 'test.json', path: 'test.json' };
+  const conflict = { id: 12, at: Date.now(), space: 'A', path: 'same.txt', action: 'conflict-detected' };
+  const state = { ...snapshot, activityAvailable: true, spaces: snapshot.spaces.map(item => ({ ...item, paused: item.id === 'B' })) };
+  let writes = 0;
+  const { page, button, editor } = await fixture(webDir, (route, url) => {
+    const path = url.pathname;
+    if (path.startsWith('/api/auth/')) return route.fulfill({ json: { signedIn: true } });
+    if (path.endsWith('/workspace')) return route.fulfill({ json: state });
+    if (path.endsWith('/activity/conflicts')) return route.fulfill({ json: { items: [conflict] } });
+    if (path.endsWith('/activity')) return route.fulfill({ json: { items: [conflict, { ...conflict, id: 10, at: conflict.at - 60000 }] } });
+    if (path.endsWith('/activity/queue')) return route.fulfill({ json: { partial: true, items: [
+      { space: 'A', path: 'waiting', state: 'sync-waiting', direction: 'receive' },
+      { space: 'A', path: 'active', state: 'syncing', direction: 'receive' },
+    ] } });
+    if (path.endsWith('/files/access')) return route.fulfill({ json: { mode: 'write' } });
+    if (path.endsWith('/files')) return route.fulfill({ json: { items: [json] } });
+    if (path.endsWith('/file')) {
+      if (route.request().method() === 'PUT') writes++;
+      if (url.searchParams.get('view') === 'info') return route.fulfill({ json });
+      return route.fulfill({ body: '{}', headers: { ETag: '"v1"', 'Content-Type': 'text/plain' } });
+    }
+    return route.fulfill({ json: { items: [], records: [], total: 0 } });
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(origin + '/web.html');
+  await button('快速检索').waitFor();
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    const header = page.locator('.overview .page-header');
+    assert(await header.evaluate(node => node.scrollWidth <= node.clientWidth));
+  }
+  await button('快速检索').click();
+  await page.locator('.search-results').getByText('活动日志', { exact: true }).click();
+  await page.getByText('未匹配当前冲突').waitFor();
+  assert.equal(await button('查看恢复管理').count(), 1);
+  await page.getByRole('tab', { name: '当前队列' }).click();
+  const filter = page.getByLabel('按队列状态筛选');
+  await filter.selectOption('syncing');
+  await page.getByText('文件 1 / 2 项 · 部分队列未读取').waitFor();
+  await filter.selectOption('paused');
+  await page.getByText('已暂停 1 个空间').waitFor();
+  assert.equal(await page.locator('.activity-queue-file').count(), 0);
+  assert.equal(await page.locator('.transfer-queue li').count(), 1);
+  await page.setViewportSize({ width: 1200, height: 900 });
+  await button('内容浏览').click();
+  await page.locator('.console-list-button').filter({ hasText: json.name }).first().click();
+  await button('编辑文本').click();
+  assert.equal(await button('复制完整路径').count(), 0);
+  await editor.fill('{"n":9007199254740993,"n":[{},true,"a, b"]}');
+  await button('格式化 JSON').click();
+  assert.equal(await editor.inputValue(), '{\n  "n": 9007199254740993,\n  "n": [\n    {},\n    true,\n    "a, b"\n  ]\n}');
+  await editor.fill('{"bad":}');
+  await button('格式化 JSON').click();
+  await page.getByText(/草稿已保留/).waitFor();
+  assert.equal(await editor.inputValue(), '{"bad":}');
+  assert.equal(writes, 0);
+  await page.close();
+}
+
+async function trayReturn() {
+  const { page, button } = await fixture(desktopDir, route => route.abort());
+  await page.setViewportSize({ width: 310, height: 460 });
+  await page.addInitScript(state => {
+    window.__TAURI_INTERNALS__ = { invoke: async command => command === 'tray_state' ? state : null };
+  }, { ...snapshot, queue: Array.from({ length: 12 }, (_, i) => ({ space: 'A', path: i + '.txt', state: 'syncing' })), recent: [] });
+  await page.goto(origin + '/tray.html');
+  await button('当前队列 · 12').waitFor();
+  const list = page.locator('.tray-queue');
+  await list.evaluate(node => { node.scrollTop = 105; });
+  await button('关于 SyncCat').click();
+  await button('返回托盘菜单').click();
+  assert.equal(await list.evaluate(node => node.scrollTop), 105);
+  await page.close();
 }
 
 async function web() {
@@ -312,10 +388,16 @@ async function network() {
   await alpha.getByText('Tailnet 有回应').waitFor();
   await poll();
   await page.locator('.topo-node').getByText('活跃 Tailnet · DERP', { exact: false }).waitFor();
+  await page.locator('.topo-node strong').getByText('Beta').hover();
+  await page.getByRole('tooltip').getByText(/当前连接累计 ↓/).waitFor();
   await button('设备管理').click();
   await button('已配对设备').click();
   const beta = page.locator('.peer-rows li').filter({ hasText: 'Beta' });
   await beta.getByText('活跃 Tailnet · DERP', { exact: false }).waitFor();
+  await beta.getByRole('button', { name: 'Beta', exact: true }).click();
+  const details = page.getByRole('dialog', { name: 'Beta' });
+  await details.getByText(/↓ .*\/s · ↑ .*\/s/).waitFor();
+  await details.getByRole('button', { name: '关闭', exact: true }).last().click();
   await beta.getByRole('button', { name: '管理策略' }).click();
   const policy = page.locator('#device-policy-panel');
   await policy.getByText('TCP 直连 / Tailnet · DERP', { exact: false }).waitFor();
@@ -682,6 +764,8 @@ async function desktop() {
   const { page, button, browse, editor, edit, select } = await fixture(desktopDir, route => route.abort());
   await page.addInitScript(({ snapshot, entry }) => {
     window.isTauri = true;
+    snapshot.spaces[0].path = 'C:\\Sync\\';
+    Object.defineProperty(navigator, 'clipboard', { value: { async writeText(text) { window.copied = text; } } });
     window.destroyed = false;
     window.cancelled = 0;
     const events = new Map();
@@ -730,6 +814,10 @@ async function desktop() {
   await browse();
   await page.evaluate(() => { window.updating = true; });
   await select();
+  await button('复制完整路径').click();
+  assert.equal(await page.evaluate(() => window.copied), 'C:\\Sync\\sample.txt');
+  await button('复制相对路径').click();
+  assert.equal(await page.evaluate(() => window.copied), 'sample.txt');
   await page.getByText('更新可能自动退出应用', { exact: false }).waitFor();
   assert.equal(await button('编辑文本').count(), 0);
   await page.evaluate(() => { window.updating = false; });
@@ -772,6 +860,8 @@ async function desktop() {
 }
 
 try {
+  await dailyActions();
+  await trayReturn();
   await web();
   await recovery();
   await network();

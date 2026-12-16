@@ -21,6 +21,9 @@ export function Sidebar({ ws, page, navigate }: { ws: Workspace, page: Page, nav
   const panel = useRef<HTMLElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
   const info = [
+    { label: '引擎状态', value: status.label },
+    { label: '传输状态', value: ready && !ws.readError && ws.connected
+      ? snapshot.transferPaused ? '全局暂停' : `${snapshot.spaces.filter(item => item.paused).length} 个空间暂停` : '未知' },
     { label: 'Device ID', value: snapshot?.deviceId },
     { label: 'SyncCat 版本', value: snapshot?.appVersion },
     { label: '锁定引擎版本', value: snapshot?.expectedEngineVersion },

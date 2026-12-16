@@ -176,7 +176,7 @@ export function App({ web = false, toolbar, initialInvite }: { web?: boolean; to
   }
 
   const views = {
-    overview: <Overview ws={data} open={showSpaces} createSpace={startSpace}
+    overview: <Overview search={() => setSearching(true)} ws={data} open={showSpaces} createSpace={startSpace}
       showNetwork={() => { setDestination({ topology: true }); setPage('network'); }}
       showPairing={() => showDevices({ pairing: true })} samples={samples}
       guide={showGuide ? <FirstRunGuide ws={data} create={startSpace} pair={() => showDevices({ pairing: true })}

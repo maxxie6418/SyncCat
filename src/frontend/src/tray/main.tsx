@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { invoke } from '@tauri-apps/api/core';
 import logo from '../assets/synccat-logo.svg';
@@ -78,6 +78,8 @@ function TrayMenu() {
   const working = useRef(false);
   const reading = useRef(false);
   const generation = useRef(0);
+  const list = useRef<HTMLOListElement>(null);
+  const offsets = useRef({ queue: 0, recent: 0 });
   const panel = useRef<HTMLElement>(null);
   const cancelButton = useRef<HTMLButtonElement>(null);
   const restartButton = useRef<HTMLButtonElement>(null);
@@ -99,6 +101,11 @@ function TrayMenu() {
   const current = [...tasks.filter(task => task.state !== 'sync-waiting'), ...tasks.filter(task => task.state === 'sync-waiting')];
   const recent = ready ? snapshot.recent?.filter(item => byId.has(item.space)) ?? [] : [];
   const tab = selectedTab ?? (current.length || otherSpaces.length || !recent.length ? 'queue' : 'recent');
+  useLayoutEffect(() => {
+    const node = list.current;
+    if (!node) return;
+    node.scrollTop = offsets.current[tab];
+  }, [about, tab]);
 
   const refresh = useCallback(async () => {
     const version = generation.current;
@@ -152,6 +159,7 @@ function TrayMenu() {
   }
 
   function showAbout() {
+    if (list.current) offsets.current[tab] = list.current.scrollTop;
     setAbout(!about);
     setConfirmRestart(false);
     if (!about) void desktop.tailnetStatus().then(setTailnet, () => setTailnet(null));
@@ -169,7 +177,7 @@ function TrayMenu() {
         onClick={() => void run('正在打开', () => trayAction({ action: 'open', space: space.id }))}>
         <Icon name={path ? 'file' : space.paused ? 'pause' : 'refresh'} />
         <span><strong>{path ? path.split(/[\\/]/).at(-1) : space.label}</strong>
-          <small>{path ? space.label : '同步空间'}</small></span>
+          <small>{path ? (at ? space.label : '接收 · ' + space.label) : '同步空间'}</small></span>
         <span className="tray-task-status"><Badge status={status} />
           {at ? <small><time dateTime={at}>{completionTime.format(new Date(at))}</time></small> : null}</span>
       </button>
@@ -211,12 +219,12 @@ function TrayMenu() {
       <div><dt>组网方式</dt><dd>{tailnet?.state === 'connected' ? '原生 / Tailnet' : tailnet ? '原生同步' : '—'}</dd></div>
       <div><dt>当前设备</dt><dd>{snapshot?.deviceName || '—'}</dd></div>
     </dl></div> : <>
-      <div className="tray-queue-tabs" role="group" aria-label="同步任务">
-        <button type="button" aria-pressed={tab === 'queue'} onClick={() => setSelectedTab('queue')}>当前队列</button>
-        <button type="button" aria-pressed={tab === 'recent'} onClick={() => setSelectedTab('recent')}>最近完成</button>
+      <div className="tray-queue-tabs" title="数字为本页显示项数" role="group" aria-label="同步任务">
+        <button type="button" aria-pressed={tab === 'queue'} onClick={() => setSelectedTab('queue')}>当前队列{ready && <span className="mono"> · {current.length + otherSpaces.length}</span>}</button>
+        <button type="button" aria-pressed={tab === 'recent'} onClick={() => setSelectedTab('recent')}>最近完成{ready && snapshot.recent && <span className="mono"> · {recent.length}</span>}</button>
       </div>
       <section className={`tray-queue-stage${trend && !confirmRestart ? ' has-trend' : ''}`}>
-        <ol key={tab} className="tray-queue" aria-label={tab === 'queue' ? '当前队列' : '最近完成'}>
+        <ol ref={list} onScroll={event => { offsets.current[tab] = event.currentTarget.scrollTop; }} key={tab} className="tray-queue" aria-label={tab === 'queue' ? '当前队列' : '最近完成'}>
           {!ready ? <li className="tray-empty">等待读取任务状态</li> : tab === 'queue' ? <>
             {current.map(task => {
               const space = byId.get(task.space);
