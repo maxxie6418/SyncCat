@@ -17,6 +17,7 @@ import { BrowserView } from './BrowserView';
 import { FileDrafts } from './FileDrafts';
 import { SettingsView } from './SettingsView';
 import type { Theme } from './SettingsView';
+import { useConflicts } from './useConflicts';
 import { useWorkspace } from './useWorkspace';
 import { desktop } from './runtime';
 import { JoinLinkInvite } from './LinkInvites';
@@ -55,6 +56,7 @@ export function App({ web = false, toolbar, initialInvite }: { web?: boolean; to
     return 'system';
   });
   const data = useWorkspace(web);
+  const conflictNotices = useConflicts(data, '', web || page === 'overview');
   const { snapshot, pending, desktopConnected } = data;
   const samples = useTrafficHistory(snapshot);
 
@@ -176,7 +178,7 @@ export function App({ web = false, toolbar, initialInvite }: { web?: boolean; to
   }
 
   const views = {
-    overview: <Overview search={() => setSearching(true)} ws={data} open={showSpaces} createSpace={startSpace}
+    overview: <Overview conflictNotices={conflictNotices} search={() => setSearching(true)} ws={data} open={showSpaces} createSpace={startSpace}
       showNetwork={() => { setDestination({ topology: true }); setPage('network'); }}
       showPairing={() => showDevices({ pairing: true })} samples={samples}
       guide={showGuide ? <FirstRunGuide ws={data} create={startSpace} pair={() => showDevices({ pairing: true })}
@@ -200,7 +202,7 @@ export function App({ web = false, toolbar, initialInvite }: { web?: boolean; to
       ws={data} queue={destination.queue} initialSpace={destination.activitySpace} initialPath={destination.activityPath} initialAction={destination.activityAction} openSpace={showSpaces}
       recover={showRecovery}
       openFile={(id, file) => { setSelected(id); setDestination({ file }); setPage('browser'); }} />,
-    recovery: <RecoveryPage ws={data} target={selected} initialView={destination.recoveryView} initialPath={destination.recoveryPath} />,
+    recovery: <RecoveryPage refreshConflicts={conflictNotices.refresh} ws={data} target={selected} initialView={destination.recoveryView} initialPath={destination.recoveryPath} />,
     backup: <BackupPage ws={data} />,
     extensions: <ExtensionsPage ws={data} navigate={navigate} />,
     settings: <SettingsView ws={data} theme={theme} setTheme={setTheme} openDiagnostics={() => navigate('diagnostics')}
@@ -213,7 +215,7 @@ export function App({ web = false, toolbar, initialInvite }: { web?: boolean; to
       openActivity={(activitySpace, activityPath) => { setDestination({ activitySpace, activityPath }); setPage('activity'); }} /> : null}
     <WindowChrome desktop={desktopConnected} web={web} appVersion={snapshot?.appVersion} engineVersion={snapshot?.expectedEngineVersion} reportError={data.reportError} toolbar={toolbar} />
     <div className="app-body">
-      <Sidebar ws={data} page={page} navigate={navigate} />
+      <Sidebar conflicts={conflictNotices.value} ws={data} page={page} navigate={navigate} />
       <FileDrafts web={web} snapshot={snapshot} reportError={data.reportError}>
         <main key={page} className={page === 'spaces' ? 'main-content is-flush' : 'main-content'}>
           {views[page]}

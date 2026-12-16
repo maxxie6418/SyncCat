@@ -60,6 +60,7 @@ func (a *webAdmin) consoleHandler(c *Console) http.Handler {
 	mux.HandleFunc("GET /api/console/activity/signins", c.signinList)
 	mux.HandleFunc("GET /api/console/backups", c.backupsList)
 	mux.HandleFunc("POST /api/console/backups", a.requireVerification(c.backupsSave))
+	mux.HandleFunc("POST /api/console/backups/preflight", a.requireVerification(c.backupsPreflight))
 	mux.HandleFunc("POST /api/console/backups/action", a.requireVerification(c.backupsAction))
 	mux.HandleFunc("GET /api/console/backups/snapshots", c.backupsSnapshots)
 	mux.HandleFunc("GET /api/console/settings/limits", c.limits)

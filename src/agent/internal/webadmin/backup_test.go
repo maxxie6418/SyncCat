@@ -15,6 +15,30 @@ import (
 	"time"
 )
 
+func TestBackupPreflightRequest(t *testing.T) {
+	b := &Backups{volume: t.TempDir(), secrets: t.TempDir(), restic: "unused"}
+	if err := os.WriteFile(filepath.Join(b.secrets, "main.json"), []byte(`{"password":"`+randomName()+`"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	c := &Console{Backups: b}
+	for body, code := range map[string]int{
+		`{"backend":"local","target":"shared","credential":"main"}`:                                200,
+		`{"backend":"local","target":"../outside","credential":"main","id":"old","enabled":false}`: 400,
+		`{"backend":"local","target":"shared","credential":"missing"}`:                             400,
+	} {
+		r := httptest.NewRequest("POST", "/api/console/backups/preflight", strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		c.backupsPreflight(w, r)
+		if w.Code != code || code == 200 && !strings.Contains(w.Body.String(), `"status":"new"`) {
+			t.Fatalf("preflight %d %s", w.Code, w.Body.String())
+		}
+	}
+	if entries, err := os.ReadDir(b.volume); err != nil || len(entries) != 0 || len(b.tasks) != 0 {
+		t.Fatal("preflight wrote to backup volume or plans")
+	}
+}
+
 func TestBackupLegacyConfig(t *testing.T) {
 	c := &Console{State: t.TempDir()}
 	config := filepath.Join(c.State, "web-backups.json")
@@ -186,7 +210,13 @@ func TestBackupLocalRetentionAndRestore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	repo, env, err := b.setting(ctx, a)
+	if result, err := b.preflight(ctx, a); err != nil || result != "new" {
+		t.Fatalf("new preflight %q: %v", result, err)
+	}
+	if _, err := os.Stat(filepath.Join(b.volume, a.Target)); !os.IsNotExist(err) {
+		t.Fatal("probe created repository")
+	}
+	repo, env, err := b.repository(ctx, a, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -262,7 +292,28 @@ func TestBackupLocalRetentionAndRestore(t *testing.T) {
 	if snapshots(a, 1)[0].ID != idA {
 		t.Fatal("B replaced A's last snapshot")
 	}
-	idB := snapshots(bPlan, 1)[0].ID
+	itemB := snapshots(bPlan, 1)[0]
+	idB := itemB.ID
+	if itemB.Summary == nil || itemB.Summary.Bytes == nil || *itemB.Summary.Bytes != uint64(len("source B updated")) {
+		t.Fatal("missing snapshot size")
+	}
+	if result, err := b.preflight(ctx, a); err != nil || result != "readable" {
+		t.Fatalf("existing preflight %q: %v", result, err)
+	}
+	if err := b.verifySnapshot(ctx, repo, env, bPlan, idA); err == nil {
+		t.Fatal("verified another plan")
+	}
+	b.ctx = ctx
+	if err := b.start(bPlan.ID, "verify-snapshot", idB); err != nil {
+		t.Fatal(err)
+	}
+	b.wg.Wait()
+	if got := b.verified[bPlan.ID]; got.ID != idB || got.Status != "success" || b.tasks[b.index(bPlan.ID)].LastSuccess != 0 {
+		t.Fatalf("unexpected verification %+v", got)
+	}
+	if entries, err := os.ReadDir(b.volume); err != nil || len(entries) != 1 {
+		t.Fatal("snapshot check left files")
+	}
 	if _, err := b.restore(ctx, repo, env, bPlan, idA); !errors.Is(err, errBackup) {
 		t.Fatal("restored a snapshot from another plan")
 	}

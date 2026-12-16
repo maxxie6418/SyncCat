@@ -1,18 +1,20 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
+import { formatBytes } from '../model';
 import { Modal } from '../Modal';
 import { Badge, Blank, Card } from '../ui';
 import type { Workspace } from '../useWorkspace';
-import { api } from './requests';
+import { api, downloadFile } from './requests';
 import { consoleURL, errorMessage, ResultNotice, useAdministratorVerification, useConsoleQuery, VerifyDialog } from './consoleState';
 
 type Outcome = { at: number; status: 'success' | 'failed' };
 type Task = { id: string; name: string; space: string; backend: 'local' | 's3' | 'webdav'; target: string; credential: string;
   everyHours: number; keep: number; enabled: boolean; lastRun?: number; lastAttempt?: number; lastStatus?: Outcome['status']; lastRestored?: string;
   lastSuccess?: number; lastCheck?: Outcome; lastRestore?: Outcome };
-type Snapshot = { id: string; time: string };
-type BackupState = { tasks: Task[]; running: string; restic: boolean; webdav: boolean; saveFailed?: boolean };
-type Action = { task: Task; kind: 'run' | 'check' | 'restore'; snapshot?: Snapshot };
+type Snapshot = { id: string; time: string; summary?: { total_bytes_processed?: number } };
+type Verification = Outcome & { id: string };
+type BackupState = { verified?: Record<string, Verification>; tasks: Task[]; running: string; restic: boolean; webdav: boolean; saveFailed?: boolean };
+type Action = { task: Task; kind: 'run' | 'check' | 'restore' | 'verify-snapshot'; snapshot?: Snapshot };
 function samePlan(a: Task, b?: Task) {
   return !!b && a.id === b.id && a.space === b.space && a.name === b.name && a.backend === b.backend
     && a.target === b.target && a.credential === b.credential && a.everyHours === b.everyHours
@@ -55,16 +57,32 @@ function TaskEditor({ ws, task, webdav, close, saved }: { ws: Workspace; task?: 
   const spaces = ws.snapshot?.spaces ?? [];
   const [backend, setBackend] = useState<Task['backend']>(task?.backend ?? 'local');
   const [busy, setBusy] = useState(false);
+  const [probe, setProbe] = useState('');
+  const change = useRef(0);
+  function invalidateProbe() { change.current++; setProbe(''); setError(''); }
   const [error, setError] = useState('');
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy) return;
     const values = new FormData(event.currentTarget);
+    const testing = (event.nativeEvent as SubmitEvent).submitter?.getAttribute('value') === 'preflight';
+    const revision = change.current;
+    setProbe('');
     setError('');
     setBusy(true);
     try {
       if (!await verifyAdministrator(values.get('password'))) return;
+      if (change.current !== revision) return;
+      if (testing) {
+        const result = await api<{ status: string }>(consoleURL('backups/preflight'), {
+          backend, target: values.get('target'), credential: values.get('credential'),
+        });
+        if (revision === change.current) setProbe(result.status === 'readable' ? '仓库配置可读取，未测试写入。'
+          : '目标尚未初始化，未测试写入。');
+        return;
+      }
       if (task && !await checkPlan(task, 'edit')) return;
+      if (revision !== change.current) return;
       await api<Task>(consoleURL('backups'), {
         id: task?.id ?? '', name: values.get('name'), space: task?.space ?? values.get('space'), backend: task?.backend ?? backend,
         target: task?.target ?? values.get('target'), credential: task?.credential ?? values.get('credential'), everyHours: Number(values.get('everyHours')),
@@ -79,9 +97,10 @@ function TaskEditor({ ws, task, webdav, close, saved }: { ws: Workspace; task?: 
   return <Modal title={task ? '编辑备份计划' : '新建备份计划'} busy={busy} size="medium" onCancel={close} onSubmit={event => void submit(event)} actions={<>
     <button type="button" className="btn" onClick={close} disabled={busy}>取消</button>
     <button type="submit" className="btn primary" disabled={busy || (!task && !spaces.length)}>保存计划</button>
+    <button className="btn" type="submit" value="preflight" formNoValidate disabled={busy}>预检备份目标</button>
   </>}>
     {task && <p className="muted">如需更换来源空间、备份目标或部署凭据名，请新建计划。旧计划仍可用于恢复快照。</p>}
-    <div className="console-form-grid">
+    <div className="console-form-grid" onChange={invalidateProbe}>
       <label className="app-modal-field">任务名称<input name="name" required autoFocus defaultValue={task?.name} /></label>
       <label className="app-modal-field">来源空间<select name="space" defaultValue={task?.space} required disabled={!!task}>
         {task && !spaces.some(space => space.id === task.space) && <option value={task.space}>{task.space}</option>}
@@ -96,12 +115,14 @@ function TaskEditor({ ws, task, webdav, close, saved }: { ws: Workspace; task?: 
       <label className="app-modal-field">保留快照数量<input name="keep" type="number" required min="1" max="365" defaultValue={task?.keep ?? 10} /></label>
       <label className="app-modal-field">管理员密码<input name="password" type="password" required autoComplete="current-password" /></label>
     </div>
-    <label><input name="enabled" type="checkbox" defaultChecked={task?.enabled ?? true} /> 启用定时备份</label>
+    {probe && <small role="status">{probe}</small>}
+    <label><input onChange={invalidateProbe} name="enabled" type="checkbox" defaultChecked={task?.enabled ?? true} /> 启用定时备份</label>
     <ResultNotice error={error} />
   </Modal>;
 }
 
-function TaskDetails({ task, busy, run }: { task: Task; busy: boolean; run: (snapshot: Snapshot) => void }) {
+function TaskDetails({ task, busy, run, verified }: { task: Task; busy: boolean; verified?: Verification;
+  run: (snapshot: Snapshot, kind: 'restore' | 'verify-snapshot') => void }) {
   const snapshots = useConsoleQuery<Snapshot[]>(consoleURL('backups/snapshots', { id: task.id }), busy ? undefined : 15000);
   const [query, setQuery] = useState('');
   const ordered = [...(snapshots.value ?? [])].sort((a, b) => Date.parse(b.time) - Date.parse(a.time));
@@ -115,13 +136,17 @@ function TaskDetails({ task, busy, run }: { task: Task; busy: boolean; run: (sna
     {snapshots.value && !rows.length && <Blank title={ordered.length ? '没有匹配的快照' : '此计划暂无快照'} />}
     <ul className="console-list">{rows.map(snapshot => <li key={snapshot.id} className="console-row">
       <strong className="mono" title={snapshot.id}>{snapshot.id.slice(0, 12)}</strong><time className="mono">{new Date(snapshot.time).toLocaleString('zh-CN')}</time>
-      <button className="btn" disabled={busy} onClick={() => run(snapshot)}>恢复到隔离目录</button>
+      <span className="mono" title="快照包含的文件总量，不代表去重后占用">{snapshot.summary?.total_bytes_processed == null
+        ? '大小未知' : formatBytes(snapshot.summary.total_bytes_processed)}</span>
+      <button className="btn" disabled={busy} onClick={() => run(snapshot, 'verify-snapshot')}>校验快照</button>
+      <button className="btn" disabled={busy} onClick={() => run(snapshot, 'restore')}>恢复到隔离目录</button>
+      {verified?.id === snapshot.id && <small role="status">本次服务最近校验{resultLabel(verified)}</small>}
     </li>)}</ul>
     {task.lastRestored && <p className="muted">上次成功恢复目录 <code>{task.lastRestored}</code></p>}
   </Card>;
 }
 
-const actionTitles: Record<string, string> = { run: '立即备份', check: '验证仓库', restore: '恢复快照' };
+const actionTitles: Record<string, string> = { run: '立即备份', check: '验证仓库', restore: '恢复快照', 'verify-snapshot': '校验快照' };
 
 function BackupConfirmation({ action, close, refresh }: { action: Action; close: () => void; refresh: () => void }) {
   const checkPlan = usePlanCheck();
@@ -134,10 +159,28 @@ function BackupConfirmation({ action, close, refresh }: { action: Action; close:
     <p className="archive-target">{task.name} · {backendLabels[task.backend]} · {task.space}</p>
     {snapshot && <>
       <p className="mono archive-target">{timeLabel(Date.parse(snapshot.time))} · {snapshot.id}</p>
-      <p>恢复到独立备份卷并校验内容，原空间文件保持不变。</p>
+      {kind === 'restore' ? <p>恢复到独立备份卷并校验内容，原空间文件保持不变。</p>
+        : <p>完整读取快照，不写入恢复目录。远程仓库会产生下载流量。仅保留本次服务运行中此计划的最近一次校验结果。</p>}
     </>}
     {kind === 'run' && <p>备份成功后按计划保留 {task.keep} 份快照。</p>}
   </VerifyDialog>;
+}
+
+function exportSettings(ws: Workspace, state: BackupState) {
+  const snapshot = ws.currentObservation ? ws.snapshot : null;
+  const capturedAt = new Date();
+  // Explicit allowlist: never copy workspace objects, task names, IDs, paths or credentials.
+  const report = {
+    capturedAt: capturedAt.toISOString(), nodeObservedAt: snapshot?.observedAt ?? null,
+    scope: '当前服务节点 · 脱敏配置摘要，不含身份与恢复凭据',
+    application: snapshot?.appVersion ?? null, engine: snapshot?.engineVersion ?? null,
+    spaces: snapshot?.engineState === 'ready' ? snapshot.spaces.map(({ type, paused, fsWatcherEnabled, rescanIntervalS }) =>
+      ({ type, paused, fsWatcherEnabled, rescanIntervalS })) : null,
+    tools: { restic: state.restic, webdav: state.webdav },
+    plans: state.tasks.map(({ backend, everyHours, keep, enabled }) => ({ backend, everyHours, keep, enabled })),
+  };
+  downloadFile(new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' }),
+    'SyncCat-settings-' + capturedAt.toISOString().replace(/[:.]/g, '-') + '.json');
 }
 
 export function BackupPage({ ws }: { ws: Workspace }) {
@@ -152,7 +195,8 @@ export function BackupPage({ ws }: { ws: Workspace }) {
     <header className="page-header"><h1>容灾与备份</h1><button className="btn primary" disabled={!canCreate} onClick={() => setEditing('new')}>新建备份计划</button></header>
     <ResultNotice error={error} pending={!value} />
     {value?.saveFailed && <p role="alert" className="app-modal-problem">备份状态写入失败，重启后可能丢失最近记录。请检查服务节点存储。</p>}
-    <Card title="独立冷备计划">
+    <Card title="独立冷备计划" action={<button className="btn" disabled={!value}
+      title="导出当前节点的版本、空间策略和计划摘要。离线字段为 null，不含凭据与路径。" onClick={() => value && exportSettings(ws, value)}>导出脱敏配置</button>}>
       <div className="console-row">执行节点 · {ws.snapshot?.deviceName || ws.snapshot?.deviceId || '未知'}
         {value && <span className="mono">{value.tasks.filter(item => item.enabled).length} / {value.tasks.length} 个计划启用</span>}
       </div>
@@ -183,7 +227,7 @@ export function BackupPage({ ws }: { ws: Workspace }) {
         </div>}
       </li>)}</ul>
     </Card>
-    {task && value && available(value, task) && <TaskDetails key={task.id} task={task} busy={!!value?.running} run={snapshot => setAction({ task, kind: 'restore', snapshot })} />}
+    {task && value && available(value, task) && <TaskDetails key={task.id} task={task} busy={!!value?.running} verified={value.verified?.[task.id]} run={(snapshot, kind) => setAction({ task, kind, snapshot })} />}
     {editing && <TaskEditor ws={ws} task={editing === 'new' ? undefined : editing} webdav={!!value?.webdav} close={() => setEditing(undefined)} saved={refresh} />}
     {action && <BackupConfirmation action={action} close={() => setAction(undefined)} refresh={refresh} />}
   </section>;

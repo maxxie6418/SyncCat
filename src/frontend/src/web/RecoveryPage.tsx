@@ -3,19 +3,20 @@ import { formatBytes } from '../model';
 import { Blank, Card, Tabs } from '../ui';
 import type { Workspace } from '../useWorkspace';
 import { api, RequestError } from './requests';
-import { consoleURL, ResultNotice, useConsoleQuery, VerifyDialog } from './consoleState';
+import { consoleURL, ResultNotice, useConsoleQuery, useResourceQuery, VerifyDialog } from './consoleState';
 import { useTextPreview } from './FilesPage';
 
 import { archiveIndex, compareLines, directoryOf, extensionOf, type Version } from './archive';
+import { CsvPreview, PdfPreview } from './ArchivePreview';
 import { MarkdownPreview } from './MarkdownPreview';
 type Conflict = { path: string; original: string; modifiedAt: number };
 type Repository = { versions: Version[]; conflicts: Conflict[]; policy: string; keep: number; policyEditable: boolean; engineError: boolean; writable: boolean };
 type Review = { source: string; target: string };
-type Selection = { space: string; refresh: () => void; writable: boolean; revision: number; initialPath?: string };
+type Selection = { space: string; refresh: (created?: Version[]) => void; initialVersion?: string; writable: boolean; revision: number; initialPath?: string };
 
 const reasons: Record<string, string> = { edit: '编辑前', conflict: '冲突处置', restore: '恢复前', sync: '同步归档' };
 
-function useReview(url: string, writable: boolean, refresh: () => void) {
+function useReview(url: string, writable: boolean, refresh: Selection['refresh']) {
   const result = useConsoleQuery<Review>(writable ? url : null);
   const [stale, setStale] = useState('');
   const review = !stale && result.value?.source && result.value.target ? result.value : undefined;
@@ -23,8 +24,8 @@ function useReview(url: string, writable: boolean, refresh: () => void) {
   async function submit(action: string, body: object) {
     if (!review) throw new Error('请先重新核对文件。');
     try {
-      await api(action, { ...body, review });
-      refresh();
+      const result = await api<{ archives?: Version[] }>(action, { ...body, review });
+      refresh(result.archives ?? []);
     } catch (reason) {
       if (!(reason instanceof RequestError) || ![409, 428].includes(reason.status)) throw reason;
       setStale(reason.message);
@@ -32,7 +33,7 @@ function useReview(url: string, writable: boolean, refresh: () => void) {
   }
   const notice = writable ? <>
     <ResultNotice error={error} pending={!review} />
-    {error && <button className="btn" onClick={refresh}>重新核对</button>}
+    {error && <button className="btn" onClick={() => refresh()}>重新核对</button>}
   </> : null;
   return { review, notice, submit };
 }
@@ -52,8 +53,10 @@ function VersionDetail({ space, item, refresh, writable }: Selection & { item: V
     {notice}
     {previewURL && showText && <><ResultNotice error={preview?.error} pending={!preview} />{preview?.text !== undefined && <>
       {/\.md$/i.test(item.path) && <button className="btn" aria-pressed={render} onClick={() => setRender(!render)}>Markdown 预览</button>}
-      {render ? <MarkdownPreview source={preview.text} /> : <pre className="file-preview-text">{preview.text}</pre>}
+      {/\.csv$/i.test(item.path) && <button className="btn" aria-pressed={render} onClick={() => setRender(!render)}>表格预览</button>}
+      {render && /\.csv$/i.test(item.path) ? <CsvPreview source={preview.text} /> : render ? <MarkdownPreview source={preview.text} /> : <pre className="file-preview-text">{preview.text}</pre>}
     </>}</>}
+    {previewURL && /\.pdf$/i.test(item.path) && <PdfPreview key={link} link={link} size={item.size} />}
     {previewURL && /\.(png|jpe?g|gif|webp)$/i.test(item.path) && <img className="file-preview-image" alt={item.path} src={previewURL} />}
     <div className="console-actions">
       {!writable && <small>只读空间</small>}
@@ -71,12 +74,74 @@ const pageSize = 20;
 const emptyFilter = { query: '', exact: false, reason: '', extension: '', from: '', to: '' };
 const archiveTime = (at: number) => Number.isFinite(at) ? new Date(at).toLocaleString('zh-CN', { hour12: false }) : '未知';
 
+function Filters({ items, filter, update, layout, setLayout }: {
+  items: Version[]; filter: typeof emptyFilter; update: (change: Partial<typeof emptyFilter>) => void;
+  layout?: string; setLayout?: (value: string) => void;
+}) {
+  return (<div className="version-filters">
+      <input className="setting-select" type="search" aria-label="搜索归档路径" placeholder="搜索归档路径" value={filter.query}
+        onChange={event => update({ query: event.target.value, exact: false })} />
+      {setLayout && <select className="setting-select" aria-label="历史版本布局" value={layout} onChange={event => setLayout(event.target.value)}>
+        <option value="files">文件清单</option><option value="timeline">归档时间线</option><option value="directories">目录索引</option>
+      </select>}
+      <select className="setting-select" aria-label="归档原因" value={filter.reason} onChange={event => update({ reason: event.target.value })}>
+        <option value="">全部原因</option>{Object.entries(reasons).map(([key, value]) => <option key={key} value={key}>{value}</option>)}
+      </select>
+      <select className="setting-select" aria-label="文件格式" value={filter.extension} onChange={event => update({ extension: event.target.value })}>
+        <option value="">全部格式</option>{Array.from(new Set(items.map(item => extensionOf(item.path)))).sort().map(ext => <option key={ext}>{ext}</option>)}
+      </select>
+      <label>归档起始日<input className="setting-select" type="date" value={filter.from} max={filter.to || undefined} onChange={event => update({ from: event.target.value })} /></label>
+      <label>归档截止日<input className="setting-select" type="date" value={filter.to} min={filter.from || undefined} onChange={event => update({ to: event.target.value })} /></label>
+    </div>);
+}
+
+function ArchiveSearch({ scope, open }: { scope: string; open: (item: Version) => void }) {
+  const spaces: { id: string; label: string }[] = useMemo(() => JSON.parse(scope), [scope]);
+  const read = useMemo(() => async (signal: AbortSignal) => {
+    const items: Version[] = [];
+    let incomplete = 0;
+    for (const { id } of spaces) {
+      if (signal.aborted) break;
+      try {
+        const data = await api<Repository>(consoleURL('versions', { space: id }), undefined, signal);
+        for (const item of data.versions) if (item.space === id) items.push(item);
+        if (data.engineError) incomplete++;
+      } catch (error) {
+        if (error instanceof RequestError && error.status === 401) throw error;
+        incomplete++;
+      }
+    }
+    return { items, incomplete };
+  }, [spaces]);
+  const result = useResourceQuery(read);
+  const [filter, setFilter] = useState(emptyFilter);
+  const [page, setPage] = useState(0);
+  const items = result.value?.items ?? [];
+  const { rows } = useMemo(() => archiveIndex(items, filter), [items, filter]);
+  return <Card title="跨空间检索">
+    {!result.value && !result.error && <p role="status">正在逐个读取空间，归档较多时可能需要较长时间。</p>}
+    <ResultNotice error={result.error} pending={!result.value} />
+    {!!result.value?.incomplete && <p role="status">{result.value.incomplete} 个空间未能完整读取，仅显示可见归档。</p>}
+    <Filters items={items} filter={filter} update={change => { setPage(0); setFilter({ ...filter, ...change }); }} />
+    <div className="console-actions">
+      <span role="status">{filter.from > filter.to && filter.to ? '起始日不能晚于截止日' : rows.length + ' 个版本'}</span>
+      <button className="btn" disabled={!page} onClick={() => setPage(page - 1)}>上一页</button>
+      <button className="btn" disabled={(page + 1) * pageSize >= rows.length} onClick={() => setPage(page + 1)}>下一页</button>
+    </div>
+    <ul className="console-list">{rows.slice(page * pageSize, (page + 1) * pageSize).map(item =>
+      <li key={JSON.stringify([item.space, item.id])}><button className="console-list-button archive-row" onClick={() => open(item)}>
+        <span>{spaces.find(s => s.id === item.space)?.label} ({item.space}) · {item.path}</span>
+        <small>{archiveTime(item.archivedAt)} · {reasons[item.reason]} · {formatBytes(item.size)}</small>
+      </button></li>)}</ul>
+  </Card>;
+}
+
 function Versions({ items, engineReadable, disabled, ...selection }: Selection & {
   items: Version[]; engineReadable: boolean; disabled: boolean;
 }) {
   const [layout, setLayout] = useState('files');
   const [filter, setFilter] = useState({ ...emptyFilter, query: selection.initialPath ?? '', exact: !!selection.initialPath });
-  const [selected, setSelected] = useState('');
+  const [selected, setSelected] = useState(selection.initialVersion ?? '');
   const [directory, setDirectory] = useState('');
   const index = useMemo(() => archiveIndex(items, filter), [items, filter]);
   const { files, directories, rows } = index;
@@ -98,21 +163,7 @@ function Versions({ items, engineReadable, disabled, ...selection }: Selection &
   const invalid = filter.from && filter.to && filter.from > filter.to;
   return <div className="console-two-columns"><Card title="归档文件">
     <p className="muted">当前空间可见版本合计 · 应用归档 {formatBytes(sizes.app)} · 同步归档 {engineReadable ? formatBytes(sizes.engine) : '未知'}</p>
-    <div className="version-filters">
-      <input className="setting-select" type="search" aria-label="搜索归档路径" placeholder="搜索归档路径" value={filter.query}
-        onChange={event => update({ query: event.target.value, exact: false })} />
-      <select className="setting-select" aria-label="历史版本布局" value={layout} onChange={event => setLayout(event.target.value)}>
-        <option value="files">文件清单</option><option value="timeline">归档时间线</option><option value="directories">目录索引</option>
-      </select>
-      <select className="setting-select" aria-label="归档原因" value={filter.reason} onChange={event => update({ reason: event.target.value })}>
-        <option value="">全部原因</option>{Object.entries(reasons).map(([key, value]) => <option key={key} value={key}>{value}</option>)}
-      </select>
-      <select className="setting-select" aria-label="文件格式" value={filter.extension} onChange={event => update({ extension: event.target.value })}>
-        <option value="">全部格式</option>{Array.from(new Set(items.map(item => extensionOf(item.path)))).sort().map(ext => <option key={ext}>{ext}</option>)}
-      </select>
-      <label>归档起始日<input className="setting-select" type="date" value={filter.from} max={filter.to || undefined} onChange={event => update({ from: event.target.value })} /></label>
-      <label>归档截止日<input className="setting-select" type="date" value={filter.to} min={filter.from || undefined} onChange={event => update({ to: event.target.value })} /></label>
-    </div>
+    <Filters {...{ items, filter, update, layout, setLayout }} />
     <div className="console-actions">
       <span className="mono" role="status">{files.size} 个文件 · {rows.length} 个版本</span>
       {Object.values(filter).some(Boolean) && <button className="text-btn" onClick={() => update(emptyFilter)}>清空筛选</button>}
@@ -208,7 +259,8 @@ function Conflicts({ items, ...selection }: Selection & { items: Conflict[] }) {
   </Card>{item && <ConflictDetail key={selection.revision + ':' + item.path} {...selection} item={item} />}</div>;
 }
 
-export function RecoveryPage({ ws, target, initialView, initialPath }: {
+export function RecoveryPage({ ws, target, initialView, initialPath, refreshConflicts }: {
+  refreshConflicts: () => void;
   ws: Workspace; target: string | null; initialView?: 'conflicts' | 'versions'; initialPath?: string;
 }) {
   const spaces = ws.snapshot?.spaces ?? [];
@@ -216,29 +268,57 @@ export function RecoveryPage({ ws, target, initialView, initialPath }: {
   const first = spaces[0]?.id;
   useEffect(() => { if (!chosen && first) setChosen(first); }, [chosen, first]);
   const space = spaces.find(item => item.id === chosen)?.id;
-  const path = space === target ? initialPath : undefined;
-  const records = useConsoleQuery<Repository>(space ? consoleURL('versions', { space }) : null);
+  const [search, setSearch] = useState(false);
+  const [jump, setJump] = useState<Version>();
+  const [created, setCreated] = useState<Version[]>([]);
+  function choose(id: string, item?: Version) {
+    setChosen(id);
+    setJump(item);
+    setCreated([]);
+    setSearch(false);
+    setPolicy(undefined);
+  }
+  const focus = jump?.space === space ? jump : undefined;
+  const path = focus?.path ?? (space === target ? initialPath : undefined);
+  const records = useConsoleQuery<Repository>(space && !search ? consoleURL('versions', { space }) : null);
   const [revision, setRevision] = useState(0);
-  const refresh = () => { setRevision(value => value + 1); records.refresh(); };
-  const selection = { refresh, revision, writable: !!records.value?.writable, initialPath: path };
+  const refresh = (archives: Version[] = []) => {
+    setCreated(archives);
+    setRevision(value => value + 1);
+    records.refresh();
+    refreshConflicts();
+  };
+  const selection = { refresh, revision, writable: !!records.value?.writable, initialPath: path, initialVersion: focus?.id };
   const [policy, setPolicy] = useState<{ space: string; count: string }>();
   useEffect(() => {
     if (policy && (policy.space !== space || !records.value?.policyEditable)) setPolicy(undefined);
   }, [space, records.value?.policyEditable, policy]);
+  if (search) {
+    const scope = JSON.stringify(spaces.map(({ id, label }) => ({ id, label })));
+    return <section className="console-page">
+      <header className="page-header"><h1>恢复管理</h1><button className="btn" onClick={() => setSearch(false)}>返回单个空间</button></header>
+      <ArchiveSearch key={scope} scope={scope} open={item => choose(item.space, item)} />
+    </section>;
+  }
   return <section className="console-page">
     <header className="page-header"><h1>恢复管理</h1><div className="console-actions">
-      {spaces.length > 0 && <select className="setting-select" aria-label="恢复来源空间" value={space ?? ''} onChange={event => { setPolicy(undefined); setChosen(event.target.value); }}>
+      <button className="btn" disabled={!spaces.length} onClick={() => setSearch(true)}>跨空间检索</button>
+      {spaces.length > 0 && <select className="setting-select" aria-label="恢复来源空间" value={space ?? ''} onChange={event => choose(event.target.value)}>
         {!space && <option disabled value="">请选择空间</option>}
         {spaces.map(item => <option key={item.id} value={item.id}>{item.label || item.id}</option>)}
       </select>}
       <button className="btn" disabled={!space || !records.value?.policyEditable} onClick={() => space && setPolicy({ space, count: String(records.value?.keep ?? 0) })}>版本保留设置</button>
-      <button className="btn" disabled={!space} onClick={refresh}>刷新</button>
+      <button className="btn" disabled={!space} onClick={() => refresh()}>刷新</button>
     </div></header>
     <ResultNotice error={records.error} pending={!!space && !records.value} />
     {records.value?.engineError && <p className="muted" role="status">当前无法读取 Syncthing 同步归档。</p>}
     {records.value && !selection.writable && <p className="muted" role="status">当前空间仅可查看和导出文件。</p>}
     {!space && <Card title="同步空间"><Blank title={chosen ? "原空间已不可用，请重新选择" : "暂无可查询空间"} /></Card>}
-    {space && records.value && <Tabs key={space} label="恢复管理分类" initial={initialView ?? (target ? 'versions' : 'conflicts')} items={[
+    {created.map((item, i) => item.space === space && records.value?.versions.some(v => v.id === item.id && v.path === item.path) &&
+      <button key={item.id} className="btn archive-target" onClick={() => choose(item.space, item)}>
+        查看本次归档 · {item.reason === 'restore' ? '恢复前文件' : i === 0 ? '冲突副本' : '原文件'} · {item.path}
+      </button>)}
+    {space && records.value && <Tabs key={JSON.stringify([space, focus?.id])} label="恢复管理分类" initial={focus ? 'versions' : initialView ?? (target ? 'versions' : 'conflicts')} items={[
       { id: 'conflicts', label: '待处理冲突', content: <Conflicts {...selection} space={space} items={records.value.conflicts} /> },
       { id: 'versions', label: '历史版本', content: <Versions {...selection} space={space} items={records.value.versions}
         disabled={!records.value.engineError && records.value.policy === ''}

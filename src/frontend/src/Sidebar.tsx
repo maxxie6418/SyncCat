@@ -1,12 +1,14 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
+import type { Conflicts } from './useConflicts';
 import { navigation } from './layout';
 import type { Page } from './layout';
 import { engineStatus, spaceStatus } from './model';
 import { Badge, Icon } from './ui';
 import type { Workspace } from './useWorkspace';
 
-export function Sidebar({ ws, page, navigate }: { ws: Workspace, page: Page, navigate: (page: Page) => void }) {
+export function Sidebar({ ws, page, navigate, conflicts }: { conflicts?: Conflicts; ws: Workspace, page: Page, navigate: (page: Page) => void }) {
   const { snapshot } = ws;
+  const count = conflicts?.items.length;
   const items = navigation.filter(item => ws.web || !('webOnly' in item));
   const currentTitle = items.find(item => item.id === page)?.title;
   const status = engineStatus(snapshot, ws.readError, ws.connected);
@@ -92,7 +94,11 @@ export function Sidebar({ ws, page, navigate }: { ws: Workspace, page: Page, nav
         if (menuOpen) closeMenu();
         navigate(item.id);
       }}>
-        <span>{item.title}</span>{item.id === 'overview' ? <Badge status={navStatus} /> : null}
+        <span>{item.title}</span>
+        {item.id === 'recovery' && count ? <span aria-hidden="true" title="近期活动中确认仍待处理的冲突">
+          <Badge status={{ tone: 'warning', label: String(count) + (conflicts?.partial ? '+' : '') }} />
+        </span> : null}
+        {item.id === 'overview' ? <Badge status={navStatus} /> : null}
       </button>
     </Fragment>)}</div></nav>
     <button type="button" className="identity" ref={trigger} aria-label="本机身份详情" aria-haspopup="dialog"

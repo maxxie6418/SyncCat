@@ -55,11 +55,20 @@ type backupSecret struct {
 }
 
 type backupSnapshot struct {
-	ID   string    `json:"id"`
-	Time time.Time `json:"time"`
+	ID      string    `json:"id"`
+	Time    time.Time `json:"time"`
+	Summary *struct {
+		Bytes *uint64 `json:"total_bytes_processed,omitempty"`
+	} `json:"summary,omitempty"`
+}
+
+type snapshotCheck struct {
+	ID string `json:"id"`
+	backupResult
 }
 
 type Backups struct {
+	verified              map[string]snapshotCheck // Last per plan, for this server session only.
 	mu                    sync.Mutex
 	console               *Console
 	file, volume, secrets string
@@ -179,6 +188,10 @@ func (b *Backups) validate(task backupTask) error {
 	if task.ID != "" && !task.Enabled {
 		return nil
 	}
+	return b.validateTarget(task)
+}
+
+func (b *Backups) validateTarget(task backupTask) error {
 	if b.restic == "" {
 		return errors.New("当前节点未安装 Restic。")
 	}
@@ -208,7 +221,7 @@ func (b *Backups) validate(task backupTask) error {
 	return err
 }
 
-func (b *Backups) setting(ctx context.Context, task backupTask) (string, []string, error) {
+func (b *Backups) repository(ctx context.Context, task backupTask, create bool) (string, []string, error) {
 	secret, err := b.secret(task.Credential)
 	if err != nil {
 		return "", nil, err
@@ -224,8 +237,10 @@ func (b *Backups) setting(ctx context.Context, task backupTask) (string, []strin
 			return "", nil, errBackup
 		}
 		defer root.Close()
-		if err := root.Mkdir(task.Target, 0700); err != nil && !errors.Is(err, os.ErrExist) {
-			return "", nil, errBackup
+		if create {
+			if err := root.Mkdir(task.Target, 0700); err != nil && !errors.Is(err, os.ErrExist) {
+				return "", nil, errBackup
+			}
 		}
 		info, err := root.Lstat(task.Target)
 		if err != nil || !info.IsDir() {
@@ -317,6 +332,23 @@ func (b *Backups) backupRoot(ctx context.Context, repo string, env []string, tas
 	return b.run(ctx, repo, env, nil, "forget", "--keep-last", strconv.Itoa(task.Keep), "--tag", tag, "--path", source, "--group-by", "tags")
 }
 
+func (b *Backups) verifySnapshot(ctx context.Context, repo string, env []string, task backupTask, id string) error {
+	if raw, err := hex.DecodeString(id); err != nil || len(raw) != 32 {
+		return errBackup
+	}
+	items, err := b.snapshots(ctx, repo, env, task)
+	if err != nil {
+		return err
+	}
+	for _, item := range items {
+		if item.ID == id {
+			// Restic reads and authenticates the complete snapshot. Never stage file content.
+			return b.run(ctx, repo, env, nil, "dump", id, "/")
+		}
+	}
+	return errBackup
+}
+
 func (b *Backups) restore(ctx context.Context, repo string, env []string, task backupTask, snapshot string) (string, error) {
 	data, err := hex.DecodeString(snapshot)
 	if err != nil || len(data) != 32 {
@@ -368,7 +400,7 @@ func (b *Backups) startLocked(id, action, snapshot string) error {
 		defer b.wg.Done()
 		ctx, cancel := context.WithTimeout(b.ctx, 12*time.Hour)
 		defer cancel()
-		repo, env, err := b.setting(ctx, task)
+		repo, env, err := b.repository(ctx, task, action == "run")
 		var restored string
 		if err == nil {
 			switch action {
@@ -376,6 +408,8 @@ func (b *Backups) startLocked(id, action, snapshot string) error {
 				err = b.backup(ctx, repo, env, task)
 			case "check":
 				err = b.run(ctx, repo, env, nil, "check")
+			case "verify-snapshot":
+				err = b.verifySnapshot(ctx, repo, env, task, snapshot)
 			case "restore":
 				restored, err = b.restore(ctx, repo, env, task, snapshot)
 			}
@@ -383,6 +417,17 @@ func (b *Backups) startLocked(id, action, snapshot string) error {
 		b.mu.Lock()
 		defer b.mu.Unlock()
 		b.running = ""
+		if action == "verify-snapshot" {
+			result := snapshotCheck{ID: snapshot, backupResult: backupResult{At: time.Now().UnixMilli(), Status: "success"}}
+			if err != nil {
+				result.Status = "failed"
+			}
+			if b.verified == nil {
+				b.verified = make(map[string]snapshotCheck)
+			}
+			b.verified[id] = result
+			return
+		}
 		next := append([]backupTask(nil), b.tasks...)
 		index := b.index(task.ID)
 		if index < 0 {
@@ -461,7 +506,67 @@ func (c *Console) backupsList(w http.ResponseWriter, _ *http.Request) {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	writeJSON(w, http.StatusOK, map[string]any{"tasks": b.tasks, "running": b.running, "restic": b.restic != "", "webdav": b.rclone != "", "saveFailed": b.saveFailed})
+	writeJSON(w, http.StatusOK, map[string]any{"tasks": b.tasks, "verified": b.verified, "running": b.running, "restic": b.restic != "", "webdav": b.rclone != "", "saveFailed": b.saveFailed})
+}
+
+func (c *Console) backupsPreflight(w http.ResponseWriter, r *http.Request) {
+	var task backupTask
+	if !readJSON(w, r, &task) {
+		return
+	}
+	b := c.Backups
+	if b == nil {
+		consoleError(w, http.StatusServiceUnavailable, errBackup)
+		return
+	}
+	if err := b.validateTarget(task); err != nil {
+		consoleError(w, http.StatusBadRequest, err)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	status, err := b.preflight(ctx, task)
+	if err != nil {
+		consoleError(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": status})
+}
+
+// Probe without initializing a repository, changing a schedule or creating a target.
+func (b *Backups) preflight(ctx context.Context, task backupTask) (string, error) {
+	if task.Backend == "local" {
+		root, err := os.OpenRoot(b.volume)
+		if err != nil {
+			return "", errBackup
+		}
+		defer root.Close()
+		info, err := root.Lstat(task.Target)
+		if errors.Is(err, os.ErrNotExist) {
+			return "new", nil
+		}
+		if err != nil || !info.IsDir() {
+			return "", errBackup
+		}
+		dir, err := root.Open(task.Target)
+		if err != nil {
+			return "", errBackup
+		}
+		defer dir.Close()
+		if _, err = dir.ReadDir(1); errors.Is(err, io.EOF) {
+			return "new", nil
+		} else if err != nil {
+			return "", errBackup
+		}
+	}
+	repo, env, err := b.repository(ctx, task, false)
+	if err != nil {
+		return "", err
+	}
+	if err = b.run(ctx, repo, env, nil, "--no-lock", "cat", "config"); err != nil {
+		return "", errors.New("无法读取已有仓库，请核对目标、凭据和网络。新仓库尚未初始化时也无法验证。")
+	}
+	return "readable", nil
 }
 
 func (c *Console) backupsSave(w http.ResponseWriter, r *http.Request) {
@@ -544,7 +649,12 @@ func (c *Console) backupsAction(w http.ResponseWriter, r *http.Request) {
 		consoleError(w, http.StatusServiceUnavailable, errBackup)
 		return
 	}
-	if input.Action != "run" && input.Action != "check" && input.Action != "restore" {
+	if input.Action == "verify-snapshot" || input.Action == "restore" {
+		if data, err := hex.DecodeString(input.Snapshot); err != nil || len(data) != 32 {
+			consoleError(w, http.StatusBadRequest, errBackup)
+			return
+		}
+	} else if input.Action != "run" && input.Action != "check" {
 		consoleError(w, http.StatusBadRequest, errBackup)
 		return
 	}
@@ -572,7 +682,7 @@ func (c *Console) backupsSnapshots(w http.ResponseWriter, r *http.Request) {
 	b.mu.Unlock()
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
-	repo, env, err := b.setting(ctx, task)
+	repo, env, err := b.repository(ctx, task, false)
 	if err == nil {
 		if items, listErr := b.snapshots(ctx, repo, env, task); listErr == nil {
 			writeJSON(w, http.StatusOK, items)

@@ -1,6 +1,7 @@
 package webadmin
 
 import (
+	"context"
 	"errors"
 	"io/fs"
 	"net/http"
@@ -63,16 +64,20 @@ func checkSample(t *testing.T, root *os.Root, name, want string) {
 }
 
 func applyRecovery(t *testing.T, c *Console, root *os.Root, review recoveryReview, action string) error {
+	return applyRecoveryWithContext(t.Context(), t, c, root, review, action)
+}
+
+func applyRecoveryWithContext(ctx context.Context, t *testing.T, c *Console, root *os.Root, review recoveryReview, action string) error {
 	t.Helper()
 	if action != "restore" {
-		return c.resolveReviewedConflict(t.Context(), root, "space", recoveryCopy, recoveryName, action, review)
+		return c.resolveReviewedConflict(ctx, root, "space", recoveryCopy, recoveryName, action, review)
 	}
 	file, _, err := openRegular(root, recoveryCopy)
 	if err != nil {
 		return err
 	}
 	defer file.Close()
-	return c.restoreFile(t.Context(), root, "space", recoveryName, file, review)
+	return c.restoreFile(ctx, root, "space", recoveryName, file, review)
 }
 
 func TestRecoveryStale(t *testing.T) {
@@ -113,7 +118,9 @@ func TestRecoveryArchivesFirst(t *testing.T) {
 		})
 		t.Run(action+"/success", func(t *testing.T) {
 			c, root, review := recoveryFixture(t, "one", "src")
-			if err := applyRecovery(t, c, root, review, action); err != nil {
+			var created []versionEntry
+			ctx := context.WithValue(t.Context(), createdArchivesKey{}, &created)
+			if err := applyRecoveryWithContext(ctx, t, c, root, review, action); err != nil {
 				t.Fatal(err)
 			}
 			want := map[string][]string{"restore": {"one"}, "original": {"src"}, "conflict": {"one", "src"}}[action]
@@ -124,6 +131,16 @@ func TestRecoveryArchivesFirst(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer archive.Close()
+			if len(created) != len(want) {
+				t.Fatal("wrong number of archive links")
+			}
+			for i, link := range created {
+				entry, err := readVersion(archive, link.ID, "space")
+				if err != nil || entry != link {
+					t.Fatal("archive link does not match stored entry")
+				}
+				checkSample(t, archive, link.ID+".data", want[len(want)-1-i])
+			}
 			names, err := fs.Glob(archive.FS(), "*.json")
 			if err != nil || len(names) != len(want) {
 				t.Fatalf("archive count %d, %v", len(names), err)

@@ -10,7 +10,7 @@ import { Topology } from './Topology';
 import { usePairing } from './usePairing';
 import { useScanAll, type Workspace } from './useWorkspace';
 import { useFileQueue } from './web/ActivityPage';
-import { useConflicts } from './useConflicts';
+import type { useConflicts } from './useConflicts';
 import type { Conflicts, ConflictNotice } from './useConflicts';
 import './overview.css';
 
@@ -146,7 +146,8 @@ function PendingNotices({ snapshot, pairing, open, showPairing, conflicts, showC
   </div>;
 }
 
-export function Overview({ search, ws, open, samples, createSpace, showPairing, showQueue, showActivity, showConflict, showNetwork, guide }: {
+export function Overview({ conflictNotices, search, ws, open, samples, createSpace, showPairing, showQueue, showActivity, showConflict, showNetwork, guide }: {
+  conflictNotices: ReturnType<typeof useConflicts>;
   search: () => void; ws: Workspace; open: GoToSpace; samples: ReturnType<typeof useTrafficHistory>; createSpace: () => void;
   showPairing: () => void; showQueue: (space?: string) => void; showActivity: () => void;
   showConflict: (notice: ConflictNotice) => void;
@@ -165,7 +166,6 @@ export function Overview({ search, ws, open, samples, createSpace, showPairing, 
   const issues = spaces?.filter(space => spaceStatus(space).tone === 'error') ?? [];
   const emptyText = spaces ? (ws.web ? '尚无同步空间 · 点击「新建空间」' : '尚无同步空间 · 点击「新建空间」选择本地目录') : !ws.connected
     ? '打开 SyncCat 桌面应用即可读取本机空间' : ws.problem ? '无法读取同步空间' : '等待读取同步空间';
-  const conflictNotices = useConflicts(ws);
   const pairing = usePairing(snapshot);
   const invites = ready ? snapshot.invitations ?? [] : [];
   const requests = ready ? pairing.requests ?? [] : [];

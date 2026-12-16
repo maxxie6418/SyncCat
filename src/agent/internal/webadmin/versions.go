@@ -45,6 +45,9 @@ func (c *Console) archiveRoot() (*os.Root, error) {
 	return os.OpenRoot(dir)
 }
 
+// Only collect entries committed by this synchronous recovery request.
+type createdArchivesKey struct{}
+
 func (c *Console) archive(ctx context.Context, space, name, reason string, file *os.File, info fs.FileInfo) error {
 	root, err := c.archiveRoot()
 	if err != nil {
@@ -72,6 +75,9 @@ func (c *Console) archive(ctx context.Context, space, name, reason string, file 
 		_ = root.Remove(id + ".data")
 		_ = root.Remove(id + ".json")
 		return err
+	}
+	if created, ok := ctx.Value(createdArchivesKey{}).(*[]versionEntry); ok {
+		*created = append(*created, version)
 	}
 	c.logFileAction(ctx, space, name, "archived")
 	return nil
@@ -225,12 +231,14 @@ func (c *Console) restoreVersion(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defer file.Close()
+		var created []versionEntry
+		ctx = context.WithValue(ctx, createdArchivesKey{}, &created)
 		if err := c.restoreFile(ctx, dest, space, version.Path, file, input.Review); err != nil {
 			consoleError(w, http.StatusConflict, err)
 			return
 		}
 		c.logFileAction(ctx, space, version.Path, "restore")
-		writeJSON(w, http.StatusOK, map[string]string{"path": version.Path})
+		writeJSON(w, http.StatusOK, map[string]any{"path": version.Path, "archives": created})
 	})
 }
 
@@ -274,12 +282,14 @@ func (c *Console) resolveConflict(w http.ResponseWriter, r *http.Request) {
 		if !c.mayWrite(ctx, w, space) || !input.Review.required(w) {
 			return
 		}
+		var created []versionEntry
+		ctx = context.WithValue(ctx, createdArchivesKey{}, &created)
 		if err := c.resolveReviewedConflict(ctx, root, space, name, original, input.Keep, input.Review); err != nil {
 			consoleError(w, http.StatusConflict, err)
 			return
 		}
 		c.logFileAction(ctx, space, original, "conflict")
-		writeJSON(w, http.StatusOK, map[string]string{"path": original})
+		writeJSON(w, http.StatusOK, map[string]any{"path": original, "archives": created})
 	})
 }
 

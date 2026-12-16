@@ -373,11 +373,15 @@ async function recovery() {
 }
 
 async function storage() {
+  const pdf = '%PDF-1.4\n%%EOF';
+  const extra = ['table.csv', 'paper.pdf'].map((path, i) => ({ id: String(i), space: 'B', path,
+    archivedAt: Date.now(), modifiedAt: 1, size: pdf.length, reason: 'edit' }));
+  const probes = [];
   const versions = Array.from({ length: 23 }, (_, id) => ({ id: String(id), space: 'A', size: 42, reason: 'edit',
     path: id < 2 ? 'work/file.md' : 'other/' + id + '.txt', archivedAt: Date.now() - id * 1000, modifiedAt: 1 }));
-  const plan = { id: 'A1', name: 'Photos', backend: 'local', space: 'A', everyHours: 24, keep: 3, enabled: true,
+  const plan = { id: 'A1', name: 'Photos', target: 'private-target', credential: 'private-key', backend: 'local', space: 'A', everyHours: 24, keep: 3, enabled: true,
     lastAttempt: Date.now(), lastStatus: 'failed' };
-  const snapshots = ['a', 'b'].map((letter, i) => ({ id: letter.repeat(64), time: new Date(1000 + i * 1000).toISOString() }));
+  const snapshots = ['a', 'b'].map((letter, i) => ({ id: letter.repeat(64), summary: { total_bytes_processed: 123 }, time: new Date(1000 + i * 1000).toISOString() }));
   const actions = [];
   const state = structuredClone(snapshot);
   let restic = true;
@@ -385,7 +389,14 @@ async function storage() {
     const path = url.pathname;
     if (path.startsWith('/api/auth/')) return route.fulfill({ json: { signedIn: true } });
     if (path.endsWith('/workspace')) return route.fulfill({ json: state });
-    if (path.endsWith('/versions')) return route.fulfill({ json: { versions, conflicts: [], writable: false, policyEditable: true, policy: '' } });
+    if (path.endsWith('/backups/preflight')) {
+      probes.push(route.request().postDataJSON());
+      return route.fulfill({ json: { status: 'new' } });
+    }
+    if (path.endsWith('/version') && url.searchParams.get('space') === 'B') {
+      return route.fulfill({ body: url.searchParams.get('id') === '0' ? '"a,b","c""d"\r\n"<script>",x' : pdf });
+    }
+    if (path.endsWith('/versions')) return route.fulfill({ json: { versions: url.searchParams.get('space') === 'B' ? extra : versions, conflicts: [], writable: false, policyEditable: true, policy: '' } });
     if (path.endsWith('/version')) return route.fulfill({ body: 'preview-' + url.searchParams.get('id') });
     if (path.endsWith('/backups/action')) actions.push(route.request().postDataJSON());
     if (path.endsWith('/backups')) return route.fulfill({ json: { tasks: [plan], restic } });
@@ -419,6 +430,17 @@ async function storage() {
   assert.equal(await page.getByLabel('归档目录').inputValue(), 'other/');
   assert.equal(await page.locator('.archive-row').count(), 20);
   assert.equal(await button('恢复到原位置').count(), 0);
+  await button('跨空间检索').click();
+  await page.getByLabel('文件格式').selectOption('.csv');
+  await page.getByText(/B .*table.csv/).click();
+  assert.equal(await page.getByLabel('恢复来源空间').inputValue(), 'B');
+  await button('表格预览').click();
+  assert.deepEqual(await page.locator('td').allTextContents(), ['a,b', 'c"d', '<script>', 'x']);
+  await button('跨空间检索').click();
+  await page.getByText(/B .*paper.pdf/).click();
+  await button('准备 PDF 预览').click();
+  await page.getByRole('link', { name: '在新标签页查看 PDF' }).waitFor();
+  await page.getByLabel('恢复来源空间').selectOption('A');
   await button('版本保留设置').click();
   await page.getByRole('spinbutton').fill('88');
   state.spaces.shift();
@@ -459,6 +481,28 @@ async function storage() {
   await confirm();
   await page.locator('dialog').waitFor({ state: 'hidden' });
   assert.deepEqual(actions, [{ id: 'A1', snapshot: snapshots[1].id, action: 'restore' }]);
+  await page.getByText(/123 B/).first().waitFor();
+  await button('校验快照').click();
+  await confirm();
+  await page.locator('dialog').waitFor({ state: 'hidden' });
+  assert.deepEqual(actions[1], { id: 'A1', snapshot: snapshots[1].id, action: 'verify-snapshot' });
+  const download = page.waitForEvent('download');
+  await button('导出脱敏配置').click();
+  let report = '';
+  for await (const chunk of await (await download).createReadStream()) report += chunk;
+  assert(!/Photos|private-target|private-key|LOCAL/.test(report));
+  assert.deepEqual(JSON.parse(report).plans, [{ backend: 'local', everyHours: 24, keep: 2, enabled: true }]);
+  await button('新建备份计划').click();
+  await page.locator('dialog [name=target]').fill('shared');
+  await page.locator('dialog [name=credential]').fill('main');
+  await page.locator('dialog [name=password]').fill('fixture');
+  await button('预检备份目标').click();
+  const result = page.getByText('目标尚未初始化，未测试写入。');
+  await result.waitFor();
+  assert.deepEqual(probes, [{ target: 'shared', credential: 'main', backend: 'local' }]);
+  await page.locator('dialog [name=target]').fill('changed');
+  await result.waitFor({ state: 'hidden' });
+  await button('取消').click();
   restic = false;
   await page.getByText('此节点未安装 Restic').waitFor();
   assert(await button('立即备份').isDisabled());
