@@ -10,7 +10,7 @@
 .browser-tabs button:nth-child(4n+3)::before { background: var(--green); }
 .browser-tabs button:nth-child(4n)::before { background: var(--purple); }
 .browser-tabs button:hover, .folder-line:hover { background: var(--bg-hover); }
-.browser-tabs button[aria-pressed=true], .folder-line[data-current] { background: var(--brand-soft); color: var(--brand); border-color: color-mix(in srgb, var(--brand) 45%, var(--border)); font-weight: 600; }
+.browser-tabs button[aria-pressed=true] { background: var(--brand-soft); color: var(--brand); border-color: color-mix(in srgb, var(--brand) 45%, var(--border)); font-weight: 600; }
 .browser-access, .browser-commands { display: flex; align-items: center; gap: 6px; padding: 9px 14px 9px 0; grid-row: 1; }
 .browser-access { grid-column: 2; }
 .browser-commands { grid-column: 3; }
@@ -41,9 +41,9 @@
 .browser-panes .console-list-button > span { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
 .browser-panes .console-list-button small { color: var(--text-muted); font-size: 11px; }
 .browser-panes .console-list-button[aria-current], .folder-line[data-current] { color: var(--brand); background: var(--brand-soft); box-shadow: inset 2px 0 var(--brand); }
-.browser-panes .console-list-button[aria-current] > span { font-weight: 600; }
+.browser-panes .console-list-button[aria-current] > span, .folder-line[data-current] .folder-name { font-weight: 600; }
 .browser-panes .console-list-button .icon, .folder-line .folder-name .icon { color: var(--brand); flex: none; }
-.browser-panes .folder-tree { padding: 7px 6px; }
+.browser-panes .folder-tree { padding: 0; }
 .browser-panes > .card:last-child > :not(.card-head) { margin: 6px 16px; }
 .browser-panes .file-heading { font-size: 12px; padding-top: 10px; color: var(--text-secondary); }
 .file-location { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
@@ -54,8 +54,8 @@
 .folder-tree ul { list-style: none; margin: 0; padding: 0; }
 .folder-tree ul ul { margin-inline-start: 10px; padding-inline-start: 3px; border-inline-start: 1px solid var(--border); }
 .folder-tree .muted { font-size: 11px; padding: 5px 10px; }
-.folder-line { display: flex; align-items: center; min-width: 92px; border-radius: var(--radius-sm); }
-.folder-line button { color: inherit; display: flex; align-items: center; gap: 6px; background: transparent; border: 0; height: 31px; padding: 0; }
+.folder-line { display: flex; align-items: center; min-width: 92px; padding-inline: 6px; font-size: 12px; }
+.folder-line button { color: inherit; display: flex; align-items: center; gap: 6px; background: transparent; border: 0; height: 33px; padding: 0; }
 .folder-line .folder-toggle { flex: 0 0 22px; justify-content: center; }
 .folder-toggle .icon { width: 12px; height: 12px; }
 .folder-toggle[aria-expanded="true"] .icon { transform: rotate(90deg); }
