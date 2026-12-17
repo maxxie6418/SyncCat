@@ -1,9 +1,10 @@
+import { createPortal } from 'react-dom';
 import { Fragment, useCallback, useDeferredValue, useState } from 'react';
-import { displayTime, formatBytes, isQueuedSpace, spaceStatus } from '../model';
+import { formatBytes, isQueuedSpace, spaceStatus } from '../model';
 import { pendingPeers, queueStatus } from '../spaceProgress';
 import { useConflicts } from '../useConflicts';
 import { Modal } from '../Modal';
-import { Badge, Blank, Card, Tabs } from '../ui';
+import { Badge, Blank, Card, Tabs, Tip } from '../ui';
 import { useCurrentObservation, type Workspace } from '../useWorkspace';
 import { consoleURL, errorMessage, ResultNotice, useConsoleQuery, useResourceQuery } from './consoleState';
 import { api } from './requests';
@@ -21,15 +22,16 @@ function localDay(value: string, end = false) {
   return time.getTime() - (end ? 1 : 0);
 }
 
-function History({ ws, recover, openFile, initialSpace = '', initialPath = '', initialAction = '' }: {
+function History({ tools, ws, recover, openFile, initialSpace = '', initialPath = '', initialAction = '' }: {
+  tools: HTMLElement | null;
   ws: Workspace; recover: (id: string, view: 'conflicts' | 'versions', path?: string) => void; openFile: (space: string, path: string) => void;
   initialSpace?: string; initialPath?: string; initialAction?: string;
 }) {
   const [filter, setFilter] = useState({ q: initialPath, space: initialSpace, action: initialAction, device: '', from: '', to: '' });
   const [offset, setOffset] = useState(0);
-  const [expanded, setExpanded] = useState(Boolean(initialSpace));
+  const [expanded, setExpanded] = useState(false);
   const extraCount = [filter.space, filter.device, filter.from, filter.to].filter(Boolean).length;
-  const [layout, setLayout] = useState<'list' | 'table'>('list');
+  const [layout, setLayout] = useState<'list' | 'table'>('table');
   const [exporting, setExporting] = useState(false);
   const [exportStatus, setExportStatus] = useState<{ message: string; error?: boolean }>();
   const q = useDeferredValue(filter.q);
@@ -66,12 +68,19 @@ function History({ ws, recover, openFile, initialSpace = '', initialPath = '', i
     }
   }
   const groups = groupActivity(items.value?.items ?? []);
+  const retention = ws.snapshot?.activityRetention;
+  function period(days: number) {
+    const start = new Date();
+    start.setDate(start.getDate() - days + 1);
+    setOffset(0);
+    setFilter(current => ({ ...current, from: days ? start.toLocaleDateString('sv-SE') : '', to: '' }));
+  }
   function row(event: ActivityEvent) {
     // Local activity can name dot paths that neither file browser may open.
     const canOpen = event.action !== 'deleted' && spaces.some(item => item.id === event.space)
       && !event.path.split('/').some(part => part.startsWith('.'));
-    return <li key={event.id} className="console-event activity-event"><time className="mono">{displayTime(new Date(event.at).toISOString())}</time>
-      <strong>{eventLabels[event.action] ?? event.action}</strong><span className="activity-path" title={event.path}>
+    return <li key={event.id} className="console-event activity-event"><time className="mono" title={new Date(event.at).toLocaleString()}>{new Date(event.at).toLocaleString('sv-SE').slice(5, 16)}</time>
+      <strong className="event-tag" data-action={event.action}>{eventLabels[event.action] ?? event.action}</strong><span className="activity-path" title={event.path}>
         {canOpen ? <button type="button" className="text-btn" onClick={() => openFile(event.space, event.path)}>{event.path}</button>
           : event.path}
       </span>
@@ -87,11 +96,17 @@ function History({ ws, recover, openFile, initialSpace = '', initialPath = '', i
       </div>
     </li>;
   }
-  return <Card title="文件活动" action={web && exportReady ? <a className="btn" href={consoleURL('activity', { ...query, export: 'csv' })} download>导出当前筛选</a>
-    : <button className="btn" disabled={web || !exportReady || exporting || !desktopConnected} onClick={() => void exportLocal()}>导出当前筛选</button>}>
+  return <section className="card records-card">
+    {tools && createPortal(web && exportReady ? <a className="btn" href={consoleURL('activity', { ...query, export: 'csv' })} download>导出当前筛选</a>
+    : <button className="btn" disabled={web || !exportReady || exporting || !desktopConnected} onClick={() => void exportLocal()}>导出当前筛选</button>, tools)}
+    <div className="records-filters" data-expanded={expanded}>
+    <div className="segmented event-options" role="group" aria-label="常用活动">
+      {['', 'added', 'modified', 'deleted', 'applied', 'conflict-detected', 'archived', 'restore'].map(value =>
+        <button key={value} type="button" aria-pressed={action === value} onClick={() => update('action', value)}>{eventLabels[value] ?? '全部'}</button>)}
+    </div>
     <div className="filter-bar">
-      <input className="setting-select" type="search" aria-label="搜索文件路径" placeholder="搜索路径" value={filter.q} onChange={event => update('q', event.target.value)} />
-      <select className="setting-select" aria-label="按活动筛选" value={action} onChange={event => update('action', event.target.value)}>
+      <input className="setting-select" type="search" aria-label="搜索文件路径" placeholder="搜索文件名或路径" value={filter.q} onChange={event => update('q', event.target.value)} />
+      <select className="setting-select" data-extra={!!action && !['added', 'modified', 'deleted', 'applied', 'conflict-detected', 'archived', 'restore'].includes(action)} aria-label="按活动筛选" value={action} onChange={event => update('action', event.target.value)}>
         <option value="">全部活动</option>
         {Object.entries(eventLabels).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
       </select>
@@ -99,22 +114,25 @@ function History({ ws, recover, openFile, initialSpace = '', initialPath = '', i
         {expanded ? '收起' : '筛选'}{extraCount > 0 && ' · ' + extraCount}
       </button>
     </div>
-    {expanded && <div className="filter-fields">
-      <label>同步空间
-        <select className="setting-select" aria-label="按同步空间筛选" value={filter.space} onChange={event => update('space', event.target.value)}>
+    <div className="filter-fields" data-open={expanded}>
+      <select className="setting-select" aria-label="按同步空间筛选" value={filter.space} onChange={event => update('space', event.target.value)}>
           <option value="">全部空间</option>{spaces.map(space => <option key={space.id} value={space.id}>{space.label || space.id}</option>)}
         </select>
-      </label>
-      <label>关联设备
-        <select className="setting-select" aria-label="按关联设备筛选" value={device} onChange={event => update('device', event.target.value)}>
+      <select className="setting-select" aria-label="按关联设备筛选" value={device} onChange={event => update('device', event.target.value)}>
           <option value="">全部设备</option><option value="unknown">未知设备</option>
           {device && device !== 'unknown' && !devices.has(device) ? <option value={device}>{device}</option> : null}
           {Array.from(devices, ([id, label]) => <option key={id} value={id}>{label}</option>)}
         </select>
-      </label>
-      <label>起始日期<input type="date" aria-label="起始日期" className="setting-select" max={filter.to || undefined} value={filter.from} onChange={event => update('from', event.target.value)} /></label>
+      <select className="setting-select" aria-label="按时间筛选" value={filter.to ? 'custom' : !filter.from ? '' : [1, 7, 30].find(days => {
+        const day = new Date(); day.setDate(day.getDate() - days + 1);
+        return day.toLocaleDateString('sv-SE') === filter.from;
+      }) ?? 'custom'} onChange={e => e.target.value === 'custom' ? setExpanded(true) : period(Number(e.target.value))}>
+        <option value="">全部时间</option><option value="1">当天</option><option value="7">近 7 天</option><option value="30">近 30 天</option><option value="custom">自定义日期</option>
+      </select>
+      {expanded && <><label>起始日期<input type="date" aria-label="起始日期" className="setting-select" max={filter.to || undefined} value={filter.from} onChange={event => update('from', event.target.value)} /></label>
       <label>结束日期<input type="date" aria-label="结束日期" className="setting-select" min={filter.from || undefined} value={filter.to} onChange={event => update('to', event.target.value)} /></label>
-    </div>}
+      </>}
+    </div>
     <div className="result-tools">
       <div className="segmented" role="group" aria-label="活动显示方式">
         <button type="button" aria-pressed={layout === 'list'} onClick={() => setLayout('list')}>列表</button>
@@ -125,12 +143,12 @@ function History({ ws, recover, openFile, initialSpace = '', initialPath = '', i
         setFilter({ q: '', space: '', action: '', device: '', from: '', to: '' });
       }}>清空筛选</button>}
       <button className="btn" onClick={items.refresh}>刷新</button>
-    </div>
+    </div></div>
     <ResultNotice error={validRange ? items.error : '结束日期须在起始日期当天或之后。'} pending={validRange && (web || desktopConnected) && !items.value} />
     {exportStatus && <p role={exportStatus.error ? 'alert' : 'status'} className={exportStatus.error ? 'app-modal-problem' : 'muted'}>{exportStatus.message}</p>}
     {items.value && groups.length === 0 && <Blank title="暂无符合条件的活动" />}
     {layout === 'table' && groups.length > 0 ? <div className="console-event activity-event activity-table-heading" aria-hidden="true">
-      <span>时间</span><span>操作</span><span>路径</span><span>空间</span><span>关联设备</span><span>状态</span>
+      <span>时间</span><span>事件</span><span>同步空间 / 路径</span><span>来源设备</span><span>状态 / 操作</span>
     </div> : null}
     <ul className={`console-list activity-history activity-history--${layout}`}>
       {groups.map(group => {
@@ -146,7 +164,11 @@ function History({ ws, recover, openFile, initialSpace = '', initialPath = '', i
       <button className="btn" disabled={!offset} onClick={() => setOffset(Math.max(0, offset - 200))}>上一页</button>
       <button className="btn" disabled={!items.value?.next} onClick={() => setOffset(items.value?.next ?? 0)}>下一页</button>
     </div> : null}
-  </Card>;
+    <footer className="records-foot muted">
+      <span>{retention && `留存上限 ${retention.days} 天 / ${formatBytes(retention.bytes)}`}</span>
+      {items.value && <span>本页 {items.value.items.length} 条</span>}
+    </footer>
+  </section>;
 }
 
 export type FileQueue = {
@@ -223,22 +245,23 @@ function Queue({ ws, openSpace, initialSpace }: { ws: Workspace; openSpace: (id:
     {!ready ? <Blank title="等待服务恢复后读取队列" /> : null}
     {ready && status === 'paused' && !paused.length && <Blank title="没有已暂停的空间" />}
     {status !== 'paused' && queue.value && rows.length === 0 ? <Blank title={spaces.length ? '暂无符合条件的文件详情' : '暂无符合条件的同步任务'} /> : null}
-    <ul className="console-list">
-      {rows.map(file => <li className="activity-queue-file" key={queueKey(file)}>
+    {rows.length > 0 && <div className="queue-columns queue-head" aria-hidden="true"><span>同步空间 / 路径</span><span>方向</span><span>状态</span><span>进度</span><span>等待原因 / 操作</span></div>}
+    <ul className="console-list queue-items">
+      {rows.map(file => <li className="activity-queue-file queue-columns" key={queueKey(file)}>
         <div><strong className="activity-path" title={file.path}>{file.path}</strong>
           <button type="button" className="text-btn" onClick={() => openSpace(file.space)}>{spaceNames.get(file.space) ?? file.space}</button>
         </div>
-        <div className="console-row">
-          <Badge status={queueStates[file.state]} />
+        <div className="queue-direction">
           <span>{file.direction === 'receive' ? '接收' : '发送'}</span>
           {file.device ? <span title={file.device}>{deviceNames.get(file.device) ?? file.device}</span> : null}
           {file.size == null ? null : <span>{formatBytes(file.size)}</span>}
         </div>
+        <Badge status={queueStates[file.state]} />
         {file.done != null && file.size != null && file.size > 0 ? <div className="console-row">
           <progress aria-label={`${file.path} 接收进度`} value={file.done} max={file.size} />
           <span>{Math.floor(file.done * 100 / file.size)}%</span>
           {file.rate == null ? null : <span>约 {formatBytes(file.rate)}/s</span>}
-        </div> : null}
+        </div> : <span className="muted">—</span>}
         <div className="console-row">
           {file.reason && queueReasons[file.reason] ? <span className="muted">{queueReasons[file.reason]}</span> : null}
           <button type="button" className="text-btn" aria-label={`查看任务 ${file.path}`} onClick={() => setDetails(file)}>详情</button>
@@ -313,14 +336,15 @@ export function ActivityPage({ ws, queue, initialSpace, initialPath, initialActi
   ws: Workspace; queue?: boolean; initialSpace?: string; initialPath?: string; initialAction?: string; openSpace: (id: string) => void;
   recover: (id: string, view: 'conflicts' | 'versions', path?: string) => void; openFile: (space: string, path: string) => void;
 }) {
+  const [tools, setTools] = useState<HTMLDivElement | null>(null);
   const currentQueue = { id: 'queue', label: '当前队列', content: <Queue ws={ws} openSpace={openSpace} initialSpace={queue ? initialSpace : undefined} /> };
   const items = [
-    { id: 'history', label: '历史活动', content: <History ws={ws} recover={recover} openFile={openFile} initialSpace={initialSpace} initialPath={initialPath} initialAction={initialAction} /> },
+    { id: 'history', label: '历史活动', content: <History tools={tools} ws={ws} recover={recover} openFile={openFile} initialSpace={initialSpace} initialPath={initialPath} initialAction={initialAction} /> },
     currentQueue,
     ...(ws.web ? [{ id: 'signins', label: '登录记录', content: <SigninHistory /> }] : []),
   ];
   return <section className="activity-view">
-    <header className="page-header"><h1>活动日志</h1></header>
+    <header className="page-header"><div className="page-title-wrap"><h1>活动日志</h1><Tip text="查阅本节点同步空间的文件活动。记录按保留时间和体积滚动清理。" /></div><div ref={setTools} /></header>
     <Tabs label="活动记录分类" initial={queue ? 'queue' : 'history'} items={items} />
   </section>;
 }

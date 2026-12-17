@@ -13,7 +13,7 @@ import { SendLinkDialog } from './LinkInvites';
 import { SpaceStorageSelect } from './SpaceStorageSelect';
 import { SyncModeSelect } from './SyncModeSettings';
 import type { Invitation, SpaceStorage, SyncMode } from './model';
-import { Badge, Card, Icon } from './ui';
+import { Card, Icon } from './ui';
 import type { Workspace } from './useWorkspace';
 
 const observedTime = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'short' });
@@ -33,18 +33,21 @@ export function SpaceActivity({ space, ws, openActivity, conflicts, showConflict
   const groups = groupActivity(records.value?.items ?? []);
   const recent = groups.flatMap(group => group[0].batchTotal ? [group[0]] : group)
     .sort((a, b) => b.at - a.at || b.id - a.id).slice(0, 5);
-  return <Card title="文件活动记录" tip="显示当前空间最近 5 条活动。同目录短时批量变动合并显示。"
-    action={<div className="sp-tools">
+  return <section className="space-history"><header className="card-head">
+    <h3>文件活动记录（最近 5 条）</h3>
+    <div className="sp-tools">
       <select className="setting-select" aria-label="筛选当前空间活动" value={action} disabled={!enabled}
         onChange={event => setAction(event.target.value)}>
         <option value="">全部类型</option>
         {Object.entries(eventLabels).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
       </select>
       <button type="button" className="btn" disabled={!enabled} onClick={() => openActivity(space.id, action)}>查看日志</button>
-    </div>}>
+    </div></header>
     {!enabled && <p className="muted">文件活动暂不可用</p>}
     <ResultNotice error={records.error} pending={enabled && !records.value} />
     {records.value && !recent.length && <p className="muted">暂无符合条件的活动</p>}
+    {recent.length > 0 && <div className="space-history-scroll">
+    <div className="space-event-row" aria-hidden="true"><span>时间</span><span>操作</span><span>文件 / 目录路径</span><span>对端设备</span><span>体积 / 结果</span></div>
     <ul className="space-activity">{recent.map(item => {
       const conflict = item.action === 'conflict-detected' && !item.batchTotal
         ? conflicts.find(entry => entry.id === item.id && entry.path === item.path) : undefined;
@@ -53,16 +56,16 @@ export function SpaceActivity({ space, ws, openActivity, conflicts, showConflict
       const directory = item.path.slice(0, item.path.lastIndexOf('/') + 1);
       const path = item.batchTotal ? directory : item.path;
       const label = item.batchTotal ? (directory || '根目录') + ' · ' + item.batchTotal + ' 项' : item.path;
-      return <li key={item.id}>
-        <time className="mono" dateTime={new Date(item.at).toISOString()}>{observedTime.format(item.at)}</time>
+      return <li className="space-event-row" key={item.id}>
+        <time className="mono" dateTime={new Date(item.at).toISOString()}>{observedTime.format(item.at).replace(/^\d{4}\//, '').replace('/', '-')}</time>
         <span>{eventLabels[item.action] ?? item.action}</span>
         <button type="button" className="text-btn" title={label}
           onClick={() => openActivity(space.id, item.action, path)}>{label}</button>
         <span className="sp-activity-source" title={source}>{source}</span>
-        {conflict && <button type="button" className="text-btn" onClick={() => showConflict(conflict)}>查看冲突</button>}
+        {conflict ? <button type="button" className="text-btn" onClick={() => showConflict(conflict)}>查看冲突</button> : <small>{item.action === 'applied' ? '本机已应用' : item.action === 'failed' ? '处理失败' : '对端送达未知'}</small>}
       </li>;
-    })}</ul>
-  </Card>;
+    })}</ul></div>}
+  </section>;
 }
 
 function ShareMenu({ disabled, available, invite }: {
@@ -97,7 +100,8 @@ function ShareMenu({ disabled, available, invite }: {
   </div>;
 }
 
-export function SpaceSharing({ space, ws, openDevice, openQueue, showConflict }: {
+export function SpaceSharing({ space, ws, openDevice, openQueue, showConflict, children }: {
+  children: React.ReactNode;
   space: Space; ws: Workspace; openDevice: (id?: string) => void; openQueue: (space: string) => void;
   showConflict: (item: ConflictNotice) => void;
 }) {
@@ -114,10 +118,6 @@ export function SpaceSharing({ space, ws, openDevice, openQueue, showConflict }:
     const state = peerProgress(space, peer, device, current ? snapshot?.observedAt : undefined);
     return { peer, device, state };
   });
-  const active = rows.filter(row => row.state !== 'invited');
-  const completed = active.filter(row => row.state === 'complete').length;
-  const unknown = active.filter(row => row.state === 'unknown').length;
-  const attention = rows.find(row => row.state !== 'complete');
   const memberIds = new Set(rows.map(row => row.peer.deviceId));
   const available = (snapshot?.devices ?? []).filter(device => !memberIds.has(device.id));
   const target = available.find(device => device.id === selected);
@@ -146,63 +146,48 @@ export function SpaceSharing({ space, ws, openDevice, openQueue, showConflict }:
   return <Card title="同步信息" tip="查看本机登记的分享关系和对端索引进度。连接中断时仅保留上次观测。"
     action={<div className="sp-tools">
       {rows.length > 0 && <button type="button" className="btn" disabled={disabled} onClick={() => setChecking(true)}>同步检测</button>}
+      <button className="btn sp-invite" type="button" disabled={disabled || !available.length} title={!available.length ? noCandidate : undefined} onClick={() => setInviting('device')}>邀请设备</button>
+      <button className="btn sp-invite" type="button" disabled={disabled} onClick={() => setInviting('link')}>邀请链接</button>
       <ShareMenu disabled={disabled} available={available.length > 0} invite={setInviting} />
     </div>}>
-    {rows.length > 0 && <div className="space-completion">
-      {active.length > 0 && <>
-        <span>对端索引</span>
-        <progress aria-label="已追平设备数" max={active.length} value={completed} />
-        <span className="mono">{completed} / {active.length} 台已追平{unknown ? ` · ${unknown} 台待核对` : ''}</span>
-      </>}
-      {rows.length > active.length && <span>{rows.length - active.length} 台等待对端共享</span>}
-    </div>}
-    {space.paused ? <small>本机空间已暂停，可在上方恢复同步。</small> : attention && <div className="space-attention">
-      <strong title={attention.peer.deviceId}>{deviceName(attention.peer.deviceId, attention.device)}</strong>
-      <span>{attention.state === 'invited' ? '请在对端接受分享' : attention.state === 'paused' ? attention.device?.paused ? '本机已暂停此设备' : '对端已暂停'
-        : attention.state === 'pending' ? '同步尚未完成' : '最新进度待核对'}</span>
-      {attention.state === 'pending' ? <button type="button" className="text-btn" onClick={() => openQueue(space.id)}>查看队列</button>
-        : attention.device && <button type="button" className="text-btn" onClick={() => openDevice(attention.peer.deviceId)}>设备详情</button>}
-    </div>}
+    {space.paused && <small>本机空间已暂停，可在上方恢复同步。</small>}
     {rows.length > 0 && <div className="share-table">
-      <div className="share-columns" aria-hidden="true"><span>关联设备</span><span>分享状态</span><span>同步连接</span><span>对端进度</span><span>最近观测</span><span>操作</span></div>
+      <div className="share-columns" aria-hidden="true"><span>关联设备</span><span>分享状态</span><span>连接方式</span><span>对端进度</span><span>最近观测</span></div>
       <ul aria-label="关联设备">{rows.map(({ peer, device, state }) => {
         const id = peer.deviceId;
         const name = deviceName(id, device);
         const observedAt = peer.observedAt ? new Date(peer.observedAt) : null;
         const time = observedAt && Number.isFinite(observedAt.getTime()) ? observedTime.format(observedAt) : '';
         const pending = state === 'invited';
-        const cached = peer.stale || !current || !device?.connected;
+        const cached = peer.stale || !current || !device?.connected || state === 'unknown';
         return <li className="share-columns" data-status={state} key={id}>
           <div className="share-name">
             {device ? <button type="button" className="text-btn" title={name + ' · ' + id} onClick={() => openDevice(id)}>{name}</button> : <strong>{name}</strong>}
-            <small className="mono">{id.split('-')[0]}</small>
           </div>
           <div className="share-relation">
             <span>{shareStatus(cached && peer.observedAt ? { ...peer, stale: true } : peer)}</span>
-          </div>
-          <div className="share-connection">{device ? <>
-            <Badge status={deviceSyncStatus(device)} />
-            {device.connected && !device.paused && <small>{deviceEvidence(device, snapshot, []).paths}</small>}
-          </> : '连接未知'}</div>
-          <div className="share-progress">
-            {(state === 'complete' || state === 'pending') &&
-              <progress aria-label={name + ' 同步进度'} max={100} value={peer.completion} />}
-            <span className="mono">{pending ? '等待接受' : state === 'complete' ? '100% · 已追平'
-              : (cached && peer.completion != null ? '上次 ' : '') + progressText(peer)}</span>
-          </div>
-          <div className="share-time">{time ? <time className="mono" dateTime={peer.observedAt}>{time}</time> : '暂无观测'}</div>
-          <div className="share-action">
             <button type="button" className="btn" disabled={disabled} onClick={() => setStopping({ id, pending })}>{pending ? '撤回邀请' : '停止分享'}</button>
           </div>
+          <div className="share-connection" data-online={device?.connected && !device.paused}>{device ? device.connected && !device.paused
+            ? deviceEvidence(device, snapshot, []).paths : deviceSyncStatus(device).label : '连接未知'}</div>
+          <div className="share-progress">
+            {!pending && peer.completion != null && peer.completion >= 0 && peer.completion <= 100 &&
+              <progress aria-label={name + ' 同步进度'} max={100} value={peer.completion} />}
+            <span className="mono" title={progressText(peer)}>{pending ? '等待接受' : state === 'complete' ? '100% · 已追平'
+              : progressText(peer).split(' · ')[0] + (state === 'paused' ? ' · 已暂停' : state === 'unknown' && peer.completion != null ? ' · 待核对' : '')}</span>
+            {state === 'pending' && <button className="text-btn" type="button" onClick={() => openQueue(space.id)}>队列</button>}
+          </div>
+          <div className="share-time">{time ? <time className="mono" dateTime={peer.observedAt}>{time}</time> : '暂无观测'}</div>
         </li>;
       })}</ul>
     </div>}
-    {(!rows.length || !available.length) && <div className="sharing-detail">
+    {!rows.length && <div className="sharing-detail">
       <span>{available.length ? '尚未分享，可邀请已配对设备或使用邀请链接。' : noCandidate}</span>
       {!available.length && (snapshot?.devices
         ? <button type="button" className="text-btn" onClick={() => openDevice()}>设备管理</button>
         : <button type="button" className="text-btn" disabled={disabled} onClick={() => void ws.refresh()}>重新读取</button>)}
     </div>}
+    {children}
     {checking && <SpaceCheck space={space} ws={ws} current={current} close={() => setChecking(false)}
       openDevice={openDevice} openQueue={openQueue} showConflict={showConflict} />}
     {inviting === 'link' && <SendLinkDialog ws={ws} folderId={space.id} disabled={disabled} close={closeInvite} />}

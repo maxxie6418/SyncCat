@@ -179,7 +179,6 @@ function Details({ space, ws, change, openBrowser, openActivity, showConflict, o
       </div>
     </header>
     {(space.issue || status.tone === 'error' || space.state === 'unknown' && !space.paused) && <p className="sp-inline-issue" role="status">{space.issue || (status.tone === 'error' ? '引擎报告空间异常，未返回详细原因。' : '尚未取得此空间的引擎状态。')}</p>}
-    <SpaceSharing space={space} ws={ws} openDevice={openDevice} openQueue={openQueue} showConflict={showConflict} />
     {(matches.length > 0 || conflicts.error || conflicts.value?.partial) && <Card title="近期冲突" tip="近 30 天内记录且仍存在的冲突副本。">
       <ul className="space-conflicts">{matches.map(item => <li key={item.id}>
         <button type="button" className="text-btn" onClick={() => showConflict(item)}>{item.path}</button>
@@ -204,7 +203,9 @@ function Details({ space, ws, change, openBrowser, openActivity, showConflict, o
         <div><dt>最近观测</dt><dd className="mono">{time || '尚无观测'}</dd></div>
       </dl>
     </Card>
-    <SpaceActivity ws={ws} space={space} openActivity={openActivity} conflicts={matches} showConflict={showConflict} />
+    <SpaceSharing space={space} ws={ws} openDevice={openDevice} openQueue={openQueue} showConflict={showConflict}>
+      <SpaceActivity ws={ws} space={space} openActivity={openActivity} conflicts={matches} showConflict={showConflict} />
+    </SpaceSharing>
     <Card title="基础设置">
       <div className="sp-settings">
         <div><div><strong>空间名称</strong><small>{space.label || space.id}</small></div>

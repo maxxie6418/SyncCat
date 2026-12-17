@@ -31,7 +31,7 @@ function FileSystemAction({ label, complete, run }: { label: string; complete?: 
       setBusy(false);
     }
   }
-  return <><button type="button" className="btn" disabled={busy} onClick={() => void submit()}>{label}</button>
+  return <><button type="button" className="btn" aria-label={label} title={label} disabled={busy} onClick={() => void submit()}>{label === '打开当前目录' ? <Icon name="folder" /> : label}</button>
     {result && <small role={result.error ? 'alert' : 'status'}>{result.text}</small>}</>;
 }
 
@@ -73,7 +73,7 @@ function FileExport({ space, path }: { space: string; path: string }) {
   return <>
     {busy ? <button type="button" className="btn" disabled={state === 'cancelling'} onClick={() => void cancel()}>
       {state === 'cancelling' ? '正在取消…' : '取消导出'}
-    </button> : <button type="button" className="btn" onClick={() => void start()}>导出文件</button>}
+    </button> : <button type="button" className="btn" aria-label="导出文件" title="导出文件" onClick={() => void start()}><Icon name="download" /></button>}
     {busy && <small role="status">正在导出，离开当前文件会取消导出。</small>}
     {state === 'done' && <small role="status">文件已导出</small>}
     {error && <small role="alert">{error}</small>}
@@ -96,7 +96,7 @@ export function useTextPreview(url: string | null) {
   return value?.url === url ? value : undefined;
 }
 
-const dateTime = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'medium', hour12: false });
+const dateTime = new Intl.DateTimeFormat('sv-SE', { dateStyle: 'short', timeStyle: 'medium', hour12: false });
 
 function FileFacts({ item, space, ws, dirty }: { item: Entry; space: string; ws: Workspace; dirty: boolean }) {
   const { snapshot, currentObservation } = ws;
@@ -191,6 +191,7 @@ function FilePreview({ item, space, refresh, revision, writable, local, localRoo
   const [version, setVersion] = useState(0);
   const [formatError, setFormatError] = useState(false);
   const [formatJSON, setFormatJSON] = useState(true);
+  const [showPreview, setShowPreview] = useState(false);
   const [renderMarkdown, setRenderMarkdown] = useState(true);
   const view = consoleURL('file', { space, path: item.path, view: 'preview', version: version + revision });
   const read = useCallback(async (signal: AbortSignal): Promise<Preview> => {
@@ -243,15 +244,19 @@ function FilePreview({ item, space, refresh, revision, writable, local, localRoo
     setVersion(value => value + 1);
     refresh();
   }
+  const fullPath = local && localRoot ? localRoot.replace(/[\\/]+$/, '') + '\\' + item.path.replaceAll('/', '\\') : undefined;
   return <Card title={item.name} action={<div className="console-row">
-    <button type="button" className="btn" onClick={() => void ws.copyValue(item.path, '相对路径')}>复制相对路径</button>
-    {local && localRoot && <button type="button" className="btn" onClick={() =>
-      void ws.copyValue(localRoot.replace(/[\\/]+$/, '') + '\\' + item.path.replaceAll('/', '\\'), '完整路径')}>复制完整路径</button>}
     {local ? <>
       <FileSystemAction label="系统打开" run={() => desktop.openLocation(space, item.path, false)} />
       <FileExport space={space} path={item.path} />
-    </> : <a className="btn" href={link} download>下载</a>}
+    </> : <a className="btn" href={link} download title="下载" aria-label="下载"><Icon name="download" /></a>}
   </div>}>
+    <h3 className="file-heading">文件属性</h3>
+    <div className="file-location"><small>{fullPath ? '完整路径' : '相对路径'}</small>
+      <button className="text-btn mono" title={fullPath ?? item.path} aria-label={fullPath ? '复制完整路径' : '复制相对路径'}
+        onClick={() => void ws.copyValue(fullPath ?? item.path, fullPath ? '完整路径' : '相对路径')}>{fullPath ?? item.path} ⧉</button>
+      {fullPath && <button className="text-btn" onClick={() => void ws.copyValue(item.path, '相对路径')}>复制相对路径</button>}
+    </div>
     <FileFacts item={item} space={space} ws={ws} dirty={!!draft?.dirty} />
     {showRecovery && <div className="console-actions">
       <button type="button" className="text-btn" onClick={() => showRecovery(space, 'versions', item.path)}>文件历史</button>
@@ -261,20 +266,28 @@ function FilePreview({ item, space, refresh, revision, writable, local, localRoo
       : <ResultNotice error={preview.error} pending={!text} />)}
     {item.preview === 'text' && <>
       <ResultNotice error={preview.error} pending={!text} />
+      {(source !== undefined || draft) && <div className="console-actions file-modes">
+        <div className="segmented" role="group" aria-label="文本模式">
+          <button type="button" aria-pressed={!draft || showPreview} onClick={() => setShowPreview(true)}>预览</button>
+          {writable && (draft || (text?.tag && !text.updating)) && <button type="button" aria-label="编辑文本" aria-pressed={!!draft && !showPreview} onClick={() => {
+            setShowPreview(false);
+            if (!draft && text?.tag) put({ space, path: item.path, tag: text.tag, text: text.text, dirty: false });
+          }}>编辑</button>}
+        </div>
+        <small className="mono muted">UTF-8</small>
       {draft === undefined && json !== undefined ? <button type="button" className="btn" aria-pressed={formatJSON}
         onClick={() => setFormatJSON(current => !current)}>格式化 JSON</button> : null}
       {draft === undefined && markdown && source !== undefined ? <button type="button" className="btn" aria-pressed={renderMarkdown}
         onClick={() => setRenderMarkdown(current => !current)}>Markdown 预览</button> : null}
+      </div>}
+      {draft && showPreview && (markdown ? <MarkdownPreview source={draft.text} /> : <pre className="file-preview-text">{draft.text}</pre>)}
       {draft === undefined && source !== undefined && (renderMarkdown && markdown ? <MarkdownPreview source={source} />
         : <pre className="file-preview-text">{formatJSON && json !== undefined ? json : source}</pre>)}
-      {draft && <textarea aria-label="文件内容" className="file-editor" value={draft.text} readOnly={!guarded || !text || !!conflict}
+      {draft && !showPreview && <textarea aria-label="文件内容" className="file-editor" value={draft.text} readOnly={!guarded || !text || !!conflict}
         onChange={event => { setFormatError(false); put({ ...draft, text: event.target.value, dirty: event.target.value !== source }); }} />}
       {conflict && <p role="alert" className="app-modal-problem">文件已变化。请先复制草稿，取消编辑后核对最新版本。</p>}
       {text?.updating && <small role="status">更新可能自动退出应用，请在更新结束后刷新目录再编辑。</small>}
-      {writable && (draft || (text?.tag && !text.updating)) && <div className="console-actions">
-        {!draft ? <button className="btn" onClick={() => {
-          if (text?.tag) put({ space, path: item.path, tag: text.tag, text: text.text, dirty: false });
-        }}>编辑文本</button> : <>
+      {writable && draft && <div className="console-actions">
           {item.name.toLowerCase().endsWith('.json') && <button type="button" className="btn" disabled={!guarded || !text || !!conflict}
             onClick={() => {
               const formatted = formatJSONText(draft.text);
@@ -285,7 +298,6 @@ function FilePreview({ item, space, refresh, revision, writable, local, localRoo
           <button className="btn" onClick={() => { setFormatError(false); drop(draft); }}>取消编辑</button>
           <button className="btn primary" disabled={!canSave} onClick={() => setConfirm(true)}>保存修改</button>
           {draft.dirty && <small role="status">草稿仅保留在当前会话</small>}
-        </>}
       </div>}
     </>}
     {!item.preview && <p className="muted">{local ? '可通过系统打开。' : '下载后可用本地应用打开。'}</p>}
@@ -320,9 +332,9 @@ export function Directory({ space, writable, local = false, localRoot, initialPa
   const missing = located.error && drafts.find(file => file.path === target);
   const [revision, setRevision] = useState(0);
   const [treeOpen, setTreeOpen] = useState(false);
-  const [wide, setWide] = useState(() => window.matchMedia('(min-width: 1200px)').matches);
+  const [wide, setWide] = useState(() => window.matchMedia('(min-width: 1060px)').matches);
   useEffect(() => {
-    const media = window.matchMedia('(min-width: 1200px)');
+    const media = window.matchMedia('(min-width: 1060px)');
     const update = () => setWide(media.matches);
     media.addEventListener('change', update);
     return () => media.removeEventListener('change', update);
@@ -343,19 +355,26 @@ export function Directory({ space, writable, local = false, localRoot, initialPa
     await request(consoleURL('file', { space, path: target }), { method: 'PUT', headers: { 'If-None-Match': '*' }, body: upload });
     listing.refresh();
   }
-  return <div className={'console-two-columns browser-panes' + (wide ? ' wide' : treeOpen ? ' expanded' : '')}>
-    {(wide || treeOpen) && <Card title="目录树" action={!wide && <button className="text-btn" onClick={() => setTreeOpen(false)}>收起</button>}>
-      <DirectoryTree local={local} space={space} current={directory} move={move} revision={revision}
+  const rootLabel = ws.snapshot?.spaces.find(item => item.id === space)?.label || space;
+  return <>
+    <div className="browser-commands">
+      {local ? <FileSystemAction key={directory} label="打开当前目录" run={() => desktop.openLocation(space, directory, true)} /> : writable ? <label className="btn file-upload-button">
+        上传文件<input aria-label="上传文件" type="file" onChange={event => { setUpload(event.target.files?.[0]); event.target.value = ''; }} />
+      </label> : null}
+      <button type="button" className="btn" aria-label="刷新目录" title="刷新目录" onClick={() => { listing.refresh(); located.refresh(); setRevision(n => n + 1); }}><Icon name="refresh" /></button>
+    </div>
+    <div className={'console-two-columns browser-panes' + (wide ? ' wide' : treeOpen ? ' expanded' : '')}>
+    {(wide || treeOpen) && <Card title="路径文件夹" action={!wide && <button className="text-btn" onClick={() => setTreeOpen(false)}>收起</button>}>
+      <DirectoryTree rootLabel={rootLabel} local={local} space={space} current={directory} move={move} revision={revision}
         firstPage={!offset && !query ? listing : undefined} />
     </Card>}
-    <Card title="空间目录" action={local ? <FileSystemAction key={directory} label="打开当前目录" run={() => desktop.openLocation(space, directory, true)} /> : writable ? <label className="btn file-upload-button">
-      上传文件<input aria-label="上传文件" type="file" onChange={event => { setUpload(event.target.files?.[0]); event.target.value = ''; }} />
-    </label> : undefined}>
+    <section className="card browser-list">
       <nav aria-label="当前路径" className="console-actions">
         {!wide && <button className="btn" aria-expanded={treeOpen} onClick={() => setTreeOpen(!treeOpen)}>目录树</button>}
-        <button className="text-btn" onClick={() => move('')}>根目录</button>
+        <button className="text-btn" title="根目录" onClick={() => move('')}>{rootLabel}</button>
         {directory ? directory.split('/').map((part, index, all) => <button className="text-btn" key={index} onClick={() => move(all.slice(0, index + 1).join('/'))}>{part}</button>) : null}
-        <button type="button" className="btn" onClick={() => { listing.refresh(); located.refresh(); setRevision(n => n + 1); }}>刷新目录</button>
+        <input type="search" className="setting-select" value={search} aria-label="搜索当前目录"
+          placeholder="过滤…" onChange={event => { setSearch(event.target.value); setOffset(0); }} />
       </nav>
       {!!drafts.length && <div className="console-actions">
         <label>未保存草稿 <select className="setting-select" value={drafts.some(file => file.path === target) ? target : ''}
@@ -368,10 +387,6 @@ export function Directory({ space, writable, local = false, localRoot, initialPa
           {drafts.map(file => <option value={file.path} key={file.path}>{file.path}</option>)}
         </select></label>
       </div>}
-      <div className="console-actions">
-        <input type="search" className="setting-select" value={search} aria-label="搜索当前目录"
-          placeholder="筛选当前目录" onChange={event => { setSearch(event.target.value); setOffset(0); }} />
-      </div>
       <ResultNotice error={listing.error} pending={!listing.value} />
       {listing.value && !listing.value.items.length && <Blank title={query ? '目录内没有匹配项' : '此目录没有可浏览的文件'} />}
       {listing.value?.items.length ? <ul className="console-list">
@@ -383,15 +398,15 @@ export function Directory({ space, writable, local = false, localRoot, initialPa
               setTarget(item.path);
             }
           }}>
-          <Icon name={item.directory ? 'folder' : 'file'} /><span>{item.name}</span>
-          <small>{item.directory ? '目录' : formatBytes(item.size)}</small>
+          <Icon name={item.directory ? 'folder' : 'file'} /><span title={item.name}>{item.name}{item.directory && '/'}</span>
+          {!item.directory && <small className="mono">{formatBytes(item.size)}{item.modifiedAt ? ' · ' + new Date(item.modifiedAt).toLocaleString('sv-SE').slice(5, 16) : ''}</small>}
         </button></li>)}
       </ul> : null}
       {offset || listing.value?.next ? <div className="console-actions">
         <button className="btn" disabled={!offset} onClick={() => setOffset(value => Math.max(0, value - 200))}>上一页</button>
         <button className="btn" disabled={!listing.value?.next} onClick={() => setOffset(listing.value?.next ?? 0)}>下一页</button>
       </div> : null}
-    </Card>
+    </section>
     {selected ? <FilePreview key={selected.path} item={selected} space={space} revision={revision} writable={writable} refresh={() => { listing.refresh(); located.refresh(); }} local={local} localRoot={localRoot} ws={ws} showRecovery={showRecovery} />
       : <Card title="文件预览">{target ? <ResultNotice error={located.error} pending={!located.value} /> : <Blank title="选择文件查看详情" />}
         {missing && <>
@@ -403,7 +418,7 @@ export function Directory({ space, writable, local = false, localRoot, initialPa
     {upload && <VerifyDialog title="上传文件" close={() => setUpload(undefined)} run={sendFile}>
       <p>{upload.name} · {formatBytes(upload.size)}</p><p>单文件上限 32 MiB。同名文件须选其他目录或改名。</p>
     </VerifyDialog>}
-  </div>;
+  </div></>;
 }
 
 export function ServerFiles({ spaceId, initialPath, ws, showRecovery }: { spaceId: string; initialPath?: string; ws: Workspace; showRecovery: ShowRecovery }) {

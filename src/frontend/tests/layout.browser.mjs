@@ -75,6 +75,11 @@ try {
   }
   await page.setViewportSize({ width: 1280, height: 800 });
   await navigate('同步空间');
+  const syncCard = page.locator('.sp-detail .card').filter({ has: page.locator('.share-table') });
+  await syncCard.locator('.space-event-row').first().waitFor();
+  assert.equal(await syncCard.locator('.share-columns[aria-hidden] > span').count(), 5);
+  assert.equal(await syncCard.locator('.space-event-row[aria-hidden] > span').count(), 5);
+  assert(await syncCard.locator('.share-columns[aria-hidden]').isVisible());
   await button('新建同步空间').click();
   const dialog = page.locator('dialog[open]');
   await dialog.getByLabel('存储位置').selectOption('nas');
@@ -130,6 +135,15 @@ try {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.locator('.browser-tabs').waitFor();
   assert.equal(await page.locator('.browser-view .page-header select').isVisible(), false);
+  await page.locator('.browser-panes.wide').waitFor();
+  assert(await page.locator('.browser-panes').evaluate(el => {
+    const panes = [...el.querySelectorAll(':scope > .card')].map(card => card.getBoundingClientRect());
+    return panes.length === 3 && panes.every((pane, index) =>
+      pane.top === panes[0].top && (!index || Math.abs(pane.left - panes[index - 1].right) < 1));
+  }));
+  await page.setViewportSize({ width: 960, height: 720 });
+  await button('目录树').waitFor();
+  await page.setViewportSize({ width: 1440, height: 900 });
   await navigate('容灾与备份');
   await button('维护').click();
   await button('验证仓库').waitFor();

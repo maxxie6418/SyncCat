@@ -217,7 +217,7 @@ export function App({ web = false, toolbar, sessionAction, initialInvite }: { we
     <div className="app-body">
       <Sidebar conflicts={conflictNotices.value} ws={data} page={page} navigate={navigate} />
       <FileDrafts web={web} snapshot={snapshot} reportError={data.reportError}>
-        <main key={page} className={page === 'spaces' ? 'main-content is-flush' : 'main-content'}>
+        <main key={page} className={page === 'spaces' || page === 'browser' ? 'main-content is-flush' : 'main-content'}>
           {views[page]}
         </main>
       </FileDrafts>

@@ -13,6 +13,7 @@ export function listFiles(local: boolean, space: string, path: string, offset: n
 }
 
 type TreeProps = {
+  rootLabel: string;
   space: string; local: boolean; current: string; move: (path: string) => void;
   firstPage?: { value?: Listing; error?: string; refresh: () => void }; revision: number;
 };
@@ -69,6 +70,6 @@ function Branch({ tree, path, label }: { tree: TreeProps; path: string; label: s
 
 export function DirectoryTree(props: TreeProps) {
   return <nav className="folder-tree" aria-label="目录树">
-    <ul><Branch key={props.revision} tree={props} path="" label="根目录" /></ul>
+    <ul><Branch key={props.revision} tree={props} path="" label={props.rootLabel + '（根目录）'} /></ul>
   </nav>;
 }

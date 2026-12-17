@@ -259,6 +259,10 @@ async function web() {
   await page.goto(origin + '/web.html');
   await browse();
   await edit('draft A');
+  await button('预览').click();
+  assert.equal(await page.locator('.file-preview-text').innerText(), 'draft A');
+  await button('编辑文本').click();
+  await check('draft A');
   assert.equal(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]).includes('draft A')), false);
   failures = 1;
   await poll();
@@ -1062,6 +1066,7 @@ async function desktop() {
     assert.equal(await button(path).count(), 0);
   }
   await button('sample.txt').waitFor();
+  assert.equal(await page.locator('.activity-table-heading > span').count(), 5);
   await browse();
   await page.evaluate(() => { window.updating = true; });
   await select();

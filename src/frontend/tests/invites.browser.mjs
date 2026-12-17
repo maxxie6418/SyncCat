@@ -92,8 +92,9 @@ async function exercise(web) {
     await click('选择此目录');
   };
   await page.goto(origin + (web ? '/web.html' : '/index.html'));
+  const buttonShare = () => page.getByRole('button', { name: '分享', exact: true }).isVisible();
   await click('同步空间');
-  await click('分享');
+  if (await buttonShare()) await click('分享');
   await click('邀请链接');
   assert.equal(requests.length, 0);
   await field('邀请口令').fill('12345');
@@ -170,7 +171,7 @@ async function exercise(web) {
   await click('拒绝分享');
   await dialog.waitFor({ state: 'hidden' });
   assert.deepEqual(changes.pop(), { action: 'reject_space', id: 'other', deviceId: 'A' });
-  await click('分享');
+  if (await buttonShare()) await click('分享');
   await click('邀请设备');
   await field('已配对设备').selectOption('C');
   await click('发出邀请');
@@ -262,9 +263,13 @@ async function exercise(web) {
     await dialog.getByText('third', { exact: false }).waitFor();
     await click('关闭');
     await last.click();
-    await click('分享');
-    await page.keyboard.press('Escape');
-    assert.equal(await page.getByRole('button', { name: '邀请链接', exact: true }).count(), 0);
+    if (await buttonShare()) {
+      await click('分享');
+      await page.keyboard.press('Escape');
+      assert.equal(await page.getByRole('button', { name: '邀请链接', exact: true }).count(), 0);
+    } else {
+      await page.getByRole('button', { name: '邀请链接', exact: true }).waitFor();
+    }
     assert(await page.locator('.sp-detail').evaluate(el => el.scrollWidth <= el.clientWidth));
   }
   assert.equal(changes.length, 1);

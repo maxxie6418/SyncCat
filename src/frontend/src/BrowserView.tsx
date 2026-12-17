@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Blank, Card } from './ui';
+import { Blank, Card, Tip } from './ui';
 import type { Workspace } from './useWorkspace';
 import { Directory, ServerFiles } from './web/FilesPage';
 import { useDrafts } from './FileDrafts';
@@ -26,8 +26,8 @@ export function BrowserView({ ws, selectedId, onSelect, initialPath, showRecover
 
   return <section className="browser-view">
     <header className="page-header">
-      <h1>内容浏览</h1>
-      {space && spaces.length > 1 && <nav aria-label="切换同步空间" className="browser-tabs">
+      <div className="page-title-wrap"><h1>内容浏览</h1><Tip text="在已授权的同步空间内浏览文件、查看属性和预览内容。" /></div>
+      {space && <nav aria-label="切换同步空间" className="browser-tabs">
         {spaces.map(item => <button key={item.id} type="button" aria-pressed={item.id === space.id}
           title={item.label || item.id} onClick={() => selectSpace(item.id)}>{item.label || item.id}</button>)}
       </nav>}
