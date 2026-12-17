@@ -50,7 +50,7 @@ func (c *Console) deviceNetworkChange(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch req.Action {
-	case "tailnet_bind", "tailnet_unbind", "device_route":
+	case "device_probe", "device_connect", "tailnet_bind", "tailnet_unbind", "device_route":
 		c.runNetwork(w, r, req)
 	default:
 		consoleError(w, http.StatusBadRequest, errors.New("不支持的设备网络操作。"))

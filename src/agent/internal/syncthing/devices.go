@@ -223,3 +223,29 @@ func (m *Manager) changeDevice(ctx context.Context, req Request, id string) erro
 	}
 	return m.rest(ctx, "PATCH", endpoint, map[string]bool{"paused": *req.Paused}, nil)
 }
+
+// DiscoveredAddresses returns the size of the engine's discovery cache for
+// this peer. It neither exposes addresses nor claims a successful connection.
+func (m *Manager) DiscoveredAddresses(ctx context.Context, device string) *int {
+	var cache map[string]struct{ Addresses []string }
+	if m.rest(ctx, "GET", "system/discovery", nil, &cache) != nil {
+		return nil
+	}
+	n := len(cache[device].Addresses)
+	return &n
+}
+
+func (m *Manager) PeerDisconnected(ctx context.Context, device string) error {
+	snapshot, err := m.connections(ctx)
+	peer, ok := snapshot.Connections[device]
+	if err != nil || !ok {
+		return errors.New("无法核实设备连接，稍后再试。")
+	}
+	if peer.Paused {
+		return errors.New("设备已暂停，请先恢复。")
+	}
+	if peer.Connected {
+		return errors.New("设备已连接，无需重试。")
+	}
+	return nil
+}

@@ -47,6 +47,8 @@ type Peer struct {
 }
 
 type DeviceNetwork struct {
+	Discovery          *int   `json:"discovery,omitempty"`
+	Probe              string `json:"probe,omitempty"`
 	TailnetAutoBound   bool   `json:"tailnetAutoBound,omitempty"`
 	TailnetAutoBlocked bool   `json:"tailnetAutoBlocked,omitempty"`
 	Authorized         bool   `json:"authorized"`

@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { Device, DeviceNetwork } from './model';
 import { displayTime, formatBytes, type deviceEvidence } from './model';
+import { ConnectionHistory } from './ConnectionHistory';
 import { DisabledAction } from './ui';
 import { DesktopRateLimits } from './RateLimits';
 import { desktop } from './runtime';
@@ -14,11 +15,20 @@ export function DeviceNetworkDialog({ device, evidence, web, dismiss, refresh, b
   evidence: ReturnType<typeof deviceEvidence>;
   web: boolean;
   dismiss: () => void;
-  refresh: () => Promise<void>;
+  refresh: (probe?: boolean, fast?: boolean) => Promise<void>;
   busy: boolean;
   setBusy: (value: boolean) => void;
 }) {
   const id = device.id;
+  const [action, setAction] = useState('');
+  const [attempt, setAttempt] = useState<'waiting' | 'timeout'>();
+  const [historyRevision, setHistoryRevision] = useState(0);
+  useEffect(() => {
+    if (device.connected || device.paused) { setAttempt(undefined); return; }
+    if (attempt !== 'waiting') return;
+    const timer = window.setTimeout(() => setAttempt('timeout'), 20000);
+    return () => window.clearTimeout(timer);
+  }, [attempt, device.connected, device.paused]);
   const [current, setCurrent] = useState<DeviceNetwork>();
   const [node, setNode] = useState('');
   const [showAllPeers, setShowAllPeers] = useState(false);
@@ -38,6 +48,7 @@ export function DeviceNetworkDialog({ device, evidence, web, dismiss, refresh, b
   useEffect(() => {
     const generation = ++revision.current;
     setVerifying(undefined);
+    setAttempt(undefined);
     setNode('');
     setCurrent(undefined);
     setError('');
@@ -51,14 +62,18 @@ export function DeviceNetworkDialog({ device, evidence, web, dismiss, refresh, b
   async function execute(request: DeviceNetworkRequest) {
     const generation = ++revision.current;
     setBusy(true);
+    setAction(request.action);
     setError('');
     try {
       const result = await commands.deviceNetwork(request);
       if (generation !== revision.current) return;
       setCurrent(result);
       setNode('');
-      await refresh();
+      if (request.action === 'device_connect') setAttempt('waiting');
+      await refresh(false, request.action === 'device_connect');
     } finally {
+      setAction('');
+      setHistoryRevision(value => value + 1);
       setBusy(false);
     }
   }
@@ -100,6 +115,23 @@ export function DeviceNetworkDialog({ device, evidence, web, dismiss, refresh, b
         <div><dt>活跃路径</dt><dd>{evidence.activity}{evidence.trafficAt && ' · ' + displayTime(evidence.trafficAt)}</dd></div>
         {current.name && <div><dt>绑定节点</dt><dd>{current.name}</dd></div>}
       </dl>
+      <div className="device-tailnet-actions">
+        <button className="btn" type="button" disabled={busy || device.paused}
+          onClick={() => apply({ action: 'device_probe', deviceId: id })}>探寻设备</button>
+        <button className="btn primary" type="button" disabled={busy || device.paused || device.connected !== false || attempt === 'waiting' || (!native && !current.bound)}
+          onClick={() => apply({ action: 'device_connect', deviceId: id, route: current.route, node: current.node ?? '' })}>立即连接</button>
+      </div>
+      {(!device.connected || action === 'device_probe' || action === 'device_connect') && <small role="status">{action === 'device_probe' ? '正在查询原生发现记录并探测已绑定的 Tailnet 节点…'
+        : action === 'device_connect' ? '正在请求引擎重新拨号…'
+        : device.paused ? '设备已暂停，请先恢复。'
+        : device.connected == null ? '等待引擎报告连接状态'
+        : attempt === 'waiting' ? '已请求连接，等待引擎确认…'
+        : attempt ? '20 秒内未确认连接，可查看连接历史或尝试其他通道。'
+        : '同步未连接 · 可探寻设备或按所选通道重试'}</small>}
+      {current.probe && <small role="status">
+        上次探寻 · 原生发现缓存{current.discovery == null ? '暂不可读' : '有 ' + current.discovery + ' 个候选地址'} · Tailnet
+        {current.probe === 'reachable' ? ' 探测有回应' : current.probe === 'unconfirmed' ? ' 暂未收到回应' : ' 无可探测的绑定节点'}
+      </small>}
       {current.tailnetAutoBlocked ? <small role="status">已手动解除绑定。本机将保留此选择，如需恢复请手动绑定。</small>
         : current.node && !current.bound ? <small role="status">已保存的绑定在当前 Tailnet 中不可用。</small>
         : current.tailnetAutoBound ? <small role="status">Tailnet 已自动关联。传输通道可单独选择。</small>
@@ -114,7 +146,7 @@ export function DeviceNetworkDialog({ device, evidence, web, dismiss, refresh, b
             if (current.route !== 'tailnet') void apply({ action: 'device_route', deviceId: id, route: 'tailnet' });
           }}>Tailnet 通道</button>
         </div>
-        {pending && current.bound && <button type="button" className="btn" disabled={busy || device.paused}
+        {pending && device.connected && current.bound && <button type="button" className="btn" disabled={busy || device.paused}
           onClick={() => void apply({ action: 'device_route', deviceId: id, route: 'tailnet' })}>重试连接</button>}
       </div>
       {pending && <small role="status">{waitingMessage}</small>}
@@ -153,6 +185,7 @@ export function DeviceNetworkDialog({ device, evidence, web, dismiss, refresh, b
       </div>}
       {current.node && <small>{current.route === 'tailnet' && '解绑会切回原生通道。'}解除后，本机将停止自动关联此设备。</small>}
     </>}
+    <ConnectionHistory id={id} web={web} revision={historyRevision} />
     <details className="device-rate-limits">
       <summary>{web && native ? '收发限速与固定地址' : '收发限速'}</summary>
       <small className="muted">适用于该设备的全部连接，包括局域网与 Tailnet。输入 0 表示不限速。</small>
@@ -163,6 +196,9 @@ export function DeviceNetworkDialog({ device, evidence, web, dismiss, refresh, b
     {error && <p className="app-modal-problem" role="alert">{error}</p>}
     </div>
     <footer><button type="button" className="btn" disabled={busy} onClick={() => void apply({ action: 'device_network', deviceId: id })}>刷新节点</button></footer>
-    {verifying && <VerifyDialog title="确认设备网络操作" close={() => setVerifying(undefined)} run={() => execute(verifying)} />}
+    {verifying && <VerifyDialog title="确认设备网络操作" close={() => setVerifying(undefined)} run={() => execute(verifying)}>
+      {verifying.action === 'device_probe' && <p>查询 {device.name || id} 的原生发现缓存，探测已绑定的 Tailnet 节点。不会切换通道。</p>}
+      {verifying.action === 'device_connect' && <p>通过{native ? '原生' : ' Tailnet '}通道重新连接 {device.name || id}。引擎会短暂暂停并恢复此设备。</p>}
+    </VerifyDialog>}
   </section>;
 }

@@ -124,12 +124,25 @@ func TestNativePeerLifecycle(t *testing.T) {
 		snapshot := a.Snapshot(ctx)
 		return len(snapshot.Devices) == 1 && snapshot.Devices[0].Connected != nil && !*snapshot.Devices[0].Connected
 	})
+	if err := a.PeerDisconnected(ctx, b.device); err != nil || a.DiscoveredAddresses(ctx, b.device) == nil {
+		t.Fatalf("offline peer and discovery cache should be readable: %v", err)
+	}
+	if _, err := a.observationEvents(ctx, 0); err != nil {
+		t.Fatal(err)
+	}
 	register(b, a, aAddr)
 	connected := func() bool {
 		snapshot := a.Snapshot(ctx)
 		return len(snapshot.Devices) == 1 && snapshot.Devices[0].Connected != nil && *snapshot.Devices[0].Connected && snapshot.Devices[0].Path == "tcp"
 	}
 	waitForPeer(t, "native TCP pairing", connected)
+	if a.PeerDisconnected(ctx, b.device) == nil {
+		t.Fatal("connected peer allowed retry")
+	}
+	seen, err := a.observationEvents(ctx, 0)
+	if err != nil || len(seen) == 0 || seen[len(seen)-1].Device != b.device || !seen[len(seen)-1].Opened {
+		t.Fatalf("missing connection history: %d, %v", len(seen), err)
+	}
 	hasVersion := func(batch ActivityBatch, id string) bool {
 		return slices.ContainsFunc(batch.Connections, func(connection DeviceConnectionEvent) bool {
 			return connection.Device == id && connection.EngineVersion == os.Getenv("SYNCCAT_TEST_ENGINE_VERSION") && !connection.At.IsZero()

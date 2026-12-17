@@ -11,6 +11,7 @@ import { SpacePath } from './SpacePath';
 import { Topology } from './Topology';
 import { usePairing } from './usePairing';
 import { useScanAll, type Workspace } from './useWorkspace';
+import { RecentTransfers } from './RecentTransfers';
 import { useFileQueue } from './web/ActivityPage';
 import type { useConflicts } from './useConflicts';
 import type { Conflicts, ConflictNotice } from './useConflicts';
@@ -64,7 +65,9 @@ function Tasks({ spaces, ws, title, showQueue }: { spaces: Space[] | null; ws: W
           {progress?.done != null && progress.size ? ` · ${Math.floor(progress.done * 100 / progress.size)}%` : ''}
           {progress?.rate != null ? ` · 约 ${formatBytes(progress.rate)}/s` : ''}</small>}
       </button>;
-    })}</div> : <div className="activity-empty"><span>{queue.error || (queue.value?.partial ? '队列未读全' : queue.value ? '暂无活动任务' : '等待读取任务状态')}</span></div>}
+    })}</div> : <div className="overview-tasks"><div className="activity-empty"><span>{queue.error || (queue.value?.partial ? '队列未读全' : queue.value ? '暂无活动任务' : '等待读取任务状态')}</span></div>
+      {spaces && <RecentTransfers compact spaces={spaces} recent={queue.value?.recent} />}
+    </div>}
     {tasks.length > 0 && queue.value?.partial && <small className="muted">部分队列未读取</small>}
   </Card>;
 }

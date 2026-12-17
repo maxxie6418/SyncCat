@@ -12,7 +12,8 @@ const timeRanges = [
   { label: '最近 14 天', duration: 14 * 24 * 60 * 60_000 },
 ];
 
-const recordLabels: Record<string, string> = {
+export const recordLabels: Record<string, string> = {
+  probe_completed: '完成探寻', probe_failed: '探寻未确认', connect_requested: '已请求连接', connect_failed: '连接请求失败',
   traffic: '链路流量', connected: '检测到连接', disconnected: '连接断开', path_changed: '路径变化',
   gap: '记录缺口', resumed: '恢复采集', diagnostic_started: '诊断已开启', diagnostic_ended: '诊断已结束',
   route_requested: '请求切换', route_applied: '切换设置已写入', route_failed: '切换失败', resources: '进程资源',

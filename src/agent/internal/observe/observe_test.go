@@ -347,3 +347,26 @@ func TestResourceHistoryRejectsGapsResetsAndExpiredData(t *testing.T) {
 		t.Fatal("expired samples retained")
 	}
 }
+
+func TestRegularShortConnections(t *testing.T) {
+	s := New(t.TempDir(), false)
+	defer s.Close()
+	now := time.Now()
+	engine := now.Add(-10 * time.Second)
+	src := Source{
+		Read: func(context.Context) (Reading, error) { return Reading{Engine: engine}, nil },
+		Events: func(_ context.Context, after int) ([]EngineEvent, error) {
+			if after == 3 {
+				return nil, nil
+			}
+			return []EngineEvent{{1, now.Add(-2 * time.Second), "A", true}, {2, now.Add(-time.Second), "A", false}, {3, now, "B", true}}, nil
+		},
+	}
+	s.sample(t.Context(), src, regularInterval, nil)
+	s.sample(t.Context(), src, regularInterval, nil)
+	s.ConnectionAction("A", "device_connect", "native", false)
+	page, err := s.Query(Query{Mode: "regular", Device: "A", To: time.Now().UnixMilli()})
+	if err != nil || len(page.Records) != 3 || page.Records[0].Channel != "native" || page.Records[0].Kind != "connect_requested" || page.Records[1].Kind != "engine_disconnected" || page.Records[2].Kind != "engine_connected" {
+		t.Fatalf("unexpected history: %+v %v", page, err)
+	}
+}

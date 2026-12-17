@@ -161,16 +161,49 @@ func Execute(ctx context.Context, manager *syncthing.Manager, network *tailnet.M
 		return network.Status(ctx), nil
 	case "tailnet_authorization_url":
 		return network.AuthorizationURL(ctx)
-	case "device_network", "tailnet_bind", "tailnet_unbind", "device_route":
+	case "device_network", "device_probe", "device_connect", "tailnet_bind", "tailnet_unbind", "device_route":
 		device, err := manager.DeviceID(req.DeviceID)
 		if err != nil {
 			return nil, err
 		}
 		req.DeviceID = device
-		if _, _, err := manager.PeerRouting(ctx, req.DeviceID); err != nil {
+		_, paused, err := manager.PeerRouting(ctx, req.DeviceID)
+		if err != nil {
 			return nil, err
 		}
 		switch req.Action {
+		case "device_probe", "device_connect":
+			if paused {
+				return nil, errors.New("设备已暂停，请先恢复。")
+			}
+			info, err := network.DeviceNetwork(ctx, device)
+			if err != nil {
+				return nil, err
+			}
+			if req.Action == "device_probe" {
+				info.Discovery = manager.DiscoveredAddresses(ctx, device)
+				info.Probe = network.ProbeDevice(ctx, info)
+				observation.ConnectionAction(device, req.Action, "", info.Discovery == nil && info.Probe != "reachable")
+				return info, nil
+			}
+			if req.Route != info.Route {
+				return nil, errors.New("通道已变化，请刷新后再试。")
+			}
+			if err = manager.PeerDisconnected(ctx, device); err != nil {
+				return nil, err
+			}
+			if info.Route == "tailnet" {
+				if !info.Bound || info.Node != req.Node {
+					return nil, errors.New("绑定已变化，请刷新后再试。")
+				}
+				err = network.SetRoute(ctx, manager, device, "tailnet")
+			} else if info.Route == "native" && network.CanEditNativeAddress(device) {
+				err = retryDisconnected(ctx, manager, device)
+			} else {
+				return nil, errors.New("通道切换尚未完成。")
+			}
+			observation.ConnectionAction(device, req.Action, info.Route, err != nil)
+			return info, err
 		case "tailnet_bind":
 			err = network.Bind(ctx, req.DeviceID, req.Node)
 		case "tailnet_unbind":
@@ -222,4 +255,27 @@ func CaptureObservation(manager *syncthing.Manager, network *tailnet.Manager) ob
 		return reading, nil
 	}
 	return source
+}
+
+// Syncthing schedules a fresh dial when a paused peer is resumed. Only an
+// explicit request for a verified offline, unpaused peer reaches this point.
+type retryWriter interface {
+	WritePeerRouting(context.Context, string, []string, *bool) error
+}
+
+func retryDisconnected(ctx context.Context, engine retryWriter, device string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	hold, run := true, false
+	pauseErr := engine.WritePeerRouting(ctx, device, nil, &hold)
+	// PATCH may have succeeded even when the reply or its readback was lost.
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 4*time.Second)
+	defer cancel()
+	if err := engine.WritePeerRouting(cleanup, device, nil, &run); err != nil {
+		if engine.WritePeerRouting(cleanup, device, nil, &run) != nil {
+			return errors.New("无法确认设备已恢复，请检查暂停状态。")
+		}
+	}
+	return pauseErr
 }

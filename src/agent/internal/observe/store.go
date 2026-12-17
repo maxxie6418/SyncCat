@@ -42,11 +42,12 @@ type Cursor struct {
 }
 
 type Query struct {
-	Mode   string  `json:"mode"`
-	Device string  `json:"deviceId"`
-	From   int64   `json:"from"`
-	To     int64   `json:"to"`
-	Cursor *Cursor `json:"cursor,omitempty"`
+	ConnectionsOnly bool    `json:"connectionsOnly,omitempty"`
+	Mode            string  `json:"mode"`
+	Device          string  `json:"deviceId"`
+	From            int64   `json:"from"`
+	To              int64   `json:"to"`
+	Cursor          *Cursor `json:"cursor,omitempty"`
 }
 
 type Page struct {
@@ -261,6 +262,9 @@ func (s *store) query(query Query, now time.Time) (Page, error) {
 			var record Record
 			if json.Unmarshal(lines[line], &record) != nil {
 				page.Gap = true
+				continue
+			}
+			if query.ConnectionsOnly && (record.Kind == "traffic" || record.Kind == "resources") {
 				continue
 			}
 			if record.At >= cutoff && record.At <= query.To && (device == "" || record.Device == "" || record.Device == device) {

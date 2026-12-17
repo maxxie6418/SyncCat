@@ -13,8 +13,9 @@ export type PeerRequest =
   | { action: 'share_space' | 'stop_sharing' | 'reject_space'; id: string; deviceId: string };
 
 export type DeviceNetworkRequest =
-  | { action: 'device_network' | 'tailnet_unbind'; deviceId: string }
+  | { action: 'device_network' | 'device_probe' | 'tailnet_unbind'; deviceId: string }
   | { action: 'tailnet_bind'; deviceId: string; node: string }
+  | { action: 'device_connect'; deviceId: string; route: DeviceNetwork['route']; node: string }
   | { action: 'device_route'; deviceId: string; route: DeviceNetwork['route'] };
 
 type LocalFileRequest =

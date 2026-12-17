@@ -317,6 +317,8 @@ enum PeerRequest {
     RejectSpace { id: String, device_id: String },
     InspectExit { device_id: String },
     DeviceNetwork { device_id: String },
+    DeviceProbe { device_id: String },
+    DeviceConnect { device_id: String, route: String, node: String },
     TailnetBind { device_id: String, node: String },
     TailnetUnbind { device_id: String },
     DeviceRoute { device_id: String, route: String },

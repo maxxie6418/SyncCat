@@ -87,10 +87,10 @@ export function useWorkspace(web = false) {
     }
   }, [commands, web]);
 
-  const refresh = useCallback(async (probePeers = false) => {
+  const refresh = useCallback(async (probePeers = false, fast = probePeers) => {
     if (!connected || busy.current) return;
     busy.current = true;
-    if (probePeers) fastPollUntil.current = performance.now() + 20_000;
+    if (fast) fastPollUntil.current = performance.now() + 20_000;
     setPending('刷新中');
     try {
       await read(++revision.current, probePeers);

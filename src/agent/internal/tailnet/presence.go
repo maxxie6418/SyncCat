@@ -100,3 +100,27 @@ func (p *presenceProbes) status(now time.Time, device string, target presenceTar
 	}
 	return probe.state
 }
+
+// Probe only the bound identity from the current authorized Tailnet.
+func (m *Manager) ProbeDevice(ctx context.Context, info DeviceNetwork) string {
+	if !info.Bound || !info.Authorized || m.client == nil {
+		return "unavailable"
+	}
+	for _, peer := range info.Peers {
+		if peer.ID != info.Node {
+			continue
+		}
+		address, err := netip.ParseAddr(peer.Address)
+		if err != nil {
+			return "unavailable"
+		}
+		bounded, cancel := context.WithTimeout(ctx, presencePingTimeout)
+		defer cancel()
+		reply, err := m.client.Ping(bounded, address, tailcfg.PingTSMP)
+		if err == nil && reply != nil && reply.Err == "" {
+			return "reachable"
+		}
+		return "unconfirmed"
+	}
+	return "unavailable"
+}

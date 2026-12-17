@@ -80,6 +80,7 @@ type connectionInfo struct {
 
 type peerConnection struct {
 	connectionInfo
+	Paused        bool             `json:"paused"`
 	ClientVersion string           `json:"clientVersion"`
 	Connected     bool             `json:"connected"`
 	Primary       *connectionInfo  `json:"primary"`

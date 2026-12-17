@@ -42,6 +42,71 @@ async function fixture(dist, api) {
   return { page, button, browse, select, editor, edit };
 }
 
+async function connectionAndHistory() {
+  const writes = [];
+  const peer = { id: 'Home', name: 'Home', connected: false, paused: false, selectedRoute: 'native', tailnetBound: true };
+  const { page, button } = await fixture(webDir, (route, url) => {
+    const path = url.pathname;
+    if (path.startsWith('/api/auth/')) return route.fulfill({ json: { signedIn: true } });
+    if (path.endsWith('/workspace')) return route.fulfill({ json: { ...snapshot, observedAt: new Date().toISOString(), devices: [peer] } });
+    if (path.endsWith('/activity/queue')) return route.fulfill({ json: { items: [], recent: ['A','B','removed'].map(space =>
+      ({ space, path: space + '/sample.txt', at: new Date().toISOString() })) } });
+    if (path.endsWith('/tailnet')) return route.fulfill({ json: { state: 'off', enabled: false } });
+    if (path.endsWith('/diagnostics/query')) {
+      const query = route.request().postDataJSON();
+      assert.equal(query.deviceId, 'Home');
+      assert.equal(query.connectionsOnly, true);
+      return route.fulfill({ json: { records: [{ kind: 'engine_disconnected', at: Date.now() - 1000 }, { kind: 'engine_connected', at: Date.now() - 2000 }] } });
+    }
+    if (path.endsWith('/devices/network')) {
+      const request = route.request().postDataJSON();
+      if (request) writes.push(request);
+      return route.fulfill({ json: { authorized: true, bound: true, route: 'native', node: 'home', peers: [],
+        ...(request?.action === 'device_probe' ? { discovery: 2, probe: 'reachable' } : {}) } });
+    }
+    return route.fulfill({ json: { items: [], records: [], total: 0 } });
+  });
+  await page.goto(origin + '/web.html');
+  const recent = page.locator('.recent-transfers');
+  await recent.getByText('A/sample.txt').waitFor();
+  assert.equal(await recent.locator('li').count(), 2);
+  await button('活动日志').click();
+  await page.getByRole('tab', { name: '当前队列' }).click();
+  await page.getByLabel('按队列空间筛选').selectOption('B');
+  await recent.getByText('B/sample.txt').waitFor();
+  assert.equal(await recent.locator('li').count(), 1);
+  await button('设备管理').click();
+  await button('已配对设备').click();
+  await button('管理策略').click();
+  await page.getByText('连接历史 · 近 24 小时').click();
+  await page.getByText('引擎已断开').waitFor();
+  await page.setViewportSize({width: 390, height: 844});
+  assert(await page.locator('.device-policy-body').evaluate(el => el.scrollWidth <= el.clientWidth));
+  const check = async name => {
+    await button(name).click();
+    await page.locator('dialog [name=password]').fill('test');
+    await button('确认').click();
+    await page.locator('dialog').waitFor({ state: 'hidden' });
+  };
+  await check('探寻设备');
+  await page.getByText(/2 个候选地址.*探测有回应/).waitFor();
+  await check('立即连接');
+  await page.getByText(/已请求连接，等待引擎确认/).waitFor();
+  assert(await button('立即连接').isDisabled());
+  assert.deepEqual(writes.map(r => r.action), ['device_probe','device_connect']);
+  peer.connected = true;
+  peer.path = 'relay';
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await page.locator('#device-policy-panel').getByText(/^同步已连接 · /).waitFor();
+  assert(await button('立即连接').isDisabled());
+  peer.connected = false;
+  peer.paused = true;
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await page.getByText('设备已暂停，请先恢复。').waitFor();
+  assert(await button('立即连接').isDisabled() && await button('探寻设备').isDisabled());
+  await page.close();
+}
+
 async function dailyActions() {
   const json = { ...entry, name: 'test.json', path: 'test.json' };
   const conflict = { id: 12, at: Date.now(), space: 'A', path: 'same.txt', action: 'conflict-detected' };
@@ -1044,6 +1109,7 @@ async function desktop() {
 }
 
 try {
+  await connectionAndHistory();
   await dailyActions();
   await trayReturn();
   await web();

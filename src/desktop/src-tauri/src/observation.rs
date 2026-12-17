@@ -12,6 +12,8 @@ use tauri::{State, WebviewWindow};
 #[serde(rename_all = "camelCase")]
 pub struct Query {
     mode: String,
+    #[serde(default)]
+    connections_only: bool,
     device_id: Option<String>,
     from: i64,
     to: i64,

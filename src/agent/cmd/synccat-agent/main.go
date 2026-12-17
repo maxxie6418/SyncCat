@@ -99,7 +99,7 @@ func execute(ctx context.Context, manager *syncthing.Manager, network *tailnet.M
 		}
 		return manager.PrepareUpdate(ctx)
 	case "tailnet_status", "tailnet_logout", "tailnet_change", "tailnet_authorization_url",
-		"device_network", "tailnet_bind", "tailnet_unbind", "device_route":
+		"device_network", "device_probe", "device_connect", "tailnet_bind", "tailnet_unbind", "device_route":
 		return connectivity.Execute(ctx, manager, network, observation, connectivity.Request{
 			Action: req.Action, DeviceID: req.DeviceID, Enabled: req.Enabled, Node: req.Node, Route: req.Route,
 		})

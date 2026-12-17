@@ -249,6 +249,7 @@ export interface ObservationRecord {
 export interface ObservationCursor { segment: number; before: number }
 
 export interface ObservationQuery {
+  connectionsOnly?: boolean;
   mode: 'regular' | 'diagnostic';
   deviceId?: string;
   from: number;
@@ -278,6 +279,8 @@ export interface TailnetStatus {
 }
 
 export interface DeviceNetwork {
+  discovery?: number;
+  probe?: 'reachable' | 'unconfirmed' | 'unavailable';
   authorized: boolean;
   node?: string;
   name?: string;

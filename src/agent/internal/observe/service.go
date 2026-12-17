@@ -75,7 +75,6 @@ type Service struct {
 	lastPrune   time.Time
 	lastUsage   time.Time
 	eventID     int
-	eventRun    int64
 	eventEngine time.Time
 }
 
@@ -158,6 +157,30 @@ func (s *Service) Route(now time.Time, device, target string, complete, failed b
 		kind = "route_applied"
 	}
 	s.enqueue(Record{At: now.UnixMilli(), Kind: kind, Device: device, Channel: target})
+}
+
+// ConnectionAction stores only fixed action codes. No endpoint or error text is persisted.
+func (s *Service) ConnectionAction(device, action, channel string, failed bool) {
+	if s == nil || s.view.Disabled {
+		return
+	}
+	if channel != "native" && channel != "tailnet" {
+		channel = ""
+	}
+	kind := "probe_completed"
+	if failed {
+		kind = "probe_failed"
+	}
+	if action == "device_connect" {
+		kind = "connect_requested"
+		if failed {
+			kind = "connect_failed"
+		}
+	}
+	now := time.Now()
+	s.writer.Lock()
+	defer s.writer.Unlock()
+	s.persist(now, []Record{{At: now.UnixMilli(), Kind: kind, Device: device, Channel: channel}}, nil)
 }
 
 func (s *Service) Exit(now time.Time, device, exit string) {
@@ -265,6 +288,11 @@ func (s *Service) sample(ctx context.Context, source Source, interval time.Durat
 	deep := s.takeEvents(now)
 	writeGap := s.view.WriteGap
 	s.mu.Unlock()
+	// Device events also capture connections shorter than the regular sample interval.
+	var transitions []Record
+	if err == nil && source.Read != nil && source.Events != nil {
+		transitions = s.engineEvents(ctx, source, reading.Engine)
+	}
 	if session != nil {
 		for _, item := range records {
 			if item.Device == "" || item.Device == session.Device {
@@ -272,8 +300,10 @@ func (s *Service) sample(ctx context.Context, source Source, interval time.Durat
 				deep = append(deep, item)
 			}
 		}
-		if err == nil && source.Read != nil && source.Events != nil {
-			deep = append(deep, s.engineEvents(ctx, source, reading.Engine, session)...)
+		for _, item := range transitions {
+			if item.Device == session.Device && item.At >= session.Started && item.At < session.Expires {
+				deep = append(deep, item)
+			}
 		}
 		if now.Sub(s.lastUsage) >= regularInterval {
 			s.lastUsage = now
@@ -283,16 +313,16 @@ func (s *Service) sample(ctx context.Context, source Source, interval time.Durat
 			}
 		}
 	}
-	regular := s.series.add(now, records)
+	regular := append(transitions, s.series.add(now, records)...)
 	if writeGap {
 		regular = append(regular, Record{At: now.UnixMilli(), Kind: "gap", Reason: "storage_unavailable"})
 	}
 	s.persist(now, regular, deep)
 }
 
-func (s *Service) engineEvents(ctx context.Context, source Source, engine time.Time, session *Session) []Record {
-	if session.Started != s.eventRun || engine != s.eventEngine {
-		s.eventRun, s.eventEngine, s.eventID = session.Started, engine, 0
+func (s *Service) engineEvents(ctx context.Context, source Source, engine time.Time) []Record {
+	if engine != s.eventEngine {
+		s.eventEngine, s.eventID = engine, 0
 	}
 	bounded, cancel := context.WithTimeout(ctx, 150*time.Millisecond)
 	defer cancel()
@@ -304,14 +334,14 @@ func (s *Service) engineEvents(ctx context.Context, source Source, engine time.T
 	for _, event := range events {
 		s.eventID = max(s.eventID, event.ID)
 		when := event.At.UnixMilli()
-		if event.Device != session.Device || when < session.Started || when >= session.Expires {
+		if event.Device == "" || when < engine.UnixMilli() {
 			continue
 		}
 		kind := "engine_disconnected"
 		if event.Opened {
 			kind = "engine_connected"
 		}
-		records = append(records, Record{At: when, Device: session.Device, Kind: kind})
+		records = append(records, Record{At: when, Device: event.Device, Kind: kind})
 	}
 	return records
 }

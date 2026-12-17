@@ -218,3 +218,7 @@
 @media (max-width: 650px) and (min-height: 520px) {
   .home-lab .device-policy { bottom: 72px; height: min(540px, calc(100dvh - 192px)); }
 }
+
+.connection-history { list-style: none; padding: 0; margin: 0; font-size: 12px; }
+.connection-history li { display: grid; grid-template-columns: auto 1fr; gap: 8px; padding: 6px 0; border-top: 1px solid var(--border); }
+.connection-history time { color: var(--text-muted); font-size: 11px; }

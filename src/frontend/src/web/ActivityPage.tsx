@@ -7,6 +7,7 @@ import { Badge, Blank, Card, Tabs } from '../ui';
 import { useCurrentObservation, type Workspace } from '../useWorkspace';
 import { consoleURL, errorMessage, ResultNotice, useConsoleQuery, useResourceQuery } from './consoleState';
 import { api } from './requests';
+import { RecentTransfers } from '../RecentTransfers';
 import { desktop } from '../runtime';
 import { eventLabels, groupActivity, useActivityHistory, type ActivityEvent } from '../useActivityHistory';
 
@@ -250,6 +251,7 @@ function Queue({ ws, openSpace, initialSpace }: { ws: Workspace; openSpace: (id:
       <Badge status={queueStatus(space, !!pending.get(space.id)?.length, spaceStatus(space))} />
       <button className="btn" onClick={() => void ws.togglePause(space)} disabled={!!ws.pending}>{space.paused ? '继续' : '暂停'}</button>
     </li>)}</ul>
+    {ready && !status && <RecentTransfers recent={queue.value?.recent} spaces={snapshot.spaces} space={space} />}
     {selected ? <Modal title="队列任务详情" busy={false} onCancel={() => setDetails(undefined)}
       onSubmit={event => { event.preventDefault(); setDetails(undefined); }}
       actions={<button type="submit" className="btn" autoFocus>关闭</button>}>
