@@ -95,7 +95,8 @@ function UninstallSetting({ copyValue }: { copyValue: Workspace['copyValue'] }) 
   </Card>;
 }
 
-export function SettingsView({ ws, theme, setTheme, openDiagnostics, showGuide }: {
+export function SettingsView({ ws, theme, setTheme, openDiagnostics, showGuide, sessionAction }: {
+  sessionAction?: React.ReactNode;
   ws: Workspace; theme: Theme; setTheme: (theme: Theme) => void; openDiagnostics: () => void; showGuide: () => void;
 }) {
   const [restarting, setRestarting] = useState(false);
@@ -112,7 +113,7 @@ export function SettingsView({ ws, theme, setTheme, openDiagnostics, showGuide }
   ];
 
   return <div className="settings-view">
-    <header className="page-header"><div className="page-title-wrap"><h1>系统设置</h1><Tip text="管理本机应用外观、同步偏好和引擎。" /></div></header>
+    <header className="page-header"><div className="page-title-wrap"><h1>系统设置</h1><Tip text="管理本机应用外观、同步偏好和引擎。" /></div>{ws.web && sessionAction}</header>
     <Tabs className="settings-tabs" label="系统设置分类" items={[
       { id: 'general', label: desktop ? '常规与资源' : '外观', content: <>
         <Card title="外观">

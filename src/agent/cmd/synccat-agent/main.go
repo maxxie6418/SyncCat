@@ -286,6 +286,7 @@ func main() {
 		os.Exit(1)
 	}
 	defer manager.Close()
+	manager.EnableFolderIcons()
 	network := connectivity.New(*data)
 	defer network.Close()
 	observation := observe.New(*data, os.Getenv("SYNCCAT_OBSERVATION_OFF") == "1")

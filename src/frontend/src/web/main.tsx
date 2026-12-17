@@ -280,10 +280,9 @@ function App() {
   }
 
   if (session?.signedIn) {
-    return <Console key={incoming?.code} web initialInvite={incoming ? appInviteLink(incoming.code) : undefined} toolbar={<>
-      {error ? <span className="muted" role="alert">{error}</span> : null}
-      <button className="btn" type="button" onClick={() => void logout()} disabled={leaving}>退出登录</button>
-    </>} />;
+    return <Console key={incoming?.code} web initialInvite={incoming ? appInviteLink(incoming.code) : undefined}
+      toolbar={error ? <span className="muted" role="alert">{error}</span> : null}
+      sessionAction={<button className="btn" type="button" onClick={() => void logout()} disabled={leaving}>退出登录</button>} />;
   }
 
   return (

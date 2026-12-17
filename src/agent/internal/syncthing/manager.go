@@ -35,6 +35,8 @@ type Manager struct {
 	nativePort                        uint16
 	spaceRoot, nasSpaceRoot           string
 	markerReviews                     map[string]markerReview
+	folderIcon                        string
+	iconReviews                       map[string]string
 	queueSample                       queueSample
 	peerProgress                      map[folderPeerKey]PeerProgress
 	names                             deviceNames
@@ -158,6 +160,7 @@ func (m *Manager) Start(ctx context.Context) error {
 	m.stop()
 	m.lastError = ""
 	m.markerReviews = make(map[string]markerReview)
+	m.iconReviews = make(map[string]string)
 	if err := m.launch(ctx); err != nil {
 		m.lastError = err.Error()
 		return err

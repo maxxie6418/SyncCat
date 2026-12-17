@@ -328,9 +328,15 @@ async function web() {
   // A cancelled navigation may reject immediately or remain pending until its timeout.
   await Promise.all([unload, page.reload({ timeout: 3000 }).catch(() => {})]);
   await check('discard after logout');
+  assert.equal(await button('退出登录').count(), 0);
+  await button('系统设置').click();
+  await page.locator('.settings-view .page-header').getByText('退出登录').waitFor();
   page.once('dialog', dialog => dialog.dismiss());
   await button('退出登录').click();
+  await browse();
+  await switchTo('B');
   await check('discard after logout');
+  await button('系统设置').click();
   page.once('dialog', dialog => dialog.accept());
   await button('退出登录').click();
   await page.locator('#username').fill('fixture');

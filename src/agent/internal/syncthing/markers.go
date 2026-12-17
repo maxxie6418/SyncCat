@@ -132,8 +132,15 @@ func (m *Manager) spaceIgnores(ctx context.Context, space Space, previous, updat
 	if space.MarkerName == spaceMarker {
 		// Syncthing's first matching pattern wins. Keep the marker protected
 		// even if the edited rules contain a negation ahead of it.
+		protectIcon := m.folderIcon != "" && hasIconRules(rules)
+		if protectIcon {
+			update = withoutIconRules(update)
+		}
 		update = slices.DeleteFunc(update, func(line string) bool { return line == markerIgnore })
 		update = markerRules(update)
+		if protectIcon {
+			update = withIconRules(update)
+		}
 	}
 	if slices.Equal(update, rules) {
 		return rules, nil

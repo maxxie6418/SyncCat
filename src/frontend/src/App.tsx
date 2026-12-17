@@ -25,7 +25,7 @@ import { ActivityPage } from './web/ActivityPage';
 import { RecoveryPage } from './web/RecoveryPage';
 import { BackupPage, ExtensionsPage } from './web/BackupPage';
 
-export function App({ web = false, toolbar, initialInvite }: { web?: boolean; toolbar?: ReactNode; initialInvite?: string }) {
+export function App({ web = false, toolbar, sessionAction, initialInvite }: { web?: boolean; toolbar?: ReactNode; sessionAction?: ReactNode; initialInvite?: string }) {
   const [page, setPage] = useState<Page>(initialInvite ? 'spaces' : 'overview');
   const [invite, setInvite] = useState<string | null>(initialInvite ?? null);
   const [inviteRevision, setInviteRevision] = useState(0);
@@ -205,7 +205,7 @@ export function App({ web = false, toolbar, initialInvite }: { web?: boolean; to
     recovery: <RecoveryPage refreshConflicts={conflictNotices.refresh} ws={data} target={selected} initialView={destination.recoveryView} initialPath={destination.recoveryPath} />,
     backup: <BackupPage ws={data} />,
     extensions: <ExtensionsPage ws={data} navigate={navigate} />,
-    settings: <SettingsView ws={data} theme={theme} setTheme={setTheme} openDiagnostics={() => navigate('diagnostics')}
+    settings: <SettingsView sessionAction={sessionAction} ws={data} theme={theme} setTheme={setTheme} openDiagnostics={() => navigate('diagnostics')}
       showGuide={() => { setGuideOpen(true); navigate('overview'); }} />,
   };
 

@@ -5,7 +5,6 @@
   .home-lab { --titlebar-height: 52px; }
   .home-lab .chrome-mode, .home-lab .chrome-version + .chrome-version { display: none; }
   .home-lab .chrome-toolbar { min-width: 0; }
-  .home-lab .chrome-toolbar .btn { flex: none; }
   .home-lab .chrome-toolbar [role='alert'] { overflow-wrap: anywhere; }
   .home-lab .app-body { display: flex; flex-direction: column; }
   .home-lab .sidebar { flex: none; flex-direction: row; align-items: center; gap: 8px; padding: 6px 12px; border-right: 0; border-bottom: 1px solid var(--border); }

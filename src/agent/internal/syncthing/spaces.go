@@ -74,6 +74,14 @@ func (m *Manager) spaces(ctx context.Context, withStatus bool) ([]Space, error) 
 	if withStatus {
 		m.reviewMarkers(ctx, folders)
 		m.readStates(ctx, folders)
+		if m.folderIcon != "" {
+			for _, folder := range folders {
+				if ctx.Err() != nil {
+					break
+				}
+				m.reviewFolderIcon(ctx, folder)
+			}
+		}
 	}
 	sort.Slice(folders, func(i, j int) bool { return folders[i].Label < folders[j].Label })
 	return folders, nil
@@ -465,7 +473,11 @@ func (m *Manager) Action(ctx context.Context, req Request) (any, error) {
 			err = m.rest(ctx, "PATCH", "config/folders/"+url.PathEscape(id), map[string]string{"label": label}, nil)
 		}
 	case "remove_space":
-		// Only detach this configuration. Never operate on the folder's path or contents.
+		// Restore only the app-owned Explorer decoration, never user files.
+		if m.folderIcon != "" {
+			delete(m.iconReviews, id)
+			m.detachFolderIcon(ctx, space)
+		}
 		err = m.rest(ctx, "DELETE", "config/folders/"+url.PathEscape(id), nil, nil)
 		if err == nil {
 			delete(m.scans, id)

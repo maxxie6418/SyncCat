@@ -70,6 +70,7 @@ function ChangeDialog({ change, ws, dismiss }: { change: Change; ws: Workspace; 
       <div>
         <p className="sp-confirm-name">{change.space.label || change.space.id}</p>
         <p>解除后，本机将停止同步此目录。目录及其中的原始文件会保留在本地。</p>
+        {ws.desktopConnected && <p>将还原由 SyncCat 设置且未经修改的文件夹图标。</p>}
       </div>
       <div className="sp-confirm-path"><small>本地目录</small><code>{change.space.path}</code></div>
     </> : pausing ? <p>「{change.space.label || change.space.id}」将停止同步，恢复后继续。</p> : <>
