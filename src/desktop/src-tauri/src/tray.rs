@@ -15,6 +15,8 @@ use tauri::{
 
 use crate::{reopen_window, restart_engine, set_transfer_paused, sidecar::Backend, CommandResult};
 
+mod indicator;
+
 const LABEL: &str = "tray";
 const WIDTH: f64 = 310.0;
 const HEIGHT: f64 = 455.0;
@@ -58,6 +60,7 @@ pub fn install(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         })
         .on_tray_icon_event(|tray, event| on_icon_event(tray.app_handle(), event))
         .build(app)?;
+    indicator::start(app.clone());
     Ok(())
 }
 

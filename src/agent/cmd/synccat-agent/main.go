@@ -180,6 +180,14 @@ func run(ctx context.Context, manager *syncthing.Manager, network *tailnet.Manag
 	defer maintenance.Stop()
 	sampling := time.NewTicker(time.Second)
 	defer sampling.Stop()
+	indicator := "idle"
+	updates := make(chan string, 1)
+	trayDone := make(chan struct{})
+	go func() {
+		defer close(trayDone)
+		syncthing.WatchTray(ctx, manager, invites.Local, updates)
+	}()
+	defer func() { cancel(); <-trayDone }()
 	enc := json.NewEncoder(output)
 	queries := make(chan response, 1)
 	readingHistory := false
@@ -191,6 +199,7 @@ func run(ctx context.Context, manager *syncthing.Manager, network *tailnet.Manag
 		select {
 		case <-ctx.Done():
 			return
+		case indicator = <-updates:
 		case <-maintenance.C:
 			maintenanceCtx, done := context.WithTimeout(ctx, 2*time.Second)
 			_ = invites.Local(maintenanceCtx, func() error {
@@ -216,6 +225,8 @@ func run(ctx context.Context, manager *syncthing.Manager, network *tailnet.Manag
 			result := response{}
 			if json.Unmarshal(line, &req) != nil {
 				result.Error = "无效的应用请求。"
+			} else if req.Action == "tray_indicator" {
+				result = response{OK: true, Data: indicator}
 			} else if req.Action == "observation_query" {
 				readingHistory = true
 				go func(query observe.Query) {

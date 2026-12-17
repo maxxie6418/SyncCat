@@ -149,12 +149,36 @@ impl Backend {
     }
 
     pub async fn request(&self, request: Value) -> Result<Value, String> {
-        let mut session = timeout(WAIT, self.session.lock())
+        let session = timeout(WAIT, self.session.lock())
             .await
             .map_err(|_| "后台正在处理其他请求，请稍后重试".to_owned())?;
         if self.closing.load(Ordering::Acquire) {
             return Err("应用正在退出".into());
         }
+        self.exchange(session, request).await
+    }
+
+    // Never queue behind a command or restart a stopped agent during an update.
+    pub async fn tray_indicator(&self) -> Option<Value> {
+        let session = self.session.try_lock().ok()?;
+        if self.closing.load(Ordering::Acquire) {
+            return None;
+        }
+        if session.is_none() {
+            return Some(Value::from("error"));
+        }
+        Some(
+            self.exchange(session, serde_json::json!({"action":"tray_indicator"}))
+                .await
+                .unwrap_or_else(|_| Value::from("error")),
+        )
+    }
+
+    async fn exchange(
+        &self,
+        mut session: tokio::sync::MutexGuard<'_, Option<Session>>,
+        request: Value,
+    ) -> Result<Value, String> {
         if session.is_none() {
             *session = Some(
                 Session::start(&self.bin_dir, &self.data_dir)

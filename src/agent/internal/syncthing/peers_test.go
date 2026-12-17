@@ -290,6 +290,9 @@ func TestNativePeerLifecycle(t *testing.T) {
 	if err := b.rest(ctx, "PATCH", "config/options", map[string]int{"progressUpdateIntervalS": 1}, nil); err != nil {
 		t.Fatal(err)
 	}
+	var sendingIcon, receivingIcon trayMonitor
+	sendingIcon.sample(ctx, a.engineAPI, a.CaptureObservation())
+	receivingIcon.sample(ctx, b.engineAPI, b.CaptureObservation())
 	queued := make([]byte, 2<<20)
 	if _, err := rand.Read(queued); err != nil {
 		t.Fatal(err)
@@ -317,6 +320,9 @@ func TestNativePeerLifecycle(t *testing.T) {
 				item.Done != nil && *item.Done > 0 && item.Rate != nil && *item.Rate > 0
 		})
 	})
+	if send, receive := sendingIcon.sample(ctx, a.engineAPI, a.CaptureObservation()), receivingIcon.sample(ctx, b.engineAPI, b.CaptureObservation()); send != "active" || receive != "active" {
+		t.Fatalf("tray indicators during file transfer: sender %s, receiver %s", send, receive)
+	}
 	hidden, err := b.ActivityQueue(ctx, func(_ context.Context, space Space) (bool, error) { return space.ID != shared, nil })
 	if err != nil || slices.ContainsFunc(hidden.Items, func(item QueueFile) bool { return item.Space == shared }) {
 		t.Fatalf("excluded space appeared in queue: %v, %v", hidden, err)

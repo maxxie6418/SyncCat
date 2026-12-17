@@ -185,7 +185,7 @@ func checkFolderPath(ctx context.Context, path string) string {
 	}
 }
 
-func (m *Manager) readFolderStatus(ctx context.Context, f *Space) {
+func (m engineAPI) readFolderStatus(ctx context.Context, f *Space) {
 	var status struct {
 		State, Error, WatchError string
 		Errors                   int
