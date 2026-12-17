@@ -25,6 +25,11 @@
 .file-upload-button input { position: absolute; opacity: 0; inset: 0; width: 100%; cursor: pointer; }
 .console-event { display: grid; align-items: center; grid-template-columns: minmax(80px, .5fr) minmax(56px, .4fr) minmax(0, 2fr) minmax(50px, .6fr) auto; gap: 8px; padding: 8px; }
 .console-event span { overflow-wrap: anywhere; }
+.activity-view { display: grid; grid-template-rows: auto 1fr; flex: 1 0 auto; min-width: 0; gap: var(--gutter); }
+.activity-view > .tabs { display: grid; grid-template-rows: auto 1fr; grid-template-columns: minmax(0, 1fr); }
+.activity-view .tab-pane:not([hidden]) { display: flex; flex-direction: column; min-width: 0; }
+.activity-view .tab-pane > .card { flex: 1 0 auto; }
+.activity-view .records-card > .activity-history { flex: 1 0 auto; }
 .activity-view .tab-pane, .console-page .tab-pane { padding-top: var(--gutter); }
 .activity-view a.btn { text-decoration: none; }
 .activity-event { grid-template-columns: 76px 60px minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr) 100px; }

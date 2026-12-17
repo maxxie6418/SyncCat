@@ -114,6 +114,19 @@ try {
   await navigate('活动日志');
   const second = page.locator('.activity-event').nth(1);
   await second.waitFor();
+  const fillsLog = () => page.locator('.records-card').evaluate(card => {
+    const main = card.closest('.main-content');
+    const bottom = main.getBoundingClientRect().bottom - parseFloat(getComputedStyle(main).paddingBottom);
+    const bounds = card.getBoundingClientRect();
+    const footer = card.querySelector('.records-foot').getBoundingClientRect();
+    return Math.abs(bounds.bottom - bottom) <= 1 && bounds.bottom - footer.bottom < 24;
+  });
+  await page.locator('.records-foot').scrollIntoViewIfNeeded();
+  await page.locator('.records-foot').waitFor();
+  await page.locator('.main-content').evaluate(main => { main.scrollTop = 0; });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  assert(await fillsLog(), '宽屏活动日志页脚应靠近外框底部');
+  await page.setViewportSize({ width: 390, height: 844 });
   const rect = await second.boundingBox();
   assert.ok(rect.y + rect.height <= 844);
   await page.getByLabel('按活动筛选').selectOption('modified');

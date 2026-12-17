@@ -102,7 +102,6 @@ button.topo-node:hover { background: var(--brand-soft); }
 .overview-notice-list .btn { flex: none; }
 .overview-notice-empty { color: var(--text-secondary); text-align: center; padding-block: 4px; }
 p.overview-notice-empty { margin-block: auto; }
-.activity-view { display: grid; gap: var(--gutter); min-width: 0; }
 .transfer-queue { margin: 0; padding: 0; list-style: none; }
 .transfer-queue li { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 0; }
 .transfer-queue li + li { border-top: 1px solid var(--border); }
