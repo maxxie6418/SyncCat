@@ -28,6 +28,22 @@ docker compose -p synccat -f src/deploy/docker/compose.source.yaml ps
 
 安装更新需要接入 Linux amd64 宿主机更新器。Docker 发布包自 `v0.7.1` 起提供更新器与 `compose.update.yaml`。接入时保留原 Compose 项目名、主文件、`.env`、端口与数据卷。更新器只更新这个项目的 SyncCat 服务，网页仅连接一个按项目配置的本地套接字。
 
+#### 自动接入
+
+Linux x86_64 宿主机需提供 systemd、Docker Compose v2、Python 3.8+ 和 curl。确认正式包来源及校验值后操作。部署目录和 Compose 文件只允许可信管理员修改。首次部署请在正式包目录填写私有 `.env`，导入镜像后使用 `sudo bash ./deploy.sh --with-updater`，按提示输入六位激活码。
+
+已有节点在**独立目录**解压含安装脚本的正式离线包，保留原部署目录，执行以下命令。补装默认沿用当前镜像，不升级服务版本。
+
+```bash
+sudo python3 ./install-updater.py
+```
+
+同机有多个节点时加 `--project 原项目名`。脚本支持原目录内使用 `.env` 和标准 Compose 文件的项目，支持叠加 `compose.nas.yaml`。配置哈希、镜像或数据挂载不匹配时停止。同步空闲后将短暂重启原服务，复核设备 ID、版本和引擎。失败时尝试恢复原配置与容器。不要同时操作 Compose 或升级。需要同时升级时，先校验正式包并导入其中的镜像，再加 `--version 版本号`（不含 v）。
+
+默认项目可用 `sudo systemctl status synccat-updater-synccat.service` 查看服务。接入后使用原部署的 `.env` 和包含 `compose.update.yaml` 的完整配置。网页刷新状态后应显示已接入，发现更高版本后可安装。未使用 systemd、有自定义配置或已经手工接入时，参照下节维护。
+
+#### 手动接入
+
 1. 校验正式离线包，将其中的 `synccat-updater` 用 `install -m 0755` 放到宿主机，例如 `/usr/local/bin/synccat-updater`。把 `compose.update.yaml` 放在现有 Compose 主文件旁。已有源码部署继续用其 `compose.source.yaml`。已有多个 Compose 文件时，按原部署顺序为每个文件提供一个 `--compose` 参数。
 2. 在原部署的 `.env` 填写 `SYNCCAT_UPDATE_SOCKET_DIR=/var/lib/synccat-updater/synccat`。为每个项目分配独立目录。先创建父目录，保持末级目录由更新器创建并设置权限。既有更新器进程的 `SYNCCAT_UPDATE_GITHUB_TOKEN` 仍可作为安装时的备用凭据，用 systemd 管理时可放在仅宿主机管理员可读的 `EnvironmentFile`。
 3. 对正在运行的 `v0.7.0` 节点，确认同步空闲后用下方命令加 `--bootstrap` 执行首次升级。首次接入与日常更新共用 Release 验签，首次接入完成后，以同一命令去掉 `--bootstrap` 常驻运行。对已经运行 `v0.7.1` 或更新版本的节点，启动常驻更新器后，用原 Compose 主文件和 `compose.update.yaml` 一起重建一次服务，以挂载本地套接字。

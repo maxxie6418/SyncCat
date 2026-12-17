@@ -9,8 +9,17 @@ if [[ ${1:-} == --source ]]; then
   export SYNCCAT_VERSION="$(tr -d '\r\n' < "$deploy_dir/../../VERSION")"
   shift
 fi
+with_updater=false
+if [[ ${1:-} == --with-updater ]]; then
+  [[ $EUID == 0 && -f "$deploy_dir/synccat-updater" && -f "$deploy_dir/install-updater.py" && -d /run/systemd/system && "$compose_file" == */compose.yaml ]] && command -v python3 >/dev/null || {
+    echo '自动接入需要 root、systemd、Python 3 和正式离线包。' >&2
+    exit 2
+  }
+  with_updater=true
+  shift
+fi
 if (( $# != 0 )); then
-  printf '用法：bash deploy.sh [--source]\n' >&2
+  printf '用法：bash deploy.sh [--source | --with-updater]\n' >&2
   exit 2
 fi
 
@@ -19,12 +28,16 @@ if [[ -f .env ]]; then
   compose+=(--env-file "$PWD/.env")
 fi
 
-settings="$("${compose[@]}" config --environment | sed -n '/^SYNCCAT_ACTIVATION_CODE=/p; /^SYNCCAT_NAS_SPACE_DIR=/p')"
+settings="$("${compose[@]}" config --environment | sed -n '/^SYNCCAT_ACTIVATION_CODE=/p; /^SYNCCAT_NAS_SPACE_DIR=/p; /^SYNCCAT_UPDATE_SOCKET_DIR=/p')"
 code="$(sed -n 's/^SYNCCAT_ACTIVATION_CODE=//p' <<< "$settings")"
 nas_directory="$(sed -n 's/^SYNCCAT_NAS_SPACE_DIR=//p' <<< "$settings")"
+socket_dir="$(sed -n 's/^SYNCCAT_UPDATE_SOCKET_DIR=//p' <<< "$settings")"
 unset settings
 if [[ -n "$nas_directory" ]]; then
   compose+=(-f "$deploy_dir/compose.nas.yaml")
+fi
+if [[ -n "$socket_dir" ]]; then
+  compose+=(-f "$deploy_dir/compose.update.yaml")
 fi
 if [[ -z "$code" ]]; then
   if [[ "$compose_file" == */compose.source.yaml ]]; then
@@ -69,3 +82,6 @@ if [[ "$mountpoint" == /* ]]; then
   export SYNCCAT_VOLUME_HOST_ROOT="$mountpoint"
 fi
 "${compose[@]}" up -d --no-build --pull never --wait
+if $with_updater; then
+  python3 "$deploy_dir/install-updater.py" --project "${COMPOSE_PROJECT_NAME:-synccat}"
+fi

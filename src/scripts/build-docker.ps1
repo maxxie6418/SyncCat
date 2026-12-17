@@ -23,7 +23,7 @@ if ($ImageOnly) { return }
 $release = New-Item -ItemType Directory -Force (Join-Path $ReleaseRoot "v$version/linux-amd64/docker")
 $stage = New-Item -ItemType Directory (Join-Path ([IO.Path]::GetTempPath()) ("synccat-docker-" + [guid]::NewGuid()))
 $archive = "SyncCat-v$version-linux-amd64-docker.tar.gz"
-$files = @('image.tar', 'compose.yaml', 'compose.update.yaml', 'compose.nas.yaml', 'deploy.sh', 'README.md', 'synccat-updater', '.env')
+$files = @('image.tar', 'compose.yaml', 'compose.update.yaml', 'compose.nas.yaml', 'deploy.sh', 'install-updater.py', 'README.md', 'synccat-updater', '.env')
 try {
     $key = (Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'desktop-update-public-key.txt')).Trim()
     if ($key -notmatch '^[A-Za-z0-9+/]{43}=$') { throw 'Invalid update public key.' }
@@ -42,8 +42,9 @@ try {
 
     & docker @context image save --output (Join-Path $stage.FullName 'image.tar') $image
     if ($LASTEXITCODE -ne 0) { throw 'Could not export the image.' }
-    foreach ($name in 'compose.yaml', 'compose.update.yaml', 'compose.nas.yaml', 'deploy.sh', 'README.md') {
-        Copy-Item -LiteralPath (Join-Path $deploy $name) -Destination $stage.FullName
+    foreach ($name in 'compose.yaml', 'compose.update.yaml', 'compose.nas.yaml', 'deploy.sh', 'install-updater.py', 'README.md') {
+        $contents = [IO.File]::ReadAllText((Join-Path $deploy $name))
+        [IO.File]::WriteAllText((Join-Path $stage.FullName $name), $contents.Replace("`r`n", "`n"))
     }
     [IO.File]::WriteAllText((Join-Path $stage.FullName '.env'), "SYNCCAT_VERSION=$version`n")
     $sums = foreach ($file in $files) {

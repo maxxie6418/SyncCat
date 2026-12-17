@@ -36,7 +36,7 @@ func TestNodeUpdateAvailability(t *testing.T) {
 		t.Fatalf("unconfigured host reported as available: %+v", status)
 	}
 	socket := filepath.Join(t.TempDir(), "host.sock")
-	if status := statusFrom(socket); !status.Supported || status.Available || status.HostError == "" {
+	if status := statusFrom(socket); !status.Supported || status.Available || !strings.Contains(status.HostError, "未找到更新套接字") || status.CanInstall {
 		t.Fatalf("unreachable host reported as available: %+v", status)
 	}
 	listener, err := net.Listen("unix", socket)

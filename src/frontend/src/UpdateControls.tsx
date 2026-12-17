@@ -35,6 +35,8 @@ export function UpdateControls({ web = false }: { web?: boolean }) {
   const [starting, setStarting] = useState(false);
   const [editingCredential, setEditingCredential] = useState(false);
   const [credentialNotice, setCredentialNotice] = useState('');
+  const [copyNotice, setCopyNotice] = useState('');
+  const installCommand = 'sudo python3 ./install-updater.py';
   const [setupOpen, setSetupOpen] = useState(false);
   const [statusRefresh, setStatusRefresh] = useState(0);
   const revision = useRef(0);
@@ -143,13 +145,25 @@ export function UpdateControls({ web = false }: { web?: boolean }) {
         onClick={() => void start('install')}>{button}</button>}
       {(web || status?.supported) && <button type="button" className="btn" disabled={active || starting}
         onClick={() => setEditingCredential(true)}>更新凭据</button>}
-      {web && status?.hostError && <button type="button" className="text-btn" onClick={() => setSetupOpen(true)}>接入说明</button>}
+      {web && status?.hostError && <button type="button" className="text-btn" onClick={() => { setCopyNotice(''); setSetupOpen(true); }}>接入说明</button>}
       {!usable && (status || problem) && <button type="button" className="text-btn" onClick={() => setStatusRefresh(current => current + 1)}>刷新状态</button>}
     </div>
     {web && setupOpen && <Modal title="宿主机更新器" size="medium" busy={false} onCancel={() => setSetupOpen(false)}
       onSubmit={event => event.preventDefault()} actions={<button type="button" className="btn" onClick={() => setSetupOpen(false)}>关闭</button>}>
-      <p>用正式发布包中的更新器在 Linux 宿主机启动 <code>docker-host</code>，再使用 <code>compose.update.yaml</code> 将更新套接字接入当前的 Compose 项目。</p>
-      <p>接入后可从网页安装更新。使用当前发布包的宿主机更新器，即可读取本页设置的更新凭据。</p>
+      <p>{status?.hostError}</p>
+      {!status?.supported ? <>
+        <p>检查版本可由容器完成。安装更新需要宿主机重建容器，请在 Linux 宿主机上单独解压并校验含安装脚本的正式 Docker 离线包，进入解压目录执行以下命令。</p>
+        <label className="app-modal-field">补装命令<input readOnly value={installCommand} onFocus={event => event.target.select()} /></label>
+        <button type="button" className="btn" onClick={async () => {
+          try {
+            await navigator.clipboard.writeText(installCommand);
+            setCopyNotice('已复制');
+          } catch {
+            setCopyNotice('请选中上方命令手动复制');
+          }
+        }}>复制安装命令</button> <small role="status">{copyNotice}</small>
+        <p>适用于使用 systemd 的标准 Compose 项目。请勿覆盖原部署目录。补装将短暂重启空闲节点，完成后刷新状态。</p>
+      </> : <p>请在宿主机检查更新器服务和 compose.update.yaml 挂载。使用网页凭据时，宿主机更新器也需支持该功能。</p>}
     </Modal>}
     {editingCredential && <UpdateCredentialDialog web={web} close={() => setEditingCredential(false)}
       onSaved={() => credentialChanged('更新凭据已验证并保存')}

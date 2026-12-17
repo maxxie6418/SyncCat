@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"synccat/agent/internal/updatefeed"
@@ -121,7 +122,19 @@ func (a *webAdmin) registerNodeUpdate(mux *http.ServeMux, cfg *Console) {
 		}
 		status, err := requestHost(ctx, http.MethodGet, "status", "")
 		if err != nil {
-			return nodeUpdateStatus{Supported: true, Phase: "idle", HostError: "宿主机更新器暂不可用"}
+			_, statErr := os.Stat(socket)
+			message := "宿主机更新器无响应，请检查服务状态"
+			switch {
+			case errors.Is(err, os.ErrNotExist), errors.Is(statErr, os.ErrNotExist):
+				message = "未找到更新套接字，请检查宿主机服务和目录挂载"
+			case errors.Is(err, os.ErrPermission):
+				message = "无权访问更新套接字，请检查目录和容器组权限"
+			case errors.Is(err, syscall.ECONNREFUSED):
+				message = "更新套接字拒绝连接，请检查宿主机更新器是否运行"
+			case errors.Is(err, context.DeadlineExceeded):
+				message = "宿主机更新器连接超时，请稍后刷新"
+			}
+			return nodeUpdateStatus{Supported: true, Phase: "idle", HostError: message}
 		}
 		return status
 	}
