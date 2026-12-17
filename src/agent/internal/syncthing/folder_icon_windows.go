@@ -111,7 +111,14 @@ func (m *Manager) reviewFolderIcon(ctx context.Context, s Space) {
 	}
 	defer root.Close()
 	m.iconReviews[s.ID] = s.Path
-	if _, err := root.Lstat(iconName); !errors.Is(err, os.ErrNotExist) {
+	if info, err := root.Lstat(iconName); !errors.Is(err, os.ErrNotExist) {
+		// An upgrade can change the embedded icon at the same executable path.
+		// Refresh only this folder, once per startup, without rewriting its INI.
+		if err == nil {
+			if _, owned := m.matchFolderIcon(root, info, s); owned {
+				notifyIcon(path)
+			}
+		}
 		return
 	}
 	// Preserve the original lines verbatim. Verify the engine accepted the
@@ -168,6 +175,27 @@ func (m *Manager) createIcon(root *os.Root, path *uint16, attr uint32, s Space) 
 	return true
 }
 
+func (m *Manager) matchFolderIcon(root *os.Root, info os.FileInfo, s Space) (wasReadOnly, owned bool) {
+	if !info.Mode().IsRegular() || info.Size() > 65536 {
+		return false, false
+	}
+	f, err := root.Open(iconName)
+	if err != nil {
+		return false, false
+	}
+	defer f.Close()
+	opened, statErr := f.Stat()
+	if statErr != nil || !os.SameFile(info, opened) {
+		return false, false
+	}
+	data, err := io.ReadAll(io.LimitReader(f, 65537))
+	if err != nil {
+		return false, false
+	}
+	wasReadOnly = bytes.Equal(data, m.iconINI(s, true))
+	return wasReadOnly, wasReadOnly || bytes.Equal(data, m.iconINI(s, false))
+}
+
 func (m *Manager) detachFolderIcon(ctx context.Context, s Space) {
 	root, path, attr := m.iconRoot(s)
 	if root == nil {
@@ -175,21 +203,11 @@ func (m *Manager) detachFolderIcon(ctx context.Context, s Space) {
 	}
 	defer root.Close()
 	info, err := root.Lstat(iconName)
-	if err != nil || !info.Mode().IsRegular() || info.Size() > 65536 {
-		return
-	}
-	f, err := root.Open(iconName)
 	if err != nil {
 		return
 	}
-	opened, statErr := f.Stat()
-	data, err := io.ReadAll(io.LimitReader(f, 65537))
-	f.Close()
-	if err != nil || statErr != nil || !os.SameFile(info, opened) {
-		return
-	}
-	wasReadOnly := bytes.Equal(data, m.iconINI(s, true))
-	if !wasReadOnly && !bytes.Equal(data, m.iconINI(s, false)) {
+	wasReadOnly, owned := m.matchFolderIcon(root, info, s)
+	if !owned {
 		return
 	}
 	current, err := root.Lstat(iconName)

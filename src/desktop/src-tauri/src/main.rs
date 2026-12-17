@@ -2,6 +2,8 @@
 
 mod observation;
 mod sidecar;
+#[cfg(windows)]
+mod taskbar;
 mod tray;
 mod update;
 mod update_credentials;
@@ -479,6 +481,17 @@ async fn restart_engine(backend: State<'_, Backend>) -> CommandResult {
 }
 
 // Building a WebView from a Windows tray callback can deadlock WebView2.
+fn create_main_window(app: &AppHandle) -> tauri::Result<()> {
+    let window = WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?.build()?;
+    #[cfg(windows)]
+    if let Ok(hwnd) = window.hwnd() {
+        taskbar::install(hwnd.0);
+    }
+    #[cfg(not(windows))]
+    let _ = window;
+    Ok(())
+}
+
 // Serialize concurrent tray and second-instance requests on a worker.
 fn reopen_window(app: &AppHandle) {
     let app = app.clone();
@@ -491,8 +504,7 @@ fn reopen_window(app: &AppHandle) {
                 window.unminimize()?;
                 return window.set_focus();
             }
-            WebviewWindowBuilder::from_config(&app, &app.config().app.windows[0])?.build()?;
-            Ok(())
+            create_main_window(&app)
         })();
         if let Err(err) = result {
             eprintln!("无法打开主窗口：{err}");
@@ -584,7 +596,7 @@ fn main() {
             });
             tray::install(app.handle())?;
             if !std::env::args_os().any(|arg| arg == START_IN_TRAY) {
-                WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?.build()?;
+                create_main_window(app.handle())?;
             }
             Ok(())
         })
