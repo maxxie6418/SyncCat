@@ -363,6 +363,9 @@ func TestRegularShortConnections(t *testing.T) {
 		},
 	}
 	s.sample(t.Context(), src, regularInterval, nil)
+	// Model consecutive regular ticks. Two synchronous calls can share the
+	// same millisecond, which correctly produces a sample_boundary gap.
+	s.tracker.at = s.tracker.at.Add(-regularInterval)
 	s.sample(t.Context(), src, regularInterval, nil)
 	s.ConnectionAction("A", "device_connect", "native", false)
 	page, err := s.Query(Query{Mode: "regular", Device: "A", To: time.Now().UnixMilli()})
