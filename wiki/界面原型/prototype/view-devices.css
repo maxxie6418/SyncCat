@@ -31,7 +31,7 @@
   min-width: 0; padding: 15px 18px; container: local-settings / inline-size;
   background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius-md); box-shadow: var(--shadow-card);
 }
-.device-settings-pane > .card, .device-settings-content > .card {
+.device-settings-pane:not(:has(.net-table)) > .card {
   padding: 0; border: 0; border-radius: 0; box-shadow: none;
 }
 .card.device-summary {
@@ -87,10 +87,11 @@
 .device-copy svg { width: 13px; height: 13px; flex: none; color: var(--text-muted); }
 .device-copy:hover, .device-copy:hover svg { color: var(--brand); }
 .device-copy:focus-visible { outline: 2px solid var(--brand); outline-offset: 3px; }
-.device-settings-pane > .device-tailnet-card {
-  margin-top: 16px;
-  padding-top: 14px;
-  border-top: 1px solid var(--border);
+.device-settings-content:has(.net-table):not(:has(#local-panel-profile[hidden])) {
+  padding: 0; border: 0; background: transparent; box-shadow: none;
+}
+.device-settings-content .card:has(> .net-table) {
+  margin-block: 12px;
 }
 .device-tailnet-content {
   display: flex;
@@ -194,4 +195,43 @@
   .device-metric:first-child { border-left: 0; padding-left: 0; }
   .device-reading svg { display: block; }
   .device-fact-id { grid-template-columns: 1fr; gap: 2px; }
+}
+
+/* 本机网络接口 */
+.net-table { container-type: inline-size; min-width: 0; }
+.net-row {
+  display: grid; grid-template-columns: minmax(0, 34fr) minmax(0, 24fr) minmax(0, 42fr);
+  align-items: baseline; gap: 12px; padding: 8px 12px; border-top: 1px solid var(--border); font-size: 12px;
+}
+.net-head, .net-row:hover { background: var(--bg-subtle); }
+.net-head, .net-label { color: var(--text-muted); font-size: 11px; }
+.net-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.net-ip { display: grid; justify-items: start; min-width: 0; }
+.net-copy, .net-toggle, .net-all, .net-bar button {
+  background: transparent; border: 0; padding: 0; color: var(--brand); font-size: 12px; cursor: pointer;
+}
+.net-copy { font-family: var(--font-mono); text-align: left; overflow-wrap: anywhere; max-width: 100%; line-height: 1.6; }
+.net-copy:hover, .net-all:hover { text-decoration: underline; text-underline-offset: 3px; }
+.net-toggle::after { content: ''; display: inline-block; margin: 0 0 3px 7px; width: 5px; height: 5px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+.net-toggle:has(+ :popover-open)::after { transform: translateY(2px) rotate(225deg); }
+.net-pop {
+  position: fixed; inset: auto; margin: 0; box-sizing: border-box; width: min(352px, 100vw - 24px);
+  padding: 8px; border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--shadow-float);
+  background: var(--bg-card); color: var(--text-primary); overflow: auto; overscroll-behavior: contain; font-size: 13px;
+}
+.net-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 6px 4px; overflow-wrap: anywhere; }
+.net-bar button { flex: none; color: var(--text-muted); width: 24px; font-size: 18px; }
+.net-pop .net-copy { display: block; width: 100%; padding: 5px 6px; border-radius: 5px; }
+.net-pop button:hover { background: var(--bg-hover); }
+.net-label { padding: 6px 6px 2px; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
+@container (max-width: 680px) {
+  .net-row { grid-template-columns: minmax(0, 1fr); gap: 5px; padding: 10px 0; }
+  .net-head { display: none; }
+  .net-name { font-weight: 600; white-space: normal; overflow-wrap: anywhere; }
+  .net-ip { grid-template-columns: 52px minmax(0, 1fr); align-items: baseline; }
+  .net-ip::before { content: attr(data-label); color: var(--text-muted); }
+  .net-ip > button { grid-column: 2; }
+}
+@media (pointer: coarse) {
+  :is(.net-toggle, .net-all, .net-copy, .net-bar button) { min-height: 40px; }
 }

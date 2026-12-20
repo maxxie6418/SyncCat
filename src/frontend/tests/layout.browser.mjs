@@ -11,6 +11,13 @@ const spaces = ['设计资料', '工作文档', '照片', '笔记'].map((label, 
 const stamp = new Date().toISOString();
 spaces[0].peers = [{ deviceId: 'peer', state: 'valid', observedAt: stamp, completion: 64.2, needItems: 408, needDeletes: 0 }];
 const snapshot = {
+  localInterfaces: [
+    { name: 'eth0', addresses: ['192.168.0.2', '192.168.0.3', '2001:db8::1', '2001:db8::2'] },
+    { name: 'eth1', addresses: Array.from({ length: 12 }, (_, i) => 'fd00::' + (i + 1)) },
+    { name: 'eth2', addresses: ['10.0.0.1'] },
+  ],
+  appVersion: '0.7.19', expectedEngineVersion: 'v2.1.7',
+  engineVersion: 'v2.1.7', tailnetVersion: 'v1.104.7', dataPorts: ['TCP 61008', 'QUIC 61008'], configDirectory: 'private-config',
   nasStorage: true, nasHostRoot: '/vol1/1000/Sync',
   engineState: 'ready', deviceId: 'local', deviceName: '测试节点', observedAt: stamp,
   devices: [{ id: 'peer', name: '对端', connected: true }], onlineDeviceCount: 1, spaces, activityAvailable: true,
@@ -20,6 +27,7 @@ const items = spaces.map(({ id: space }, id) => ({
   id, space, action: 'modified', device: 'peer', path: '文件' + id + '.md', at: Date.now() - id * 60000,
 }));
 const responses = {
+  tailnet: { state: 'connected', address: '100.64.0.9' },
   workspace: snapshot, 'activity/queue': { items: [], partial: false }, 'activity/conflicts': { items: [], partial: false }, activity: { items },
   'files/access': { mode: 'read' }, files: { items: [] },
   backups: { restic: true, webdav: true, tasks: [{ id: '1', name: '冷备', backend: 'local', space: spaces[0].id, enabled: true }] },
@@ -166,6 +174,92 @@ try {
   assert.equal(await page.locator('.extension-group').count(), 1);
   await button('清空筛选').click();
   assert.equal(await page.locator('.extension-group').count(), 2);
+  await navigate('设备管理');
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 800 });
+    const trigger = page.locator('.net-toggle').first();
+    await trigger.scrollIntoViewIfNeeded();
+    const positions = () => page.locator('.net-row').evaluateAll(rows =>
+      rows.map(row => [row.offsetTop, row.offsetHeight, row.getBoundingClientRect().top]));
+    const before = await positions();
+    await trigger.click();
+    const panel = page.locator('.net-pop:popover-open');
+    await panel.waitFor();
+    assert.deepEqual(await positions(), before);
+    assert.deepEqual(await panel.locator('.net-copy').allTextContents(), ['2001:db8::1', '2001:db8::2']);
+    const box = await panel.boundingBox();
+    assert.ok(box.x >= 0 && box.y >= 0 && box.x + box.width <= width && box.y + box.height <= 800);
+    await page.keyboard.press('Escape');
+    await panel.waitFor({ state: 'hidden' });
+    await button('查看全部 IPv6').click();
+    assert.equal(await panel.locator('.net-copy').count(), 14);
+    assert.ok(await panel.evaluate(el => el.clientHeight < el.scrollHeight));
+    await panel.evaluate(el => { el.scrollTop = 30; });
+    await button('关闭地址列表').click();
+    await panel.waitFor({ state: 'hidden' });
+    assert.deepEqual(await positions(), before);
+  }
+  await navigate('网络状态');
+  const graph = page.locator('.network-graph');
+  const metrics = page.locator('.network-metrics > .card');
+  const records = page.locator('.network-records');
+  assert.equal(await page.locator('.chrome-engine').innerText(), 'ST v2.1.7');
+  assert.equal(await page.locator('.chrome-engine').evaluate(el => getComputedStyle(el).borderTopWidth), '1px');
+  for (const width of [1392, 1060, 960, 390]) {
+    await page.setViewportSize({ width, height: 760 });
+    if (width === 390) await button('展开拓扑').waitFor();
+    const map = await graph.boundingBox();
+    const rate = await metrics.first().boundingBox();
+    const paths = await metrics.last().boundingBox();
+    const table = await records.boundingBox();
+    if (width >= 1060) {
+      assert.ok(map.x + map.width < rate.x && map.y === rate.y && rate.y < paths.y);
+    } else {
+      assert.ok(map.y + map.height < rate.y);
+      assert.equal(rate.y === paths.y, width > 780);
+    }
+    assert.ok(table.y > paths.y + paths.height);
+    assert.ok(await page.locator('.network-view').evaluate(el => el.scrollWidth <= el.clientWidth));
+    if (width === 1392) {
+      await page.locator('.topo-peers button').click();
+      await page.locator('.network-node-facts').getByText('对端', { exact: true }).waitFor();
+      await page.getByRole('dialog', { name: '对端 节点详情' }).waitFor();
+      await button('收起拓扑').click();
+      await page.locator('.topo-details').waitFor({ state: 'hidden' });
+      await button('展开拓扑').click();
+    }
+  }
+  await button('展开拓扑').click();
+  assert.ok((await metrics.last().boundingBox()).y > (await metrics.first().boundingBox()).y);
+  await page.locator('.topo-local button').click();
+  const nodeTip = page.locator('.topo-details');
+  await nodeTip.waitFor();
+  const tipBox = await nodeTip.boundingBox();
+  assert.ok(tipBox.x >= 0 && tipBox.x + tipBox.width <= 390 && tipBox.y >= 0 && tipBox.y + tipBox.height <= 760);
+  await page.locator('.network-view h1').click();
+  await nodeTip.waitFor({ state: 'hidden' });
+  await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', {
+    value: { async writeText(text) { window.copied = text; } },
+  }));
+  await page.setViewportSize({ width: 1392, height: 760 });
+  await page.locator('.identity').getByText('100.64.0.9').waitFor();
+  for (const width of [1392, 390]) {
+    await page.setViewportSize({ width, height: 760 });
+    await button('本机身份详情').click();
+    const identity = page.locator('#identity-popover');
+    await identity.waitFor();
+    const bounds = await identity.boundingBox();
+    assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= width && bounds.y >= 0 && bounds.y + bounds.height <= 760);
+    assert.doesNotMatch(await identity.innerText(), /配置目录|锁定引擎版本/);
+    await identity.getByText('本地 IP', { exact: true }).click();
+    assert.equal(await page.evaluate(() => window.copied), snapshot.localInterfaces.flatMap(row => row.addresses).join('、'));
+    await button('复制全部').click();
+    const copied = await page.evaluate(() => window.copied);
+    assert.match(copied, /Tailscale IP：100\.64\.0\.9/);
+    assert.doesNotMatch(copied, /private-config|配置目录/);
+    await page.keyboard.press('Escape');
+    await identity.waitFor({ state: 'hidden' });
+  }
   assert.deepEqual(errors, []);
   console.log('布局与筛选回归通过');
 } finally {

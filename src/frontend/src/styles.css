@@ -30,13 +30,29 @@ small, .muted { font-size: 11px; color: var(--text-muted); }
 .identity[aria-expanded="true"] { border-color: var(--brand); background: var(--brand-soft); }
 .identity-popover { position: absolute; z-index: 7; left: calc(100% + 10px); bottom: 14px; width: min(332px, calc(100vw - var(--sidebar-width) - 22px)); overflow: hidden; background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius-lg); box-shadow: var(--shadow-float); }
 .identity-popover-head, .identity-popover footer { display: flex; justify-content: space-between; align-items: center; gap: 8px; background: var(--bg-sidebar); }
-.identity-popover-head { padding: 10px 14px; border-bottom: 1px solid var(--border); }
-.copy-name { border: 0; padding: 2px 4px; color: var(--text-primary); background: transparent; font-size: 13.5px; font-weight: 650; overflow-wrap: anywhere; }
-.identity-fields { display: grid; padding: 8px; gap: 2px; max-height: min(300px, 42vh); overflow: auto; }
-.identity-fields button { display: grid; grid-template-columns: 75px minmax(0, 1fr); gap: 6px; align-items: start; border: 0; border-radius: var(--radius-sm); background: transparent; text-align: left; padding: 8px 10px; }
-.identity-fields button:hover, .copy-name:hover { background: var(--bg-hover); }
-.identity-fields button > span:first-child { color: var(--text-muted); font-size: 11.5px; }
-.identity-fields .mono { text-align: right; font-size: 11.5px; overflow-wrap: anywhere; }
+.node-name > span, .node-id, .copy-name > span:first-child, .identity-fields .mono {
+  min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.identity-row { width: 100%; }
+.identity-row > :last-child { flex: none; white-space: nowrap; }
+.identity-popover-head { padding: 12px 14px; border-bottom: 1px solid var(--border); }
+.copy-name {
+  display: flex; align-items: center; gap: 8px; min-width: 0; border: 0; padding: 3px 6px; margin: -3px -6px;
+  border-radius: 6px; color: var(--text-primary); background: transparent; font-size: 13.5px; font-weight: 650;
+}
+.copy-name .badge { flex: none; font-size: 10px; }
+.identity-fields { display: flex; flex-direction: column; padding: 8px; gap: 2px; max-height: min(300px, 100dvh - 224px); overflow-y: auto; overscroll-behavior: contain; }
+.identity-fields button {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) 13px; gap: 6px; align-items: center;
+  border: 0; border-radius: var(--radius-sm); background: transparent; text-align: left; padding: 8px 10px;
+  font-size: 11.5px; transition: background-color .13s ease;
+}
+.identity-fields button:enabled:hover, .copy-name:hover { background: var(--bg-hover); }
+.identity-fields button.copied:enabled { background: var(--green-soft); }
+.identity-fields button > span:first-child { color: var(--text-muted); margin-right: 4px; }
+.identity-fields .mono { text-align: right; }
+.identity-popover .icon { width: 13px; height: 13px; color: var(--text-muted); opacity: 0; }
+.identity-popover button:enabled:is(:hover, :focus-visible) .icon { opacity: .75; }
 .identity-popover footer { height: 44px; padding: 0 14px; border-top: 1px solid var(--border); }
 .main-content { min-height: 0; min-width: 0; display: flex; flex-direction: column; gap: 11px; overflow: auto; padding: 15px 18px; background: var(--bg-shell); }
 .main-content.is-flush { padding: 0; overflow: hidden; }

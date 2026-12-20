@@ -4,19 +4,19 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>SyncCat · 界面原型（模块化组件架构）</title>
-  <link rel="icon" type="image/svg+xml" href="../../src/frontend/src/assets/synccat-logo.svg" />
-  <link rel="stylesheet" href="prototype/tokens.css" />
-  <link rel="stylesheet" href="prototype/components.css" />
-  <link rel="stylesheet" href="prototype/network-topology.css" />
-  <link rel="stylesheet" href="prototype/network-metrics.css" />
-  <link rel="stylesheet" href="prototype/view-network.css" />
-  <link rel="stylesheet" href="prototype/view-devices.css" />
-  <link rel="stylesheet" href="prototype/device-peers.css" />
-  <link rel="stylesheet" href="prototype/tray-menu.css" />
-  <link rel="stylesheet" href="prototype/view-settings.css" />
-  <link rel="stylesheet" href="prototype/view-activity-recovery.css" />
-  <link rel="stylesheet" href="prototype/view-archive-services.css" />
-  <link rel="stylesheet" href="prototype/motion.css" />
+  <link rel="icon" type="image/svg+xml" href="../src/frontend/src/assets/synccat-logo.svg" />
+  <link rel="stylesheet" href="界面原型/prototype/tokens.css" />
+  <link rel="stylesheet" href="界面原型/prototype/components.css" />
+  <link rel="stylesheet" href="界面原型/prototype/network-topology.css" />
+  <link rel="stylesheet" href="界面原型/prototype/network-metrics.css" />
+  <link rel="stylesheet" href="界面原型/prototype/view-network.css" />
+  <link rel="stylesheet" href="界面原型/prototype/view-devices.css" />
+  <link rel="stylesheet" href="界面原型/prototype/device-peers.css" />
+  <link rel="stylesheet" href="界面原型/prototype/tray-menu.css" />
+  <link rel="stylesheet" href="界面原型/prototype/view-settings.css" />
+  <link rel="stylesheet" href="界面原型/prototype/view-activity-recovery.css" />
+  <link rel="stylesheet" href="界面原型/prototype/view-archive-services.css" />
+  <link rel="stylesheet" href="界面原型/prototype/motion.css" />
 </head>
 <body data-theme="light">
 
@@ -56,10 +56,10 @@
     <!-- 顶栏：左上角 Logo + 应用版本号 + ST 引擎版本号 -->
     <header class="window-chrome">
       <div class="chrome-left">
-        <img class="app-logo" alt="" src="../../src/frontend/src/assets/synccat-logo.svg" />
+        <img class="app-logo" alt="" src="../src/frontend/src/assets/synccat-logo.svg" />
         <span class="app-name">SyncCat</span>
         <span class="chrome-version mono" id="appVersionChip" data-tip="SyncCat 应用版本"></span>
-        <span class="chrome-version mono" id="engineVersionChip" data-tip="Syncthing 引擎版本"></span>
+        <span class="chrome-version chrome-engine mono" id="engineVersionChip" data-tip="Syncthing 引擎版本"></span>
         <span class="chrome-mode" id="modeLabel" hidden>HomeLab Web 端</span>
       </div>
       <div class="win-controls" id="winControls" role="group" aria-label="窗口控制">
@@ -167,31 +167,31 @@
   </div>
 
   <!-- 可复用组件库与分页面脚本（兼容 file:// 直接打开） -->
-  <script src="prototype/components.js"></script>
-  <script src="prototype/service-preview.js"></script>
-  <script src="prototype/recovery-sample-images.js"></script>
-  <script src="prototype/recovery-sample-documents.js"></script>
-  <script src="prototype/activity-recovery-preview.js"></script>
-  <script src="prototype/tray-menu.js"></script>
-  <script src="prototype/view-overview.js"></script>
-  <script src="prototype/view-developer.js"></script>
-  <script src="prototype/workflow-preview.js"></script>
-  <script src="prototype/network-preview.js"></script>
-  <script src="prototype/network-topology.js"></script>
-  <script src="prototype/network-metrics.js"></script>
-  <script src="prototype/view-network.js"></script>
-  <script src="prototype/view-spaces.js"></script>
-  <script src="prototype/view-browser.js"></script>
-  <script src="prototype/device-peers.js"></script>
-  <script src="prototype/device-proxy.js"></script>
-  <script src="prototype/view-devices.js"></script>
-  <script src="prototype/view-settings.js"></script>
-  <script src="prototype/view-activity.js"></script>
-  <script src="prototype/view-recovery-archive.js"></script>
-  <script src="prototype/view-recovery.js"></script>
-  <script src="prototype/view-backup.js"></script>
-  <script src="prototype/view-extensions.js"></script>
-  <script src="prototype/view-rules.js"></script>
+  <script src="界面原型/prototype/components.js"></script>
+  <script src="界面原型/prototype/service-preview.js"></script>
+  <script src="界面原型/prototype/recovery-sample-images.js"></script>
+  <script src="界面原型/prototype/recovery-sample-documents.js"></script>
+  <script src="界面原型/prototype/activity-recovery-preview.js"></script>
+  <script src="界面原型/prototype/tray-menu.js"></script>
+  <script src="界面原型/prototype/view-overview.js"></script>
+  <script src="界面原型/prototype/view-developer.js"></script>
+  <script src="界面原型/prototype/workflow-preview.js"></script>
+  <script src="界面原型/prototype/network-preview.js"></script>
+  <script src="界面原型/prototype/network-topology.js"></script>
+  <script src="界面原型/prototype/network-metrics.js"></script>
+  <script src="界面原型/prototype/view-network.js"></script>
+  <script src="界面原型/prototype/view-spaces.js"></script>
+  <script src="界面原型/prototype/view-browser.js"></script>
+  <script src="界面原型/prototype/device-peers.js"></script>
+  <script src="界面原型/prototype/device-proxy.js"></script>
+  <script src="界面原型/prototype/view-devices.js"></script>
+  <script src="界面原型/prototype/view-settings.js"></script>
+  <script src="界面原型/prototype/view-activity.js"></script>
+  <script src="界面原型/prototype/view-recovery-archive.js"></script>
+  <script src="界面原型/prototype/view-recovery.js"></script>
+  <script src="界面原型/prototype/view-backup.js"></script>
+  <script src="界面原型/prototype/view-extensions.js"></script>
+  <script src="界面原型/prototype/view-rules.js"></script>
   <script>
     // 1. 挂载初始视图
     let activePlatform = 'pc';

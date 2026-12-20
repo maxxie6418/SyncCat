@@ -3,18 +3,24 @@
 .network-scopes > button { max-width: 140px; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
 .network-scopes + .network-scope-select { display: none; }
 .network-view .page-header .network-scope-select { width: min(230px, calc(100% - 130px)); }
-.network-metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gutter); }
-.network-graph { scroll-margin-top: var(--gutter); }
+.network-workspace, .network-metrics { display: grid; gap: var(--gutter); min-width: 0; grid-template-columns: minmax(0, 1fr); }
+.network-workspace:not(.is-collapsed) { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
+.is-collapsed .network-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.network-graph { min-width: 0; scroll-margin-top: var(--gutter); }
+.network-graph > .card { height: 100%; }
+.network-node-facts { display: flex; flex-wrap: wrap; gap: 4px 14px; border-top: 1px solid var(--border); padding-top: 7px; color: var(--text-secondary); font-size: 11px; overflow-wrap: anywhere; }
 .network-graph .card-head:last-child { margin-bottom: 0; }
-.network-graph .topo-scroll { max-height: min(640px, 65dvh); overflow-y: auto; }
+.network-graph .topo-scroll { display: grid; flex: 1 1 auto; max-height: min(420px, 52dvh); overflow-y: auto; }
 .network-time-axis { display: flex; justify-content: space-between; gap: 4px; color: var(--text-muted); font: 10px var(--font-mono); }
 .network-paths { list-style: none; padding: 0; margin: 0; display: grid; gap: 9px; }
 .network-paths li { display: grid; grid-template-columns: minmax(92px, auto) 1fr auto minmax(27px, auto); align-items: center; gap: 6px; color: var(--text-secondary); font-size: 11px; }
 .network-paths .meter-track > i { background: var(--tone); }
 .network-paths strong { text-align: right; }
-.network-filters { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr) auto; gap: 8px; margin-block: 10px 6px; }
+.network-records .tabs-bar { flex-wrap: wrap; gap: 4px 12px; margin-bottom: 6px; }
+.network-filters { display: grid; grid-template-columns: auto minmax(100px, 162px) minmax(84px, 118px) minmax(84px, 106px) auto; gap: 6px; align-items: center; padding-bottom: 5px; }
+.network-filters input { grid-column: 2; }
 .network-filters > :is(.btn, .setting-select) { min-width: 0; min-height: 32px; }
-.network-filters > .muted { grid-column: 1 / -1; }
+.network-filters > .muted { white-space: nowrap; }
 .network-table-scroll { margin-top: 6px; overflow: auto; max-height: 330px; }
 .network-table { width: 100%; border-collapse: collapse; font-size: 12px; overflow-wrap: anywhere; }
 .network-table .text-btn { max-width: 100%; text-align: left; flex-wrap: wrap; justify-content: start; }
@@ -28,15 +34,20 @@
 .network-table .network-empty { padding: 22px 8px; text-align: center; color: var(--text-muted); }
 .network-compare { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; padding: 8px 0; }
 
+@media (max-width: 1059px) {
+  .network-workspace:not(.is-collapsed) { grid-template-columns: minmax(0, 1fr); }
+  .network-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 @media (max-width: 780px) {
+  .network-workspace .network-metrics { grid-template-columns: minmax(0, 1fr); }
   .network-view .network-scopes { display: none; }
   .network-scopes + .network-scope-select { display: revert; }
   .network-graph .text-btn, .network-table .text-btn { min-height: 40px; }
 }
 @media (max-width: 650px) {
-  .network-metrics { grid-template-columns: minmax(0, 1fr); }
-  .network-filters { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; }
-  .network-filters input { grid-column: 1 / -1; }
+  .network-filters { width: 100%; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; }
+  .network-filters input { grid-row: 1; grid-column: 1 / -1; }
+  .network-filters > .muted { display: none; }
   .network-table, .network-table tbody, .network-table tr, .network-table td { display: block; }
   .network-table thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
   .network-table tr { padding: 6px 0; border-bottom: 1px solid var(--border); }

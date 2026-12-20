@@ -2,14 +2,14 @@
 (function (global) {
   const ui = global.SyncCatUI;
 
-  const AI_HANDOFF_PROMPT = `请严格遵循 SyncCat 原子设计视觉规范（todo/TP02-界面与视觉设计/prototype/tokens.css & components.css & components.js）扩充新页面：
+  const AI_HANDOFF_PROMPT = `请严格遵循 SyncCat 原子设计视觉规范（wiki/界面原型/prototype/tokens.css & components.css & components.js）扩充新页面：
 1. 层级架构（Atomic Design）：
    - L0 令牌：全站读取 tokens.css 双主题变量，严禁硬编码十六进制色，数字/速率/时间/IP/版本统一 .mono。
    - L1 原子：使用 StatusDot / StatusBadge / TaskStateIcon / SpaceLibTag / IconBtn / TipIcon / ProgressTrack。
    - L2 分子：使用 SyncCatUI.pageHeader / kpiCard / taskRow，扁平无二次套框。
    - L3 有机体：面板使用 SyncCatUI.panelCard，表格包 .tbl-scroll，叠层遵守 Tooltip≤264 / Popover 332 / Toast 320 / Modal S·M·L。
    - L4 模板：弹性首页用 .view-fill + .grid-3/.grid-3-2；长内容页用 .view-doc（flex:none 防卡片挤压）。
-   - L5 页面：新页面放在 todo/TP02-界面与视觉设计/prototype/view-<name>.js，须验证 1080p/720p/960 窄窗与浅深双主题。`;
+   - L5 页面：新页面放在 wiki/界面原型/prototype/view-<name>.js，须验证 1080p/720p/960 窄窗与浅深双主题。`;
 
   const SNIPPETS = {
     pageHeader: `SyncCatUI.pageHeader({
@@ -124,7 +124,7 @@
       <div class="atom-grid">
         ${atomCard({
           name: 'SyncCat 猫头标志',
-          demoHtml: '<img class="app-logo" src="../../src/frontend/src/assets/synccat-logo.svg" alt="圆颊平额猫头" style="width:64px;height:64px;margin:0">',
+          demoHtml: '<img class="app-logo" src="../src/frontend/src/assets/synccat-logo.svg" alt="圆颊平额猫头" style="width:64px;height:64px;margin:0">',
           formulaHtml: 'B · 圆颊平额。顶栏使用 <code>26px</code> 图标，托盘预览使用 <code>32px</code> 按钮。'
         })}
         ${atomCard({
@@ -265,8 +265,8 @@
     /* L5: 页面与 AI 接手规范 */
     const l5PagesHtml = `
       <div class="spec-rules-list">
-        <div class="spec-rule"><span class="spec-rn">1</span><span><b>任务包文件组织：</b>所有视觉原型与原子模块集中存放在 <code>todo/TP02-界面与视觉设计/</code>，主入口为 <code>界面原型-main.html</code>，共享样式与组件库位于同级 <code>prototype/</code>（兼容 <code>file://</code> 双击直开）。</span></div>
-        <div class="spec-rule"><span class="spec-rn">2</span><span><b>扩充新页面步骤：</b>在 <code>prototype/</code> 下新建 <code>view-&lt;name&gt;.js</code>，优先调用 <code>SyncCatUI</code> 中的原子与分子拼装有机体，并在左侧导航与 <code>switchMainView</code> 中注册页面。</span></div>
+        <div class="spec-rule"><span class="spec-rn">1</span><span><b>原型文件组织：</b>主入口为 <code>wiki/界面原型-main.html</code>，共享样式与组件库位于 <code>wiki/界面原型/prototype/</code>（兼容 <code>file://</code> 双击直开）。</span></div>
+        <div class="spec-rule"><span class="spec-rn">2</span><span><b>扩充新页面步骤：</b>在 <code>wiki/界面原型/prototype/</code> 下新建 <code>view-&lt;name&gt;.js</code>，优先调用 <code>SyncCatUI</code> 中的原子与分子拼装有机体，并在左侧导航与 <code>switchMainView</code> 中注册页面。</span></div>
         <div class="spec-rule"><span class="spec-rn">3</span><span><b>不可违背的设计红线：</b>不给卡片内指标二次套灰底边框；不把长解释文案直铺主区；不让图表随窗口高度无限拉扯；不遗漏窄屏 <code>&lt;1060px</code> 单列降级验证。</span></div>
       </div>`;
 

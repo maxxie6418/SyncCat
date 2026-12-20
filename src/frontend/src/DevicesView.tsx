@@ -1,3 +1,4 @@
+import { NetworkInterfaces } from './NetworkInterfaces';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { Modal } from './Modal';
@@ -404,7 +405,6 @@ export function DevicesView({ ws, showPairing, exitDevice, initialDevice, sample
   const pairingTime = `${Math.floor(pairingSeconds / 60)}:${String(pairingSeconds % 60).padStart(2, '0')}`;
   const ready = snapshot?.engineState === 'ready';
   const interfaces = snapshot?.localInterfaces ?? [];
-  const localIPs = Array.from(new Set(interfaces.flatMap(item => item.addresses))).join('、');
   const peers = snapshot?.devices;
   const connectedCount = peers?.filter(device => !device.paused && device.connected === true).length;
   const knownConnections = peers?.every(device => device.paused || device.connected !== undefined);
@@ -461,20 +461,18 @@ export function DevicesView({ ws, showPairing, exitDevice, initialDevice, sample
       </div>}
       <div key={localTab} className="device-pane">
         {localTab === 'exit' ? <DeviceExitView ws={ws} initialDevice={exitDevice} records={exitRecords} saveRecord={saveExitRecord} /> : <>
-          <Card title="本机资料" tip={ws.web ? '本地 IP 来自容器网卡。点击设备 ID 或 IP 可复制。' : '点击设备名称、设备 ID 或本地 IP 可复制。'}>
+          <Card title="本机资料" tip="点击设备 ID 可复制。">
             <dl className="device-facts device-local-facts">
               <div><dt>设备 ID</dt><dd>{snapshot?.deviceId ? <LocalDeviceId id={snapshot.deviceId} copy={ws.copyDeviceId} /> : '—'}</dd></div>
               <div><dt>运行环境</dt><dd>{ws.web ? 'Docker 服务节点' : ws.desktopConnected ? '桌面客户端' : '网页预览'}</dd></div>
               <div><dt>SyncCat 版本</dt><dd className="mono">{snapshot?.appVersion || '—'}</dd></div>
               <div><dt>同步引擎</dt><dd className="mono">{snapshot?.engineVersion || '—'}</dd></div>
               <div><dt>引擎运行时长</dt><dd className="mono">{engineUptime(snapshot)}</dd></div>
-              <div><dt>本地 IP</dt><dd className="mono">{localIPs ? <button className="sp-copy" type="button" title="复制本地 IP"
-                onClick={() => void ws.copyValue(localIPs, '本地 IP')}>{localIPs}</button> : '未知'}</dd></div>
-              <div><dt>网络接口</dt><dd>{interfaces.map(item => item.name).join('、') || '未知'}</dd></div>
               <div><dt>同步数据端口</dt><dd className="mono">{snapshot?.dataPorts?.join('、') || '未知'}</dd></div>
               <div><dt>tsnet 版本</dt><dd className="mono">{snapshot?.tailnetVersion || '未知'}</dd></div>
             </dl>
           </Card>
+          <NetworkInterfaces interfaces={interfaces} web={ws.web} copy={ws.copyValue} />
           {(ws.web || ws.desktopConnected) && <TailnetCard connected={ws.connected} web={ws.web} />}
           <ResourceTrends ws={ws} />
         </>}

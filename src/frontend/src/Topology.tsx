@@ -1,8 +1,12 @@
+import { useCallback, useEffect, useId, useState } from 'react';
+import type { FocusEvent, MouseEvent, PointerEvent, ReactNode } from 'react';
+import { TopologyDetails } from './TopologyDetails';
+import type { NodeAnchor } from './TopologyDetails';
 import type { useTrafficHistory } from './EngineActivity';
-import { deviceEvidence, displayTime, engineStatus, formatBytes } from './model';
+import { deviceEvidence, displayTime, engineStatus } from './model';
 import type { Device } from './model';
 import type { Workspace } from './useWorkspace';
-import { Card, Icon, Tip } from './ui';
+import { Card, Icon } from './ui';
 
 export function peerName(device: Device) {
   return device.name || device.id.split('-')[0];
@@ -15,9 +19,9 @@ export function pathTone(path: Device['path']) {
   return 'neutral';
 }
 
-export function Topology({ ws, samples, title, selected, onSelect, openNetwork, expanded = true, onToggle }: {
+export function Topology({ ws, samples, title, selected, onSelect, openNetwork, expanded = true, onToggle, children }: {
   ws: Workspace; samples: ReturnType<typeof useTrafficHistory>; title: string; selected?: string; onSelect?: (id: string) => void;
-  openNetwork?: () => void; expanded?: boolean; onToggle?: () => void;
+  openNetwork?: () => void; expanded?: boolean; onToggle?: () => void; children?: ReactNode;
 }) {
   const snapshot = ws.snapshot;
   const ready = snapshot?.engineState === 'ready';
@@ -33,7 +37,38 @@ export function Topology({ ws, samples, title, selected, onSelect, openNetwork, 
     return { device, evidence, tone: paths.size === 1 ? pathTone([...paths][0]) : 'neutral' };
   });
   const localId = snapshot?.deviceId;
-  function select(id: string) { onSelect?.(id === selected ? '' : id); }
+  const tipId = useId();
+  const [anchor, setAnchor] = useState<NodeAnchor>();
+  const close = useCallback(() => setAnchor(undefined), []);
+  const peer = nodes.find(node => node.device.id === anchor?.id);
+  const visible = expanded && ready && anchor && (anchor.id === localId || Boolean(peer));
+  useEffect(() => {
+    if (anchor && !visible) close();
+  }, [anchor, visible, close]);
+
+  function interactions(id: string) {
+    const active = anchor?.id === id;
+    function previewNode(button: HTMLButtonElement) {
+      setAnchor(previous => previous?.pinned ? previous : { id, button, pinned: false });
+    }
+    return {
+      'aria-describedby': active && !anchor.pinned ? tipId : undefined,
+      'aria-expanded': active && anchor.pinned,
+      'aria-controls': active ? tipId : undefined,
+      'aria-pressed': onSelect ? selected === id : undefined,
+      onPointerEnter: (event: PointerEvent<HTMLButtonElement>) => {
+        if (event.pointerType !== 'touch') previewNode(event.currentTarget);
+      },
+      onPointerLeave: () => { if (active && !anchor.pinned) close(); },
+      onFocus: (event: FocusEvent<HTMLButtonElement>) => {
+        if (event.currentTarget.matches(':focus-visible')) previewNode(event.currentTarget);
+      },
+      onClick: (event: MouseEvent<HTMLButtonElement>) => {
+        setAnchor(active && anchor.pinned ? undefined : { id, button: event.currentTarget, pinned: true });
+        onSelect?.(id === selected ? '' : id);
+      },
+    };
+  }
 
   return <Card title={title} tip="所选通道与实际连接可能不同。活跃路径和流动虚线取自连续两次采样的收发字节增量，包含协议流量。单个文件是否送达仍需单独核对。"
     action={openNetwork ? <button type="button" className="text-btn" onClick={openNetwork}>
@@ -58,32 +93,22 @@ export function Topology({ ws, samples, title, selected, onSelect, openNetwork, 
             })}
           </svg> : null}
           <div className="topo-local">
-            <button type="button" className="topo-node is-local" aria-pressed={onSelect ? selected === localId : undefined}
-              title={onSelect ? '查看本机链路' : '复制本机 Device ID'} onClick={() => onSelect ? select(localId) : void ws.copyDeviceId()}>
-              <strong><i className="indicator tone-good" /><span title={snapshot.deviceName}>{snapshot.deviceName || '本机节点'}</span></strong>
+            <button type="button" className="topo-node is-local" {...interactions(localId)}>
+              <strong><i className="indicator tone-good" /><span>{snapshot.deviceName || '本机节点'}</span></strong>
               <span className="mono">{localId.split('-')[0]} · 本机</span>
             </button>
           </div>
           <div className="topo-peers">
             {nodes.map(({ device, evidence, tone }) => {
-              const { speed, totals } = evidence;
-              const traffic = ws.currentObservation && ws.connected && !ws.readError && totals;
-              const details = <>
-                <span className="mono">速率 {traffic && speed ? `↓ ${formatBytes(speed.incoming)}/s · ↑ ${formatBytes(speed.outgoing)}/s` : '未知'}</span>
-                <br /><span className="mono">当前连接累计 {traffic ? `↓ ${formatBytes(traffic.incoming)} · ↑ ${formatBytes(traffic.outgoing)}` : '未知'}</span>
-              </>;
-              const contents = <>
-                <strong><i className={`indicator tone-${tone}`} />{preview ? <Tip text={details}>{peerName(device)}</Tip> : <span title={peerName(device)}>{peerName(device)}</span>}</strong>
+              return <button key={device.id} type="button" className="topo-node" {...interactions(device.id)}>
+                <strong><i className={`indicator tone-${tone}`} /><span>{peerName(device)}</span></strong>
                 <span>{evidence.sync.label} · 已选 {evidence.route}</span>
                 {evidence.presence && <span>{evidence.presence.label}</span>}
                 {evidence.links.length > 0 && <>
                   <span>实际 {evidence.paths}{!preview && ' · ' + displayTime(evidence.pathAt)}</span>
                   <span>活跃 {evidence.activity}{!preview && evidence.trafficAt && ' · ' + displayTime(evidence.trafficAt)}</span>
                 </>}
-              </>;
-              return onSelect
-                ? <button key={device.id} type="button" className="topo-node" aria-pressed={selected === device.id} onClick={() => select(device.id)}>{contents}</button>
-                : <div key={device.id} className="topo-node">{contents}</div>;
+              </button>;
             })}
             {!peers.length && <span className="canvas-note">{snapshot.devices ? '尚无对端设备' : '对端设备待读取'}</span>}
           </div>
@@ -94,6 +119,10 @@ export function Topology({ ws, samples, title, selected, onSelect, openNetwork, 
       <span className="tone-good"><i />原生 TCP/QUIC</span><span className="tone-active"><i />Tailnet</span>
       <span className="tone-warning"><i />Syncthing 中继</span><span className="tone-neutral"><i />多路径 / 未连接 / 未知</span>
     </div>
+    {visible && <TopologyDetails anchor={anchor} id={tipId} snapshot={snapshot} samples={samples} peer={peer}
+      current={Boolean(ws.currentObservation && ws.connected && !ws.readError)} close={close}
+      copy={!peer && preview ? ws.copyDeviceId : undefined} />}
+    {children}
     </>}
   </Card>;
 }

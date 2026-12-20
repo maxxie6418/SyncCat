@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom';
 import type { Status } from './model';
 
 const paths = {
+  copy: 'M9 9h12v12H9z M5 15H3V3h12v2',
   plus: 'M12 5v14M5 12h14',
   refresh: 'M20 7v5h-5M4 17v-5h5M5.4 8a7.5 7.5 0 0 1 12.4-2L20 9M4 15l2.2 3A7.5 7.5 0 0 0 18.6 16',
   folder: 'M3 7a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',

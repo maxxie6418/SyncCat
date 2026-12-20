@@ -42,9 +42,9 @@ function NetworkTable({ columns, empty, rows, visible = columns.length }: {
   </table></div>;
 }
 
-function RecentFiles({ ws, deviceId }: { ws: Workspace; deviceId?: string }) {
+function useRecentFiles(ws: Workspace, enabled: boolean, deviceId?: string) {
   const snapshot = ws.snapshot;
-  const queue = useFileQueue(ws.web, ws.connected && snapshot?.engineState === 'ready');
+  const queue = useFileQueue(ws.web, enabled && ws.connected && snapshot?.engineState === 'ready');
   const [search, setSearch] = useState('');
   const [space, setSpace] = useState('');
   const [status, setStatus] = useState('');
@@ -67,23 +67,25 @@ function RecentFiles({ ws, deviceId }: { ws: Workspace; deviceId?: string }) {
       cells: [item.path, names.get(item.space) ?? item.space, '本机范围', '接收', '未知', '已应用', '本机完成', displayTime(item.at) || '—'],
     })),
   ];
-  return <>
-    <div className="network-filters">
-      <input className="setting-select" type="search" aria-label="筛选最近传输文件" placeholder="文件名或路径"
-        value={search} onChange={event => setSearch(event.target.value)} />
-      <select className="setting-select" aria-label="筛选传输空间" value={space} onChange={event => setSpace(event.target.value)}>
-        <option value="">全部空间</option>{Array.from(names, ([id, label]) => <option key={id} value={id}>{label}</option>)}
-      </select>
-      <select className="setting-select" aria-label="筛选传输状态" value={status} onChange={event => setStatus(event.target.value)}>
-        <option value="">全部状态</option><option value="syncing">传输中</option><option value="sync-waiting">等待中</option><option value="complete">本机完成</option>
-      </select>
-      <button type="button" className="btn" onClick={queue.refresh}>刷新</button>
-      {queue.value?.partial && <span className="muted" role="status">部分队列未读取</span>}
-    </div>
+  const actions = <div className="network-filters">
+    {queue.value && <span className="muted">{rows.length} 条</span>}
+    <input className="setting-select" type="search" aria-label="筛选最近传输文件" placeholder="文件名或路径"
+      value={search} onChange={event => setSearch(event.target.value)} />
+    <select className="setting-select" aria-label="筛选传输空间" value={space} onChange={event => setSpace(event.target.value)}>
+      <option value="">全部空间</option>{Array.from(names, ([id, label]) => <option key={id} value={id}>{label}</option>)}
+    </select>
+    <select className="setting-select" aria-label="筛选传输状态" value={status} onChange={event => setStatus(event.target.value)}>
+      <option value="">全部状态</option><option value="syncing">传输中</option><option value="sync-waiting">等待中</option><option value="complete">本机完成</option>
+    </select>
+    <button type="button" className="btn" onClick={queue.refresh}>刷新</button>
+  </div>;
+  const content = <>
+    {queue.value?.partial && <span className="muted" role="status">部分队列未读取</span>}
     <small className="muted">{deviceId && scope.localCount > 0 ? '已隐藏无法归属具体设备的本机记录。' : ''}本机已应用的文件，对端送达状态未知。</small>
     <NetworkTable columns={['文件', '空间', '对端或范围', '方向', '大小', '进度', '状态', '应用时间']} rows={rows}
       empty={queue.error ?? (queue.value ? '暂无符合条件的传输' : '等待读取本机传输')} />
   </>;
+  return { actions, content };
 }
 
 function ReadingsComparison({ ws, deviceId }: { ws: Workspace; deviceId?: string }) {
@@ -126,7 +128,7 @@ export function NetworkView({ ws, samples, openExit, exitRecords, initialTopolog
   const [selected, setSelected] = useState('');
   const graph = useRef<HTMLDivElement>(null);
   const [record, setRecord] = useState('transfers');
-  const [compact] = useState(() => window.matchMedia('(max-width: 1059px), (max-height: 720px)'));
+  const [compact] = useState(() => window.matchMedia('(max-width: 780px)'));
   const [expanded, setExpanded] = useState(() => initialTopology || !compact.matches);
   useEffect(() => {
     const resize = () => setExpanded(!compact.matches);
@@ -149,6 +151,7 @@ export function NetworkView({ ws, samples, openExit, exitRecords, initialTopolog
   const scopedPeers = peer ? [peer] : peers;
   const commands = ws.web ? webNetwork : desktop;
   const peerId = peer?.id;
+  const recent = useRecentFiles(ws, record === 'transfers', peerId);
   const readTailnetAddress = useCallback(async () => {
     if (peerId) {
       const connection = await commands.deviceNetwork({ action: 'device_network', deviceId: peerId });
@@ -191,6 +194,19 @@ export function NetworkView({ ws, samples, openExit, exitRecords, initialTopolog
         {scope.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
       </select>
     </header>
+    <div className={expanded ? "network-workspace" : "network-workspace is-collapsed"}>
+      <div ref={graph} className="network-graph">
+        <Topology ws={ws} samples={samples} title="设备拓扑" selected={current} onSelect={setSelected}
+          expanded={expanded} onToggle={() => setExpanded(!expanded)}>
+          {current && <div className="network-node-facts">
+            <strong>{peer ? peerName(peer) : local?.label}</strong>
+            <span>{peer ? '对端设备' : ws.web ? 'Docker 服务节点' : '桌面节点'}</span>
+            <span>Tailnet IP <b className="mono">{tailnetAddress.value || '未知'}</b></span>
+            {peer ? peer.lastConnectedAt && <span>最近连接 {displayTime(peer.lastConnectedAt)}</span>
+              : <span>引擎运行时长 {engineUptime(snapshot)}</span>}
+          </div>}
+        </Topology>
+      </div>
       <div className="network-metrics">
         <Card title="传输速率" action={<small>近 60 秒</small>}>
           <SpeedReadings rates={rates} />
@@ -210,9 +226,10 @@ export function NetworkView({ ws, samples, openExit, exitRecords, initialTopolog
           </ul>
         </Card>
       </div>
+    </div>
     <section className="card network-records" aria-label="网络观测记录">
       <Tabs label="观测记录类型" selection={{ id: record, change: setRecord }} items={[
-        { id: 'transfers', label: '最近传输', content: <RecentFiles ws={ws} deviceId={peerId} /> },
+        { id: 'transfers', label: '最近传输', ...recent },
         { id: 'events', label: '观测历史', content: <>
           <p className="muted observation-empty">常规观测按 7 天、32 MiB 双重上限留存。</p>
           {observation?.gap && <p className="muted observation-empty" role="status">采样中断 · {observationReason(observation.gap)}</p>}
@@ -238,9 +255,5 @@ export function NetworkView({ ws, samples, openExit, exitRecords, initialTopolog
         { id: 'compare', label: '通道对比', content: <ReadingsComparison key={peer?.id} ws={ws} deviceId={peer?.id} /> },
       ]} />
     </section>
-    <div ref={graph} className="network-graph">
-      <Topology ws={ws} samples={samples} title="设备拓扑" selected={current} onSelect={setSelected}
-        expanded={expanded} onToggle={() => setExpanded(!expanded)} />
-    </div>
   </div>;
 }

@@ -79,7 +79,7 @@ export function WindowChrome({ desktop, web, toolbar, appVersion, engineVersion,
       <div className="app-brand" {...dragRegion}>
         <strong className="app-name" {...dragRegion}>SyncCat</strong>
         {appVersion ? <span className="chrome-version mono" title={`SyncCat ${appVersion}`} {...dragRegion}>{/^\d/.test(appVersion) ? `v${appVersion}` : appVersion}</span> : null}
-        {engineVersion ? <span className="chrome-version mono" title={`锁定的 Syncthing 版本 ${engineVersion}`} {...dragRegion}>ST {engineVersion}</span> : null}
+        {engineVersion ? <span className="chrome-version chrome-engine mono" title={`锁定的 Syncthing 版本 ${engineVersion}`} {...dragRegion}>ST {engineVersion}</span> : null}
         {!desktop && <span className="chrome-mode">{web ? 'HomeLab 服务节点' : '网页预览'}</span>}
       </div>
     </div>

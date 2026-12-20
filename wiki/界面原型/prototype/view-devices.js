@@ -16,9 +16,14 @@
   const profiles = {
     pc: {
       ...installation,
-      id: 'office-a', name: 'Office-PC-A', type: 'Windows · 桌面节点', ip: '100.84.12.9', localIp: '192.168.1.109',
+      id: 'office-a', name: 'Office-PC-A', type: 'Windows · 桌面节点', ip: '100.84.12.9',
+      interfaces: [
+        { name: '以太网', ipv4: ['192.168.1.109'], ipv6: ['2001:db8:84:12::109', '2001:db8:84:12:2911:45df:dafe:8a64'] },
+        { name: 'Bettbox', ipv4: ['198.18.0.1'], ipv6: ['fdfe:dcba:9876::1'] },
+        { name: 'vEthernet (WSL (Hyper-V firewall))', ipv4: ['172.18.224.1'], ipv6: [] }
+      ],
       deviceId: 'B72WHX2-7MXSC27-SN6JT3J-WMD7YG4-MYDNML5-ZQZ76W7-2LOV4ZM-75EP4QA',
-      runtime: 'Windows 11 · Build 26100 · x64', networkInterface: '以太网', managementUi: 'Tauri 2 桌面端', uptime: '3 天 14 小时',
+      runtime: 'Windows 11 · Build 26100 · x64', managementUi: 'Tauri 2 桌面端', uptime: '3 天 14 小时',
       configDir: '%AppData%\\SyncCat\\config', dataDir: '%LocalAppData%\\SyncCat\\data',
       metrics: {
         cpu: { current: 2.4, mean: 1.8, samples: [1, 1.4, 1.2, 1.7, 1.6, 2.3, 1.8, 1.6, 1.9, 2.1, 1.7, 2.4] },
@@ -28,9 +33,9 @@
     },
     web: {
       ...installation,
-      id: 'hub', name: 'HomeLab-Hub', type: 'Docker · 服务节点', ip: '100.84.12.2', localIp: '172.18.0.2',
+      id: 'hub', name: 'HomeLab-Hub', type: 'Docker · 服务节点', ip: '100.84.12.2', interfaces: [{ name: 'eth0', ipv4: ['172.18.0.2'], ipv6: [] }],
       deviceId: 'SLYBLSE-ERYGDZ3-HFDSGL7-WSPZG5N-QNQHYAF-KT34SLR-3UEK6ER-HEKP2QT',
-      runtime: 'Linux 容器 · amd64', networkInterface: 'eth0 · Docker 桥接网络', managementUi: 'HomeLab Web', uptime: '28 天 6 小时',
+      runtime: 'Linux 容器 · amd64', managementUi: 'HomeLab Web', uptime: '28 天 6 小时',
       configDir: '/config/synccat', dataDir: '/var/lib/synccat',
       metrics: {
         cpu: { current: 1.6, mean: 1.2, samples: [0.8, 1, 0.9, 1.2, 1.7, 1.2, 1.1, 0.9, 1, 1.1, 1.3, 1.6] },
@@ -114,18 +119,60 @@
     </section>`;
   }
 
+  function networkCard(profile, isDesktop) {
+    const rows = profile.interfaces;
+    const groups = rows.filter(row => row.ipv6.length);
+    const address = ip => `<button class="net-copy" data-device-copy="${ip}" data-copy-label="本地 IP" title="复制 ${ip}">${ip}</button>`;
+    function list(items, id, all = false) {
+      const title = all ? '全部 IPv6 地址' : items[0].name + ' · IPv6';
+      const label = all ? '查看全部 IPv6' : items[0].ipv6.length + ' 个地址';
+      return `<button class="${all ? 'net-all' : 'net-toggle'}" popovertarget="${id}" aria-label="${all ? label : title + '，' + label}">${label}</button>
+        <div class="net-pop" id="${id}" popover="auto" role="group" aria-label="${title}">
+          <div class="net-bar"><strong>${title}</strong><button aria-label="关闭地址列表" popovertarget="${id}" popovertargetaction="hide">×</button></div>
+          ${items.map(row => (all ? '<div class="net-label">' + row.name + '</div>' : '') + row.ipv6.map(address).join('')).join('')}
+        </div>`;
+    }
+    return ui.panelCard({
+      title: '网络接口 · ' + rows.length,
+      tip: isDesktop ? '点击单个 IP 地址可复制。' : '显示容器网卡。点击单个 IP 地址可复制。',
+      rightHtml: groups.length ? list(groups, 'ipv6-all', true) : '',
+      bodyHtml: `<div class="net-table">
+        <div class="net-row net-head"><span>接口名称</span><span>IPv4</span><span>IPv6</span></div>
+        ${rows.map((row, index) => `<div class="net-row">
+          <div class="net-name" title="${row.name}">${row.name}</div>
+          <div class="net-ip" data-label="IPv4">${row.ipv4.map(address).join('') || '—'}</div>
+          <div class="net-ip" data-label="IPv6">${row.ipv6.length ? list([row], 'ipv6-' + index) : '—'}</div>
+        </div>`).join('')}
+      </div>`
+    });
+  }
+
+  function placeAddresses(panel, trigger) {
+    const rect = trigger.getBoundingClientRect();
+    const width = Math.min(352, innerWidth - 24);
+    const side = rect.right + 8 + width <= innerWidth - 12;
+    const above = rect.top - 16;
+    const below = innerHeight - rect.bottom - 16;
+    const flip = !side && below < 180 && above > below;
+    const left = side ? rect.right + 8 : Math.max(12, rect.right - width);
+    const top = side ? Math.max(12, Math.min(rect.top - 8, innerHeight - 268)) : rect.bottom + 4;
+    Object.assign(panel.style, {
+      left: left + 'px', top: flip ? 'auto' : top + 'px',
+      bottom: flip ? innerHeight - rect.top + 4 + 'px' : 'auto',
+      maxHeight: Math.min(256, side ? innerHeight - 24 : flip ? above : below) + 'px',
+    });
+  }
+
   function deviceDetails(profile, isDesktop) {
     return ui.panelCard({
       title: '本机资料',
       rightHtml: '<button type="button" class="btn btn-sm" data-rename-local>修改本机名称</button>',
-      tip: 'HomeLab 显示容器网卡地址。点击设备 ID 可复制完整值。',
+      tip: '点击设备 ID 可复制完整值。',
       bodyHtml: `<dl class="device-facts">
         <div class="device-fact device-fact-id"><dt>设备 ID</dt><dd class="mono">${copyValue('设备 ID', profile.deviceId)}</dd></div>
         <div class="device-fact"><dt>运行环境</dt><dd>${profile.runtime}</dd></div>
         <div class="device-fact"><dt>引擎运行时长</dt><dd>${profile.uptime}</dd></div>
-        <div class="device-fact"><dt>本地 IP${isDesktop ? '' : '（容器网卡）'}</dt><dd class="mono">${copyValue('本地 IP', profile.localIp)}</dd></div>
         <div class="device-fact"><dt>管理界面</dt><dd>${profile.managementUi}</dd></div>
-        <div class="device-fact"><dt>网络接口</dt><dd>${profile.networkInterface}</dd></div>
         <div class="device-fact"><dt>组网方式</dt><dd>${profile.network}</dd></div>
         <div class="device-fact"><dt>引擎管理监听</dt><dd class="mono">${copyValue('引擎管理监听', profile.guiAddress)}</dd></div>
         <div class="device-fact"><dt>同步数据端口</dt><dd class="mono">${profile.syncPort} · TCP / QUIC</dd></div>
@@ -199,7 +246,7 @@
       const isDesktop = platform === 'pc';
       const profile = profiles[platform];
       functions.hidden = !isDesktop || localTab.getAttribute('aria-selected') !== 'true';
-      const details = deviceDetails(profile, isDesktop) + tailnetCard(profile, tailnet[platform].enabled, tailnet[platform].retains);
+      const details = deviceDetails(profile, isDesktop) + networkCard(profile, isDesktop) + tailnetCard(profile, tailnet[platform].enabled, tailnet[platform].retains);
       if (!isDesktop) {
         functions.replaceChildren();
         local.innerHTML = summary(profile, false) + `<div class="device-settings-content">${details}</div>`;
@@ -229,6 +276,17 @@
       cloudTab.click();
       peers.addDevice();
     });
+
+    local.addEventListener('beforetoggle', event => {
+      const panel = event.target;
+      if (panel.matches('.net-pop') && event.newState === 'open') placeAddresses(panel, panel.previousElementSibling);
+    }, true);
+    function dismissAddresses(event) {
+      const panel = local.querySelector('.net-pop:popover-open');
+      if (panel && panel !== event.target) panel.hidePopover();
+    }
+    window.addEventListener('resize', dismissAddresses);
+    document.addEventListener('scroll', dismissAddresses, true);
 
     local.addEventListener('click', event => {
       if (event.target.closest('[data-rename-local]')) {

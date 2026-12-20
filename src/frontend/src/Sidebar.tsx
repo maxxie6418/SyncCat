@@ -6,6 +6,23 @@ import { engineStatus, spaceStatus } from './model';
 import { Badge, Icon } from './ui';
 import type { Workspace } from './useWorkspace';
 
+import type { Snapshot } from './model';
+import { desktop } from './runtime';
+import { useResourceQuery } from './web/consoleState';
+import { webNetwork } from './web/requests';
+
+function syncLabel(snapshot: Snapshot) {
+  const { spaces, transferPaused } = snapshot;
+  if (transferPaused) return '已暂停';
+  if (!spaces.length) return '暂无空间';
+  const states = spaces.map(spaceStatus);
+  if (states.some(state => state.tone === 'error')) return '空间异常';
+  if (spaces.every(space => space.paused)) return '已暂停';
+  if (spaces.some(space => space.paused)) return '部分暂停';
+  if (spaces.some(space => space.state === 'syncing')) return '同步中';
+  return states.find(state => state.tone !== 'good')?.label ?? '空闲';
+}
+
 export function Sidebar({ ws, page, navigate, conflicts }: { conflicts?: Conflicts; ws: Workspace, page: Page, navigate: (page: Page) => void }) {
   const { snapshot } = ws;
   const count = conflicts?.items.length;
@@ -22,17 +39,39 @@ export function Sidebar({ ws, page, navigate, conflicts }: { conflicts?: Conflic
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
+  const online = ready && ws.connected && !ws.readError;
+  const badge = { ...status, label: online ? '在线' : status.label };
+  const network = ws.web ? webNetwork : desktop;
+  const tailnet = useResourceQuery(online ? network.tailnetStatus : null, 15000);
+  const address = online && tailnet.value?.state === 'connected' ? tailnet.value.address : undefined;
+  const tailnetLabel = address || (!online || tailnet.error ? 'Tailnet 未知'
+    : !tailnet.value ? '正在读取' : 'Tailnet 未连接');
+  const localIPs = [...new Set(snapshot?.localInterfaces?.flatMap(item => item.addresses))].join('、');
   const info = [
-    { label: '引擎状态', value: status.label },
-    { label: '传输状态', value: ready && !ws.readError && ws.connected
-      ? snapshot.transferPaused ? '全局暂停' : `${snapshot.spaces.filter(item => item.paused).length} 个空间暂停` : '未知' },
     { label: 'Device ID', value: snapshot?.deviceId },
+    { label: '本地 IP', value: localIPs },
+    { label: 'Tailscale IP', value: address },
     { label: 'SyncCat 版本', value: snapshot?.appVersion },
-    { label: '锁定引擎版本', value: snapshot?.expectedEngineVersion },
-    { label: '实测引擎版本', value: snapshot?.engineVersion },
-  ].flatMap(field => field.value ? [{ label: field.label, value: field.value }] : []);
+    { label: 'Syncthing 版本', value: snapshot?.engineVersion },
+    ...(snapshot?.expectedEngineVersion && snapshot.expectedEngineVersion !== snapshot.engineVersion
+      ? [{ label: '锁定引擎版本', value: snapshot.expectedEngineVersion }] : []),
+    { label: 'Tailscale 版本', value: snapshot?.tailnetVersion },
+    { label: '服务端口', value: snapshot?.dataPorts?.join('、') },
+    ...(ws.desktopConnected && !ws.web ? [{ label: '配置目录', value: snapshot?.configDirectory }] : []),
+  ];
   const name = snapshot?.deviceName;
-  const available = Boolean(name || info.length);
+  const available = Boolean(name || info.some(field => field.value));
+  const [copied, setCopied] = useState('');
+  const feedback = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(feedback.current), []);
+
+  async function copyField(value: string, label: string) {
+    if (await ws.copyValue(value, label)) {
+      window.clearTimeout(feedback.current);
+      setCopied(label);
+      feedback.current = window.setTimeout(() => setCopied(''), 500);
+    }
+  }
 
   function closePanel() {
     setExpanded(false);
@@ -60,7 +99,7 @@ export function Sidebar({ ws, page, navigate, conflicts }: { conflicts?: Conflic
 
   function copyAll() {
     const fields = name ? [{ label: '设备名称', value: name }, ...info] : info;
-    void ws.copyValue(fields.map(field => field.label + '：' + field.value).join('\n'), '本机身份信息');
+    void ws.copyValue(fields.filter(field => field.value).map(field => field.label + '：' + field.value).join('\n'), '本机身份信息');
   }
   function closeMenu() {
     setMenuOpen(false);
@@ -106,20 +145,24 @@ export function Sidebar({ ws, page, navigate, conflicts }: { conflicts?: Conflic
         setMenuOpen(false);
         setExpanded(value => !value);
       }}>
-      <span className="identity-row"><span className="node-name"><i className={`indicator tone-${status.tone}`} />{snapshot?.deviceName || '本机节点'}</span>
-        <Badge status={{ ...status, label: ready ? '在线' : status.label }} /></span>
-      <span className="identity-row"><span className="node-id mono">{snapshot?.deviceId?.split('-')[0] || '身份待读取'}</span>
-        {ready ? <span>{snapshot.spaces.length} 个空间</span> : null}</span>
+      <span className="identity-row"><span className="node-name"><i className={`indicator tone-${status.tone}`} /><span title={name}>{name || '本机节点'}</span></span>
+        <Badge status={badge} /></span>
+      <span className="identity-row"><span className="node-id mono" title={tailnetLabel}>{tailnetLabel}</span>
+        <span>{online && ws.currentObservation ? syncLabel(snapshot) : '状态未知'}</span></span>
     </button>
     {expanded && available ? <section ref={panel} id="identity-popover" className="identity-popover" role="dialog" aria-label="本机身份详情">
       <header className="identity-popover-head">
-        {name ? <button className="copy-name" title="复制设备名称" onClick={() => void ws.copyValue(name, '设备名称')}>{name}</button> : <strong>本机身份</strong>}
+        {name ? <button className="copy-name" type="button" title={`复制设备名称：${name}`} onClick={() => void copyField(name, '设备名称')}>
+          <span>{name}</span><Badge status={badge} /><Icon name="copy" />
+        </button> : <strong>本机身份</strong>}
         <button type="button" ref={closeButton} className="win-btn" aria-label="关闭本机身份详情" onClick={closePanel}>✕</button>
       </header>
-      <div className="identity-fields">{info.map(field => <button key={field.label} title={`复制${field.label}`} onClick={() => void ws.copyValue(field.value, field.label)}>
-        <span>{field.label}</span><span className="mono">{field.value}</span>
+      <div className="identity-fields">{info.map(({ label, value }) => <button key={label} type="button"
+        disabled={!value} title={value ? `复制${label}：${value}` : undefined} className={copied === label ? 'copied' : ''}
+        onClick={() => value && void copyField(value, label)}>
+        <span>{label}</span><span className="mono">{value || '—'}</span><Icon name="copy" />
       </button>)}</div>
-      <footer><small>点击名称或条目即可复制</small><button type="button" className="btn primary" onClick={copyAll}>复制全部</button></footer>
+      <footer><small>点击名称或任意条目即可复制</small><button type="button" className="btn primary" onClick={copyAll}>复制全部</button></footer>
     </section> : null}
   </aside>;
 }
