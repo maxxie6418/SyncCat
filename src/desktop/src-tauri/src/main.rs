@@ -109,7 +109,7 @@ struct ExportPicker(tokio::sync::Mutex<Option<String>>);
 #[tauri::command]
 async fn local_file(request: Value, backend: State<'_, Backend>, picker: State<'_, ExportPicker>) -> CommandResult {
     // Only the native save picker below may choose an export destination.
-    if !matches!(request["action"].as_str(), Some("list" | "info" | "preview" | "save" | "export_cancel")) {
+    if !matches!(request["action"].as_str(), Some("list" | "info" | "availability" | "preview" | "save" | "export_cancel")) {
         return Err("不支持的文件操作。".into());
     }
     if request["action"] == "export_cancel" {

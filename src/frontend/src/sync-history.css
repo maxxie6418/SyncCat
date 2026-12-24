@@ -1,0 +1,9 @@
+.batch-filters { display:flex; flex-wrap:wrap; gap:8px; }
+.batch-filters .setting-select { min-width:0; flex:1 1 135px; }
+.batch-row, .version-peer { display:grid; align-items:center; gap:12px; padding:12px 0; border-top:1px solid var(--border); overflow-wrap:anywhere; }
+.batch-row { grid-template-columns: 1fr 1.35fr 1.25fr .65fr; font-size:13px; }
+.batch-row small { display:block; margin-top:5px; color:var(--text-muted); }
+.batch-row [data-state=complete] { color:var(--success, #059669); }
+.version-peer { grid-template-columns:1fr 1fr; }
+.version-peer strong { text-align:right; }
+@media(max-width:780px) { .batch-row { grid-template-columns:1fr 1fr; } }

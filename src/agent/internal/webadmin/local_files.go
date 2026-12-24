@@ -55,6 +55,8 @@ func (c *Console) LocalFile(ctx context.Context, req LocalFileRequest) (any, err
 	}
 	defer root.Close()
 	switch req.Action {
+	case "availability":
+		return c.fileAvailability(ctx, root, req.Space, name)
 	case "list":
 		return listDirectory(root, name, req.Query, req.Offset)
 	case "open_directory":

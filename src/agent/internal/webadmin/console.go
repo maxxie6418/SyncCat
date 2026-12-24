@@ -49,6 +49,7 @@ func (a *webAdmin) consoleHandler(c *Console) http.Handler {
 	mux.HandleFunc("POST /api/console/space/ignores", a.requireVerification(c.spaceIgnores))
 	mux.HandleFunc("GET /api/console/space/version-settings", c.spaceVersionSettings)
 	mux.HandleFunc("POST /api/console/space/version-settings", a.requireVerification(c.spaceVersionSettings))
+	mux.HandleFunc("GET /api/console/file/availability", c.getAvailability)
 	mux.HandleFunc("GET /api/console/file", c.getFile)
 	mux.HandleFunc("PUT /api/console/file", a.requireVerification(c.putFile))
 	mux.HandleFunc("GET /api/console/versions", c.listVersions)

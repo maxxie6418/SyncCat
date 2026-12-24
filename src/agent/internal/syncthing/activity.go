@@ -26,6 +26,9 @@ type DeviceConnectionEvent struct {
 }
 
 type ActivityBatch struct {
+	Progress    []ProgressEvent
+	Gap         bool
+	Check       func(context.Context, string, string) ProgressEvent
 	Files       []FileEvent
 	Connections []DeviceConnectionEvent
 }
@@ -60,16 +63,18 @@ func (api engineAPI) activity(ctx context.Context, current, engine int64, after 
 		Time time.Time
 		Type string
 		Data struct {
+			CompletionData
+			Device                           string
 			Folder, Item, Path, Type, Action string
 			ID, ClientName, ClientVersion    string
 			ModifiedBy                       string
 			Error                            *string
 		}
 	}
-	if err := api.rest(ctx, "GET", "events?events=LocalChangeDetected,RemoteChangeDetected,ItemFinished,DeviceConnected&timeout=1&limit=256&since="+strconv.Itoa(after), nil, &items); err != nil {
+	if err := api.rest(ctx, "GET", "events?events=LocalChangeDetected,RemoteChangeDetected,ItemFinished,DeviceConnected,DeviceDisconnected,FolderCompletion&timeout=1&since="+strconv.Itoa(after), nil, &items); err != nil {
 		return engine, after, ActivityBatch{}, err
 	}
-	var result ActivityBatch
+	result := ActivityBatch{Check: api.checkProgress, Gap: engine != current}
 	// The filtered subscription starts with the first request. Seed metadata
 	// once for peers already connected before it was opened.
 	if engine != current {
@@ -89,7 +94,21 @@ func (api engineAPI) activity(ctx context.Context, current, engine int64, after 
 	}
 	var modifiers map[string]string
 	for _, event := range items {
+		if event.ID != after+1 {
+			result.Gap = true
+		}
 		after = max(after, event.ID)
+		if event.Type == "DeviceDisconnected" {
+			result.Progress = append(result.Progress, ProgressEvent{Device: event.Data.ID, At: event.Time, State: "interrupted"})
+			continue
+		}
+		if event.Type == "FolderCompletion" {
+			d := event.Data
+			if d.Folder != "" && d.Device != "" && d.Device != localDevice {
+				result.Progress = append(result.Progress, ProgressEvent{Space: d.Folder, Device: d.Device, At: event.Time, CompletionData: d.CompletionData, State: d.progressState()})
+			}
+			continue
+		}
 		if event.Type == "DeviceConnected" {
 			version := ""
 			if event.Data.ClientName == "syncthing" {

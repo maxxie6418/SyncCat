@@ -1,3 +1,4 @@
+import { CheckFile, SyncHistory } from '../SyncHistory';
 import { createPortal } from 'react-dom';
 import { Fragment, useCallback, useDeferredValue, useState } from 'react';
 import { formatBytes, isQueuedSpace, spaceStatus } from '../model';
@@ -87,7 +88,7 @@ function History({ tools, ws, recover, openFile, initialSpace = '', initialPath 
       <span className="activity-space">{spaces.find(space => space.id === event.space)?.label || event.space}</span>
       <span className="activity-device" title={event.device}>{event.device ? (devices.get(event.device) ?? event.device) : '未知'}</span>
       <div className="activity-result">
-        {deliveryEvents.has(event.action) ? <span className="muted">送达：未知</span> : null}
+        {canOpen && deliveryEvents.has(event.action) ? <CheckFile ws={ws} space={event.space} path={event.path} /> : null}
         {web && event.action === 'conflict-detected' && !pending.value?.items.some(item =>
           item.id === event.id && item.space === event.space && item.path === event.path)
           ? <span className="muted">{pending.error || pending.value?.partial || !pending.value ? '待处理状态未知' : '未匹配当前冲突'}</span>
@@ -340,6 +341,7 @@ export function ActivityPage({ ws, queue, initialSpace, initialPath, initialActi
   const currentQueue = { id: 'queue', label: '当前队列', content: <Queue ws={ws} openSpace={openSpace} initialSpace={queue ? initialSpace : undefined} /> };
   const items = [
     { id: 'history', label: '历史活动', content: <History tools={tools} ws={ws} recover={recover} openFile={openFile} initialSpace={initialSpace} initialPath={initialPath} initialAction={initialAction} /> },
+    { id: 'batches', label: '同步记录', content: <SyncHistory ws={ws} initialSpace={initialSpace} /> },
     currentQueue,
     ...(ws.web ? [{ id: 'signins', label: '登录记录', content: <SigninHistory /> }] : []),
   ];

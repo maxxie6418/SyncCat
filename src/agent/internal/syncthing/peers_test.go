@@ -152,7 +152,7 @@ func TestNativePeerLifecycle(t *testing.T) {
 	if err != nil || !hasVersion(events, a.device) {
 		t.Fatalf("device-connected event missed the peer version: %v, %v", events.Connections, err)
 	}
-	_, _, bootstrap, err := a.CaptureActivity()(ctx, 0, 0)
+	senderGen, senderCursor, bootstrap, err := a.CaptureActivity()(ctx, 0, 0)
 	if err != nil || !hasVersion(bootstrap, b.device) {
 		t.Fatalf("existing connection did not seed peer version: %v, %v", bootstrap.Connections, err)
 	}
@@ -280,6 +280,14 @@ func TestNativePeerLifecycle(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(bPath, spaceMarker, "only-on-a.txt")); !os.IsNotExist(err) {
 		t.Fatalf("local marker content appeared on the peer: %v", err)
 	}
+	waitForPeer(t, "A sees B holding the current file and a stable complete index", func() bool {
+		info, err := os.Stat(filepath.Join(aPath, "a.txt"))
+		if err != nil {
+			return false
+		}
+		result := a.FileAvailability(ctx, shared, "a.txt", info)
+		return result.Devices[b.device] == "available" && a.checkProgress(ctx, shared, b.device).State == "complete"
+	})
 	copyFile(bPath, "b.txt", "from B")
 	action(b, Request{Action: "scan", ID: shared})
 	waitForPeer(t, "B to A transfer", func() bool { return fileIs(aPath, "b.txt", "from B") })
@@ -341,6 +349,12 @@ func TestNativePeerLifecycle(t *testing.T) {
 		}
 		return false
 	})
+	_, _, batch, readErr := a.CaptureActivity()(ctx, senderGen, senderCursor)
+	if readErr != nil || !slices.ContainsFunc(batch.Progress, func(e ProgressEvent) bool {
+		return e.Device == b.device && e.Space == shared && e.State == "pending" && e.Sequence != nil
+	}) {
+		t.Fatalf("sender missing pending batch: %v, events: %+v", readErr, batch.Progress)
+	}
 	t.Logf("2 MiB transfer verified byte-for-byte, SHA-256 %x, peer completion 100%%", sha256.Sum256(queued))
 
 	// Use the same API as the desktop and server. In particular the fixture

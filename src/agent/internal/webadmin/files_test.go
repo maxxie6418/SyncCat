@@ -14,6 +14,33 @@ import (
 	"time"
 )
 
+func TestAvailabilityAuthorization(t *testing.T) {
+	a, err := OpenActivity(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	if _, err = a.db.Exec("INSERT INTO space_access VALUES('hidden','hidden')"); err != nil {
+		t.Fatal(err)
+	}
+	c := Console{Activity: a, Gate: make(chan struct{}, 1)}
+	w := httptest.NewRecorder()
+	c.getAvailability(w, httptest.NewRequest("GET", "/file/availability?space=hidden&path=test", nil))
+	if w.Code != 403 {
+		t.Fatalf("expected forbidden, got %d", w.Code)
+	}
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	for _, name := range []string{"../test", "/etc/file", ".stignore", "a/.hidden/file", "sub/../../test", "C:/temp/test", "missing"} {
+		if _, err := c.fileAvailability(t.Context(), root, "space", name); err == nil {
+			t.Fatal(name)
+		}
+	}
+}
+
 func TestPermissionOutageIsNotRevocation(t *testing.T) {
 	a, err := OpenActivity(t.TempDir())
 	if err != nil {

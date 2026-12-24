@@ -1082,6 +1082,10 @@ async function desktop() {
           return new Promise(resolve => { window.exportJob = { tag: args.tag, resolve }; });
         }
         if (command === 'local_file') {
+          if (args.request.action === 'availability') {
+            window.versionChecks = (window.versionChecks || 0) + 1;
+            return { at: Date.now(), state: 'matched', devices: { remote: 'available' } };
+          }
           if (args.request.action === 'export_cancel' && args.request.tag === window.exportJob?.tag) {
             window.cancelled++;
             window.exportJob.resolve(false);
@@ -1109,7 +1113,11 @@ async function desktop() {
   await page.locator('.file-facts').getByText('接收中 · 50% · 约 200 B/s').waitFor();
   await page.locator('.file-facts').getByText('当前队列未列出').waitFor();
   await page.locator('.file-facts').getByText('100% · 0 项待同步', { exact: false }).waitFor();
-  assert.equal(await page.locator('.file-facts div').filter({ hasText: '对端送达' }).locator('dd').innerText(), '未知');
+  assert.equal(await page.evaluate(() => window.versionChecks ?? 0), 0);
+  await button('核验当前版本').click();
+  await page.getByText('持有当前版本').waitFor();
+  assert.equal(await page.evaluate(() => window.versionChecks), 1);
+  await button('关闭弹窗').click();
   await button('复制完整路径').click();
   assert.equal(await page.evaluate(() => window.copied), 'C:\\Sync\\sample.txt');
   await button('复制相对路径').click();

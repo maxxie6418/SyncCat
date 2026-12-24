@@ -38,6 +38,7 @@ try {
   const page = await browser.newPage({ viewport: { width: 1000, height: 700 } });
   page.setDefaultTimeout(5000);
   const errors = [];
+  let lookups = 0;
   page.on('pageerror', error => errors.push(error.message));
   await page.route('**/*', route => {
     const url = new URL(route.request().url());
@@ -45,6 +46,15 @@ try {
     if (url.pathname.startsWith('/api/auth/')) return route.fulfill({ json: { signedIn: true } });
     if (url.pathname.startsWith('/api/console/')) {
       const key = url.pathname.slice('/api/console/'.length);
+      if (key === 'file/availability') {
+        lookups++;
+        assert.equal(url.searchParams.get('space'), 'space-0');
+        return route.fulfill({ json: { at: Date.now(), state: 'matched', devices: { peer: lookups === 1 ? 'temporary' : 'available' } } });
+      }
+      if (key === 'activity' && url.searchParams.has('batches')) {
+        return route.fulfill({ json: { batches: [{ space: 'space-0', device: 'peer', state: 'complete',
+          id: 10, initial: 33, remaining: 0, deletes: 0, bytes: 4003695, at: Date.now(), started: Date.now() - 51000 }] } });
+      }
       if (key === 'nas/directories') {
         const { directory, create } = route.request().postDataJSON();
         if (create) assert.deepEqual([directory, create], ['资料', '项目']);
@@ -122,6 +132,20 @@ try {
   await navigate('活动日志');
   const second = page.locator('.activity-event').nth(1);
   await second.waitFor();
+  assert.equal(lookups, 0);
+  await page.getByRole('tab', { name: '同步记录' }).click();
+  await page.locator('.batch-row').getByText('已追平').waitFor();
+  await page.getByLabel('批次目标设备').selectOption('peer');
+  await page.locator('.batch-row').getByText(/初始待同步 33/).waitFor();
+  assert.equal(lookups, 0);
+  assert.ok(await page.locator('.activity-view').evaluate(el => el.scrollWidth <= el.clientWidth));
+  await page.getByRole('tab', { name: '历史活动' }).click();
+  await button('核验当前版本').first().click();
+  await page.getByText('仅有临时块').waitFor();
+  await button('重新核验').click();
+  await page.getByText('持有当前版本').waitFor();
+  await button('关闭弹窗').click();
+  assert.equal(lookups, 2);
   const fillsLog = () => page.locator('.records-card').evaluate(card => {
     const main = card.closest('.main-content');
     const bottom = main.getBoundingClientRect().bottom - parseFloat(getComputedStyle(main).paddingBottom);
@@ -208,6 +232,7 @@ try {
   for (const width of [1392, 1060, 960, 390]) {
     await page.setViewportSize({ width, height: 760 });
     if (width === 390) await button('展开拓扑').waitFor();
+    else await page.locator('.network-workspace:not(.is-collapsed)').waitFor();
     const map = await graph.boundingBox();
     const rate = await metrics.first().boundingBox();
     const paths = await metrics.last().boundingBox();

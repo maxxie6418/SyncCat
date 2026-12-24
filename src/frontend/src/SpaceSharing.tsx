@@ -3,6 +3,7 @@ import type { FormEvent } from 'react';
 import { deviceEvidence, deviceSyncStatus, syncModeLabels } from './model';
 import type { Device, Space } from './model';
 import { peerProgress, progressText, shareStatus } from './spaceProgress';
+import { CheckFile, useLastBatches } from './SyncHistory';
 import { SpaceCheck } from './SpaceCheck';
 import type { ConflictNotice } from './useConflicts';
 import { eventLabels, groupActivity, useActivityHistory } from './useActivityHistory';
@@ -62,7 +63,8 @@ export function SpaceActivity({ space, ws, openActivity, conflicts, showConflict
         <button type="button" className="text-btn" title={label}
           onClick={() => openActivity(space.id, item.action, path)}>{label}</button>
         <span className="sp-activity-source" title={source}>{source}</span>
-        {conflict ? <button type="button" className="text-btn" onClick={() => showConflict(conflict)}>查看冲突</button> : <small>{item.action === 'applied' ? '本机已应用' : item.action === 'failed' ? '处理失败' : '对端送达未知'}</small>}
+        {conflict ? <button type="button" className="text-btn" onClick={() => showConflict(conflict)}>查看冲突</button> : item.batchTotal || item.action === 'deleted' || item.action === 'failed' || item.path.split('/').some(part => part.startsWith('.'))
+          ? <small>{item.action === 'failed' ? '处理失败' : '—'}</small> : <CheckFile ws={ws} space={space.id} path={item.path} />}
       </li>;
     })}</ul></div>}
   </section>;
@@ -112,6 +114,7 @@ export function SpaceSharing({ space, ws, openDevice, openQueue, showConflict, c
   const [stopping, setStopping] = useState<{ id: string; pending: boolean }>();
   const { snapshot } = ws;
   const current = ws.currentObservation;
+  const batches = useLastBatches(ws, space.id);
   const devices = new Map(snapshot?.devices?.map(device => [device.id, device]));
   const rows = (space.peers ?? []).map(peer => {
     const device = devices.get(peer.deviceId);
@@ -177,7 +180,7 @@ export function SpaceSharing({ space, ws, openDevice, openQueue, showConflict, c
               : progressText(peer).split(' · ')[0] + (state === 'paused' ? ' · 已暂停' : state === 'unknown' && peer.completion != null ? ' · 待核对' : '')}</span>
             {state === 'pending' && <button className="text-btn" type="button" onClick={() => openQueue(space.id)}>队列</button>}
           </div>
-          <div className="share-time">{time ? <time className="mono" dateTime={peer.observedAt}>{time}</time> : '暂无观测'}</div>
+          <div className="share-time">{time ? <time className="mono" dateTime={peer.observedAt}>{time}</time> : '暂无观测'}{batches.has(id) && <div>{batches.get(id)}</div>}</div>
         </li>;
       })}</ul>
     </div>}

@@ -20,10 +20,10 @@ export type DeviceNetworkRequest =
 
 type LocalFileRequest =
   | { action: 'list'; space: string; path: string; offset: number; q?: string }
-  | { action: 'preview' | 'info'; space: string; path: string }
+  | { action: 'preview' | 'info' | 'availability'; space: string; path: string }
   | { action: 'save'; space: string; path: string; text: string; tag: string };
 
-export type ActivityQuery = { q: string; space: string; action: string; device?: string; from?: number; to?: number; offset?: number; group?: boolean };
+export type ActivityQuery = { batches?: string; q: string; space: string; action: string; device?: string; from?: number; to?: number; offset?: number; group?: boolean };
 export type VersionSettings = { count: number; days: number; editable: boolean };
 
 // This boundary owns the desktop transport. Shared views only consume product data.

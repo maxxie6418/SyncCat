@@ -72,6 +72,15 @@ CREATE TABLE IF NOT EXISTS activity (
   UNIQUE(engine,event)
 );
 CREATE INDEX IF NOT EXISTS activity_by_time ON activity(at DESC);
+CREATE TABLE IF NOT EXISTS sync_batches (
+ id INTEGER PRIMARY KEY, space TEXT NOT NULL, device TEXT NOT NULL,
+ started INTEGER NOT NULL, at INTEGER NOT NULL, state TEXT NOT NULL,
+ initial INTEGER NOT NULL, bytes INTEGER, remaining INTEGER NOT NULL, deletes INTEGER NOT NULL,
+ base_seq INTEGER, gap INTEGER NOT NULL DEFAULT 0, checked INTEGER NOT NULL DEFAULT 0
+);
+CREATE UNIQUE INDEX IF NOT EXISTS open_batch ON sync_batches(space,device) WHERE state <> 'complete';
+CREATE INDEX IF NOT EXISTS batch_peer ON sync_batches(space,device,at DESC);
+CREATE INDEX IF NOT EXISTS batch_time ON sync_batches(at DESC);
 CREATE TABLE IF NOT EXISTS space_access (space TEXT PRIMARY KEY, mode TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS device_details (
   device TEXT PRIMARY KEY, connected_at INTEGER NOT NULL,
@@ -166,21 +175,26 @@ func (c *Console) RecordActivity(ctx context.Context) {
 }
 
 func (a *Activity) Record(ctx context.Context, read syncthing.ActivityReader) {
-	timer := time.NewTicker(3 * time.Second)
+	// Subscribe as soon as the engine is ready to catch short reconnects.
+	timer := time.NewTimer(0)
 	defer timer.Stop()
 	var engine int64
 	var cursor int
+	var gap bool
 	for {
 		select {
 		case now := <-timer.C:
+			timer.Reset(3 * time.Second)
 			_, _ = a.db.ExecContext(ctx, `DELETE FROM signin_history WHERE at < ?`, now.Add(-activityDays*24*time.Hour).UnixMilli())
 			func() {
 				poll, cancel := context.WithTimeout(ctx, 2*time.Second)
 				defer cancel()
 				generation, next, batch, err := read(poll, engine, cursor)
 				if err != nil {
+					gap = true
 					return
 				}
+				batch.Gap = batch.Gap || gap
 				tx, err := a.db.BeginTx(ctx, nil)
 				if err != nil {
 					return
@@ -208,8 +222,12 @@ func (a *Activity) Record(ctx context.Context, read syncthing.ActivityReader) {
 					now.Add(-activityDays*24*time.Hour).UnixMilli(), activityRows); err != nil {
 					return
 				}
+				if err := saveProgress(ctx, tx, batch, now); err != nil {
+					return
+				}
 				if tx.Commit() == nil {
-					engine, cursor = generation, next
+					a.checkBatches(ctx, batch)
+					engine, cursor, gap = generation, next, false
 				}
 			}()
 		case <-ctx.Done():
@@ -228,19 +246,21 @@ func (c *Console) logFileAction(ctx context.Context, space, path, action string)
 }
 
 type ActivityQuery struct {
-	Term   string `json:"q"`
-	Space  string `json:"space"`
-	Action string `json:"action"`
-	Device string `json:"device"`
-	From   int64  `json:"from"`
-	To     int64  `json:"to"`
-	Offset int    `json:"offset"`
-	Group  bool   `json:"group"`
+	Batches string `json:"batches"`
+	Term    string `json:"q"`
+	Space   string `json:"space"`
+	Action  string `json:"action"`
+	Device  string `json:"device"`
+	From    int64  `json:"from"`
+	To      int64  `json:"to"`
+	Offset  int    `json:"offset"`
+	Group   bool   `json:"group"`
 }
 
 type ActivityPage struct {
-	Items []activityEntry `json:"items"`
-	Next  int             `json:"next,omitempty"`
+	Batches []SyncBatch     `json:"batches,omitempty"`
+	Items   []activityEntry `json:"items"`
+	Next    int             `json:"next,omitempty"`
 }
 
 func (a *Activity) Query(ctx context.Context, query ActivityQuery, export bool) (ActivityPage, error) {
@@ -251,6 +271,9 @@ func (a *Activity) Query(ctx context.Context, query ActivityQuery, export bool) 
 	query.Offset = min(max(0, query.Offset), activityRows)
 	if query.To <= 0 {
 		query.To = time.Now().UnixMilli()
+	}
+	if query.Batches != "" && !export {
+		return a.batches(ctx, query)
 	}
 	limit, offset := 201, query.Offset
 	if export || query.Group {
@@ -390,7 +413,7 @@ func (c *Console) activityList(w http.ResponseWriter, r *http.Request) {
 	offset, _ := strconv.Atoi(params.Get("offset"))
 	export := params.Get("export") == "csv"
 	page, err := c.Activity.Query(r.Context(), ActivityQuery{
-		Term: params.Get("q"), Space: params.Get("space"), Action: params.Get("action"), Device: params.Get("device"),
+		Batches: params.Get("batches"), Term: params.Get("q"), Space: params.Get("space"), Action: params.Get("action"), Device: params.Get("device"),
 		From: from, To: to, Offset: offset, Group: params.Get("group") == "1",
 	}, export)
 	if err != nil {
