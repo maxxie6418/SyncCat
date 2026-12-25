@@ -57,7 +57,7 @@
 .folder-tree .muted { font-size: 11px; padding: 5px 10px; }
 .folder-line { display: flex; align-items: center; min-width: 92px; padding-inline: 6px; font-size: 12px; }
 .folder-line button { color: inherit; display: flex; align-items: center; gap: 6px; background: transparent; border: 0; height: 33px; padding: 0; }
-.folder-line .folder-toggle { flex: 0 0 22px; justify-content: center; }
+.folder-line .folder-indent, .folder-line .folder-toggle { flex: 0 0 22px; justify-content: center; }
 .folder-toggle .icon { width: 12px; height: 12px; }
 .folder-toggle[aria-expanded="true"] .icon { transform: rotate(90deg); }
 .folder-name { min-width: 0; flex: 1; }

@@ -230,6 +230,27 @@ try {
     return panes.length === 3 && panes.every((pane, index) =>
       pane.top === panes[0].top && (!index || Math.abs(pane.left - panes[index - 1].right) < 1));
   }));
+  const tree = page.locator('.folder-tree');
+  assert.equal(await tree.locator('.folder-toggle').count(), 0, '仅有文件的根目录不应显示展开按钮');
+  await page.route('**/api/console/files?*', route => {
+    const path = new URL(route.request().url()).searchParams.get('path');
+    const items = !path ? [{ name: 'Agent', path: 'Agent', directory: true },
+      { name: 'ZLibrary', path: 'ZLibrary', directory: true, hasDirectories: true }]
+      : path === 'ZLibrary' ? [{ name: 'Books', path: 'ZLibrary/Books', directory: true }]
+      : [{ name: 'test.txt', path: 'Agent/test.txt', size: 12 }];
+    return route.fulfill({ json: { items } });
+  });
+  await button('刷新目录').click();
+  await button('展开 ZLibrary').click();
+  await tree.getByText('Books').waitFor();
+  assert.equal(await tree.locator('.folder-toggle').count(), 2, '只有根目录和 ZLibrary 可以折叠');
+  await tree.getByText('Agent').click();
+  await page.getByText('test.txt', { exact: true }).waitFor();
+  assert.equal(await tree.getByText('无子目录').count(), 0);
+  assert.equal(await tree.locator('.folder-line[data-current] .folder-toggle').count(), 0);
+  await button('收起 ZLibrary').click();
+  await button('展开 ZLibrary').click();
+  await tree.getByText('Books').waitFor();
   await page.setViewportSize({ width: 960, height: 720 });
   await button('目录树').waitFor();
   await page.setViewportSize({ width: 1440, height: 900 });

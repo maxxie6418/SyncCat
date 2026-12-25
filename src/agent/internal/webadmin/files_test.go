@@ -183,6 +183,33 @@ func TestSelectedFileMetadataScopesAppliedTime(t *testing.T) {
 	}
 }
 
+func TestDirectoryHintsOnlyForVisibleChildren(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"Empty", "Agent/.stfolder", "ZLibrary/Books"} {
+		if err := os.MkdirAll(filepath.Join(dir, name), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "Agent", "readme.txt"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	var cache directoryCache
+	page, err := cache.list(root, ".", "", 0)
+	if err != nil || len(page.Items) != 3 {
+		t.Fatalf("list: %v, %d entries", err, len(page.Items))
+	}
+	for _, item := range page.Items {
+		if item.HasDirectories != (item.Name == "ZLibrary") {
+			t.Errorf("unexpected folder hint: %+v", item)
+		}
+	}
+}
+
 func TestDirectoryPageKeepsFoldersBeforeFiles(t *testing.T) {
 	dir := t.TempDir()
 	for i := 0; i < 201; i++ {

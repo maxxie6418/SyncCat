@@ -34,12 +34,13 @@ var errPath = errors.New("无法访问此空间内的路径。")
 var errChanged = errors.New("文件已发生变化，请刷新后重新操作。")
 
 type fileEntry struct {
-	Name       string `json:"name"`
-	Path       string `json:"path"`
-	Directory  bool   `json:"directory"`
-	Size       int64  `json:"size"`
-	ModifiedAt int64  `json:"modifiedAt"`
-	Preview    string `json:"preview,omitempty"`
+	Name           string `json:"name"`
+	Path           string `json:"path"`
+	Directory      bool   `json:"directory"`
+	HasDirectories bool   `json:"hasDirectories,omitempty"`
+	Size           int64  `json:"size"`
+	ModifiedAt     int64  `json:"modifiedAt"`
+	Preview        string `json:"preview,omitempty"`
 }
 
 func relativePath(value string, allowRoot bool) (string, error) {
@@ -220,7 +221,7 @@ func (cache *directoryCache) list(root *os.Root, name, query string, offset int)
 		for _, child := range hit.names[start:end] {
 			meta, e := dir.Lstat(child)
 			if e == nil && (meta.IsDir() || meta.Mode().IsRegular()) {
-				items = append(items, listedFile(name, child, meta))
+				items = append(items, listedFile(dir, name, child, meta, query == ""))
 			}
 		}
 		return fileListing{Items: items, Next: nextOffset(end, len(hit.names))}, nil
@@ -271,18 +272,43 @@ func (cache *directoryCache) list(root *os.Root, name, query string, offset int)
 	for _, entry := range visible[start:end] {
 		meta, e := entry.Info()
 		if e == nil && (meta.IsDir() || meta.Mode().IsRegular()) {
-			items = append(items, listedFile(name, entry.Name(), meta))
+			items = append(items, listedFile(dir, name, entry.Name(), meta, query == ""))
 		}
 	}
 	return fileListing{Items: items, Next: nextOffset(end, len(visible))}, nil
 }
 
-func listedFile(parent, child string, info os.FileInfo) fileEntry {
+// Probe only the first batch of immediate children. A positive hint lets
+// the tree expand before navigation. Opening a folder always reads its real listing.
+func hasChildDirectory(dir *os.Root, child string, info os.FileInfo) bool {
+	f, err := dir.Open(child)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	actual, err := f.Stat()
+	if err != nil || !os.SameFile(info, actual) {
+		return false
+	}
+	entries, _ := f.ReadDir(32)
+	for _, entry := range entries {
+		if entry.IsDir() {
+			if _, err := relativePath(entry.Name(), false); err == nil {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func listedFile(dir *os.Root, parent, child string, info os.FileInfo, probe bool) fileEntry {
 	kind := ""
 	if info.Mode().IsRegular() {
 		kind = previewKind(child)
 	}
-	return fileEntry{child, path.Join(parent, child), info.IsDir(), info.Size(), info.ModTime().UnixMilli(), kind}
+	return fileEntry{Name: child, Path: path.Join(parent, child), Directory: info.IsDir(),
+		HasDirectories: probe && info.IsDir() && hasChildDirectory(dir, child, info),
+		Size:           info.Size(), ModifiedAt: info.ModTime().UnixMilli(), Preview: kind}
 }
 
 func (c *Console) listFiles(w http.ResponseWriter, r *http.Request) {
@@ -347,7 +373,7 @@ type fileDetails struct {
 // A local apply event is historical evidence for this path, not a peer receipt.
 func (c *Console) describeFile(ctx context.Context, space, name string, file *os.File, info fs.FileInfo) fileDetails {
 	details := fileDetails{
-		fileEntry: fileEntry{path.Base(name), name, false, info.Size(), info.ModTime().UnixMilli(), previewKind(name)},
+		fileEntry: fileEntry{Name: path.Base(name), Path: name, Size: info.Size(), ModifiedAt: info.ModTime().UnixMilli(), Preview: previewKind(name)},
 		CreatedAt: creationTime(file, info),
 	}
 	if c.Activity != nil {
