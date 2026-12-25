@@ -65,7 +65,7 @@ export function SpaceActivity({ space, ws, openActivity, conflicts, showConflict
           onClick={() => openActivity(space.id, item.action, path)}>{label}</button>
         <span className="sp-activity-source" title={source}>{source}</span>
         {conflict ? <button type="button" className="text-btn" onClick={() => showConflict(conflict)}>查看冲突</button> : item.batchTotal || item.action === 'deleted' || item.action === 'failed' || item.path.split('/').some(part => part.startsWith('.'))
-          ? <small>{item.action === 'failed' ? '处理失败' : '—'}</small> : <CheckFile ws={ws} space={space.id} path={item.path} />}
+          ? <small>{item.action === 'failed' ? '处理失败' : '—'}</small> : <CheckFile eventId={item.id} ws={ws} space={space.id} path={item.path} />}
       </li>;
     })}</ul></div>}
   </section>;

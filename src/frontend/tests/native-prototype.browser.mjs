@@ -22,9 +22,20 @@ try {
     await page.locator('#activity-tab-batches').click();
     await page.getByLabel('批次目标设备').selectOption(other);
     const rows = page.locator('[data-batch-list] tbody tr');
-    assert.equal(await rows.count(),2);
+    assert.equal(await rows.count(),3);
+    assert.match(await rows.first().innerText(),/15:07:41/);
     assert.match(await rows.last().innerText(),/已追平/);
     await page.locator('#activity-tab-history').click();
+    const history = page.locator('#activity-pane-history');
+    for (const [type, file, result] of [['变动','参考目录.txt','缺少此前'], ['修改','架构日志.md','仍是旧版本'], ['新增','科学与工程的艺术.pdf','持有当前版本']]) {
+      await history.getByRole('button',{name:type,exact:true}).click();
+      await history.locator('[data-check$="' + file + '"]').click();
+      const detail = await page.locator('dialog').innerText();
+      assert.ok(detail.includes(result) && detail.includes('离线，无法核验'));
+      assert.ok(detail.includes(type === '新增' ? '15:07:41' : '未找到匹配批次'));
+      await page.keyboard.press('Escape');
+    }
+    await history.getByRole('button',{name:'全部',exact:true}).click();
     await page.locator('[data-check]').first().click();
     assert.ok((await page.locator('dialog').innerText()).includes(other));
     await page.keyboard.press('Escape');

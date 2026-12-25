@@ -692,6 +692,7 @@
     document.getElementById('btnVisualRules').addEventListener('click', () => {
       switchMainView(currentView === 'rules' ? lastContentView : 'rules');
     });
+    if (location.hash === '#activity') switchMainView('activity');
     if (/^#note(?:-(?:edit|create|locked|clear))?$/.test(location.hash)) {
       switchMainView('browser');
       document.querySelector('[data-br-note]')?.click();

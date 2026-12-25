@@ -10,7 +10,7 @@
       pcRoot: 'E:\\SyncCat',
       webRoot: '/data/synccat/syncCat',
       folders: [
-        { id: 'root', name: 'syncCat (根目录)', path: '/', depth: 0, count: 3 },
+        { id: 'root', name: 'syncCat (根目录)', path: '/', depth: 0, count: 4 },
         { id: 'ob', name: 'ob/', path: '/ob', depth: 1, count: 5 },
         { id: 'ob-project', name: '项目/', path: '/ob/项目', depth: 2, count: 1 },
         { id: 'ob-daily', name: '每日复盘/', path: '/ob/每日复盘', depth: 2, count: 2 },
@@ -21,6 +21,7 @@
           { kind: 'dir', target: 'ob', name: 'ob/', meta: '4 项' },
           { kind: 'file', id: 'sc-readme', name: 'SyncCat-设计备忘.md', ext: 'md', size: '18 KB', createdAt: '2026-11-24 09:12:30', modifiedAt: '2026-12-02 11:15:04', lastSyncedAt: '2026-12-02 11:15:09', synced: '已同步',
             content: '# SyncCat 核心设计备忘\n\n- 官方 Syncthing v2.0+ 引擎零改动静默托管。\n- Go 服务通过 REST / Events API 接入，本地仅管理已配置空间。\n- Web 端严格限定目录树边界，不暴露全局磁盘。\n\n```json\n{\n  "mode": "independent",\n  "engine": "st-v2.1.7"\n}\n```' },
+          { kind: 'file', id: 'sc-art', name: '科学与工程的艺术.pdf', ext: 'pdf', size: '2.31 MB', createdAt: '2026-12-04 15:07:14', modifiedAt: '2026-12-04 15:07:14', synced: '本机已索引' },
           { kind: 'file', id: 'sc-meta', name: 'space.config.json', ext: 'json', size: '1.4 KB', createdAt: '2026-11-23 15:30:00', modifiedAt: '2026-12-01 20:10:32', lastSyncedAt: '2026-12-01 20:10:36', synced: '已同步',
             content: '{\n  "folderId": "synccat-main-9a2f",\n  "label": "syncCat",\n  "versioning": "staggered-30d",\n  "watchedSubdirs": [\n    "ob/"\n  ],\n  "rescanIntervalS": 60\n}' }
         ],
@@ -486,7 +487,7 @@
               <div><dt>创建时间</dt><dd class="mono">${ui.esc(file.createdAt)}</dd></div>
               <div><dt>修改时间</dt><dd class="mono">${ui.esc(file.modifiedAt)}</dd></div>
               <div><dt>本机最近应用</dt><dd class="mono">${ui.esc(file.lastSyncedAt || '未知')}</dd></div>
-              <div><dt>对端送达</dt><dd><button class="text-btn" data-check-current="${ui.esc(currentPath(folder,file))}">核验当前版本</button></dd></div>
+              <div><dt>设备同步</dt><dd><button class="btn btn-sm" type="button" data-check-current="${ui.esc(currentPath(folder,file))}">查看同步情况</button></dd></div>
             </dl>
           </section>
           ${bodySection}
@@ -766,7 +767,7 @@
       if (event.target.closest('[data-scan-folder]')) ui.pushToast('已请求扫描当前目录 · 原型演示');
       if (event.target.closest('[data-scan-file]')) ui.pushToast('已请求扫描当前文件 · 原型演示');
       const check = event.target.closest('[data-check-current]');
-      if (check) global.checkCurrentVersion(check.dataset.checkCurrent, platform === 'web' ? 'HomeLab-Hub' : 'Office-PC-A');
+      if (check) global.checkCurrentVersion(check.dataset.checkCurrent, getSpace().name);
       if (platform === 'pc' && event.target.closest('[data-br-note]')) global.notePreview.open(getSpace(), host.querySelector('.browser-split'));
       if (event.target.closest('#btnBrowserOpenFolder')) ui.pushToast('本机目录样例 · ' + getSpace().pcRoot);
       if (event.target.closest('[data-web-upload]')) upload();

@@ -11,6 +11,7 @@ import (
 )
 
 type FileEvent struct {
+	Local  bool
 	ID     int
 	At     time.Time
 	Space  string
@@ -153,7 +154,7 @@ func (api engineAPI) activity(ctx context.Context, current, engine int64, after 
 			}
 		}
 		result.Files = append(result.Files, FileEvent{
-			ID: event.ID, At: event.Time, Space: event.Data.Folder, Path: filepath.ToSlash(name), Action: action, Device: device,
+			Local: event.Type == "LocalChangeDetected", ID: event.ID, At: event.Time, Space: event.Data.Folder, Path: filepath.ToSlash(name), Action: action, Device: device,
 		})
 	}
 	return current, after, result, nil

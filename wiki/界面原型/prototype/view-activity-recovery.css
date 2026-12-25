@@ -1,3 +1,13 @@
+.preview-dialog-sync { height: min(446px, 100%); }
+.preview-dialog-sync .preview-dialog-body { grid-template-columns: minmax(0, 1fr); }
+.sync-file, .sync-section { display: grid; gap: 6px; overflow-wrap: anywhere; }
+.sync-file strong { font-size: 15px; }
+.sync-line { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.sync-peers { border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.sync-peers .sync-line { padding: 8px 10px; }
+.sync-peers .sync-line + .sync-line { border-top: 1px solid var(--border); }
+.sync-section .kpi-sub, .sync-file .kpi-sub { margin: 0; line-height: 1.55; }
+
 .records-scope {
   color: var(--text-secondary);
   font-size: 11.5px;

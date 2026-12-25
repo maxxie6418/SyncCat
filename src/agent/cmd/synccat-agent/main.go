@@ -161,22 +161,13 @@ func run(ctx context.Context, manager *syncthing.Manager, network *tailnet.Manag
 		connectivity.MaintainIdentities(ctx, manager, network, gate)
 	}()
 	defer func() { cancel(); <-identityDone }()
-	content := &webadmin.Console{Manager: manager, State: state}
+	content := &webadmin.Console{Manager: manager, State: state, Gate: gate}
 	if activity, err := webadmin.OpenDesktopActivity(state); err == nil {
 		content.Activity = activity
 		stopped := make(chan struct{})
 		go func() {
 			defer close(stopped)
-			activity.Record(ctx, func(poll context.Context, engine int64, cursor int) (int64, int, syncthing.ActivityBatch, error) {
-				var read syncthing.ActivityReader
-				if err := invites.Local(poll, func() error {
-					read = manager.CaptureActivity()
-					return nil
-				}); err != nil {
-					return engine, cursor, syncthing.ActivityBatch{}, err
-				}
-				return read(poll, engine, cursor)
-			})
+			content.RecordActivity(ctx)
 		}()
 		defer func() { cancel(); <-stopped; _ = activity.Close() }()
 	}

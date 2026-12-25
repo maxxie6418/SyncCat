@@ -133,7 +133,7 @@ function FileFacts({ item, space, ws, dirty }: { item: Entry; space: string; ws:
     <div title="当前空间、同一路径最近一次成功应用的记录，不能确认对端已收到当前版本。">
       <dt>本机最近应用</dt><dd>{last ? dateTime.format(last) : '未知'}</dd>
     </div>
-    <div><dt>文件版本</dt>
+    <div><dt>设备同步</dt>
       <dd>{dirty ? '草稿尚未保存' : <CheckFile key={scope} ws={ws} space={space} path={item.path} />}</dd></div>
     {(peers.length > 0 || target) && <>
       <div><dt>目标设备</dt><dd>

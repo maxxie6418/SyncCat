@@ -81,7 +81,7 @@ function useRecentFiles(ws: Workspace, enabled: boolean, deviceId?: string) {
   </div>;
   const content = <>
     {queue.value?.partial && <span className="muted" role="status">部分队列未读取</span>}
-    <small className="muted">{deviceId && scope.localCount > 0 ? '已隐藏无法归属具体设备的本机记录。' : ''}这里只列出本机已应用的文件，可在活动日志核验当前版本。</small>
+    <small className="muted">{deviceId && scope.localCount > 0 ? '已隐藏无法归属具体设备的本机记录。' : ''}这里只列出本机已应用的文件，可在活动日志查看同步情况。</small>
     <NetworkTable columns={['文件', '空间', '对端或范围', '方向', '大小', '进度', '状态', '应用时间']} rows={rows}
       empty={queue.error ?? (queue.value ? '暂无符合条件的传输' : '等待读取本机传输')} />
   </>;

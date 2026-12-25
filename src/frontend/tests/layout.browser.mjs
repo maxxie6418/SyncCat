@@ -52,7 +52,10 @@ try {
       if (key === 'file/availability') {
         lookups++;
         assert.equal(url.searchParams.get('space'), 'space-0');
-        return route.fulfill({ json: { at: Date.now(), state: 'matched', devices: { peer: lookups === 1 ? 'temporary' : 'available' } } });
+        return route.fulfill({ json: { at: Date.now(), state: 'matched', size: 1200,
+          event: items.find(item => String(item.id) === url.searchParams.get('eventId')),
+          related: ['peer','unshared'].map((device, id) => ({ id, device, state:'complete', initial:1, bytes:1200, started:Date.now()-10000, at:Date.now() })),
+          devices: { peer: lookups === 1 ? 'temporary' : 'available' } } });
       }
       if (key === 'activity' && url.searchParams.has('batches')) {
         return route.fulfill({ json: { batches: [{ space: 'space-0', device: 'peer', state: 'complete',
@@ -178,8 +181,11 @@ try {
   assert.equal(lookups, 0);
   assert.ok(await page.locator('.activity-view').evaluate(el => el.scrollWidth <= el.clientWidth));
   await page.getByRole('tab', { name: '历史活动' }).click();
-  await button('核验当前版本').first().click();
+  await button('查看同步情况').first().click();
   await page.getByText('仅有临时块').waitFor();
+  await page.locator('.sync-detail').getByText(/修改/).waitFor();
+  assert.equal(await page.locator('.sync-batch').count(), 1);
+  await page.locator('.sync-batch').getByText('已追平').waitFor();
   await button('重新核验').click();
   await page.getByText('持有当前版本').waitFor();
   await button('关闭弹窗').click();

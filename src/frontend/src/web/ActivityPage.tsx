@@ -15,6 +15,7 @@ import { RecentTransfers } from '../RecentTransfers';
 import { desktop } from '../runtime';
 import { eventLabels, groupActivity, useActivityHistory, type ActivityEvent } from '../useActivityHistory';
 
+const commonActions = ['added', 'modified', 'change', 'deleted', 'applied', 'conflict-detected', 'archived', 'restore'];
 const deliveryEvents = new Set(['added', 'modified', 'deleted', 'change', 'applied', 'edit', 'upload']);
 const historyActions = new Set(['conflict', 'conflict-detected', 'restore', 'archived']);
 
@@ -83,14 +84,14 @@ function History({ tools, ws, recover, openFile, initialSpace = '', initialPath 
     const canOpen = event.action !== 'deleted' && spaces.some(item => item.id === event.space)
       && !event.path.split('/').some(part => part.startsWith('.'));
     return <li key={event.id} className="console-event activity-event"><time className="mono" title={new Date(event.at).toLocaleString()}>{new Date(event.at).toLocaleString('sv-SE').slice(5, 16)}</time>
-      <strong className="event-tag" data-action={event.action}>{eventLabels[event.action] ?? event.action}</strong><span className="activity-path" title={event.path}>
+      <strong className="event-tag" title={event.action === 'change' ? '记录不足，无法区分新增和修改' : undefined} data-action={event.action}>{eventLabels[event.action] ?? event.action}</strong><span className="activity-path" title={event.path}>
         {canOpen ? <button type="button" className="text-btn" onClick={() => openFile(event.space, event.path)}>{event.path}</button>
           : event.path}
       </span>
       <span className="activity-space">{spaces.find(space => space.id === event.space)?.label || event.space}</span>
       <span className="activity-device" title={event.device}>{event.device ? (devices.get(event.device) ?? event.device) : '未知'}</span>
       <div className="activity-result">
-        {canOpen && deliveryEvents.has(event.action) ? <CheckFile ws={ws} space={event.space} path={event.path} /> : null}
+        {canOpen && deliveryEvents.has(event.action) ? <CheckFile eventId={event.id} ws={ws} space={event.space} path={event.path} /> : null}
         {web && event.action === 'conflict-detected' && !pending.value?.items.some(item =>
           item.id === event.id && item.space === event.space && item.path === event.path)
           ? <span className="muted">{pending.error || pending.value?.partial || !pending.value ? '待处理状态未知' : '未匹配当前冲突'}</span>
@@ -104,12 +105,12 @@ function History({ tools, ws, recover, openFile, initialSpace = '', initialPath 
     : <button className="btn" disabled={web || !exportReady || exporting || !desktopConnected} onClick={() => void exportLocal()}>导出当前筛选</button>, tools)}
     <div className="records-filters" data-expanded={expanded}>
     <div className="segmented event-options" role="group" aria-label="常用活动">
-      {['', 'added', 'modified', 'deleted', 'applied', 'conflict-detected', 'archived', 'restore'].map(value =>
+      {['', ...commonActions].map(value =>
         <button key={value} type="button" aria-pressed={action === value} onClick={() => update('action', value)}>{eventLabels[value] ?? '全部'}</button>)}
     </div>
     <div className="filter-bar">
       <input className="setting-select" type="search" aria-label="搜索文件路径" placeholder="搜索文件名或路径" value={filter.q} onChange={event => update('q', event.target.value)} />
-      <select className="setting-select" data-extra={!!action && !['added', 'modified', 'deleted', 'applied', 'conflict-detected', 'archived', 'restore'].includes(action)} aria-label="按活动筛选" value={action} onChange={event => update('action', event.target.value)}>
+      <select className="setting-select" data-extra={!!action && !commonActions.includes(action)} aria-label="按活动筛选" value={action} onChange={event => update('action', event.target.value)}>
         <option value="">全部活动</option>
         {Object.entries(eventLabels).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
       </select>

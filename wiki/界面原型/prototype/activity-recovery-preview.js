@@ -66,9 +66,13 @@
         at: file.detectedAt, type: 'conflict', space: file.space, path: file.path,
         device: file.incoming.device, fileId: file.id
       })),
+      { at: today('15:07:24'), type: 'add', space: 'syncCat', path: '科学与工程的艺术.pdf', device: node,
+        basis: '本机记录到文件创建', size: '2.31 MB', batch: 'pdf', current: true },
+      { at: today('15:06:18'), type: 'change', space: 'syncCat', path: 'ob/参考目录.txt', device: node,
+        basis: '缺少此前的文件记录，无法区分新增和修改' },
       { at: today('15:10:07'), type: 'add', space: 'Eagle 资源库', path: 'images/参考/', device: node,
         summary: '同目录新增 24 项', items: Array.from({ length: 24 }, (_, i) => `素材-${String(i + 1).padStart(2, '0')}.png`) },
-      { at: today('14:28:12'), type: 'modify', space: 'syncCat', path: 'ob/架构日志.md', device: node, summary: '本机已修改' },
+      { at: today('14:28:12'), type: 'modify', space: 'syncCat', path: 'ob/2026-12-02-架构日志.md', device: node, basis: '已记录同一路径的旧版本', current: false },
       { at: today('14:22:05'), type: 'transfer', space: 'syncCat', path: 'ob/工作流清单.txt', device: node,
         summary: '本机已应用' },
       ...queue.filter(task => task.status === 'done').map(task => ({

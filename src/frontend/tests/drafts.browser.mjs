@@ -1396,7 +1396,11 @@ async function desktop() {
   await page.locator('.file-facts').getByText('当前队列未列出').waitFor();
   await page.locator('.file-facts').getByText('100% · 0 项待同步', { exact: false }).waitFor();
   assert.equal(await page.evaluate(() => window.versionChecks ?? 0), 0);
-  await button('核验当前版本').click();
+  const syncButton = page.locator('.file-facts .btn.sync-check');
+  assert.equal(await syncButton.innerText(), '查看同步情况');
+  assert.ok(await syncButton.evaluate(el => el.scrollWidth <= el.clientWidth && getComputedStyle(el).borderRadius !== '0px'));
+  await syncButton.click();
+  await page.getByText(/未找到匹配批次/).waitFor();
   await page.getByText('持有当前版本').waitFor();
   assert.equal(await page.evaluate(() => window.versionChecks), 1);
   await button('关闭弹窗').click();

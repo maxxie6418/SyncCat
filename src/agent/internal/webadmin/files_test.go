@@ -35,7 +35,7 @@ func TestAvailabilityAuthorization(t *testing.T) {
 	}
 	defer root.Close()
 	for _, name := range []string{"../test", "/etc/file", ".stignore", "a/.hidden/file", "sub/../../test", "C:/temp/test", "missing"} {
-		if _, err := c.fileAvailability(t.Context(), root, "space", name); err == nil {
+		if _, err := c.fileAvailability(t.Context(), root, "space", name, 0); err == nil {
 			t.Fatal(name)
 		}
 	}

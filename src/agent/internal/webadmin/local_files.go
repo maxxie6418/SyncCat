@@ -17,14 +17,15 @@ import (
 const maxLocalImage = 4 << 20
 
 type LocalFileRequest struct {
-	Action string `json:"action"`
-	Space  string `json:"space"`
-	Path   string `json:"path"`
-	Offset int    `json:"offset"`
-	Query  string `json:"q"`
-	Text   string `json:"text"`
-	Tag    string `json:"tag"`
-	Target string `json:"target"`
+	EventID int64  `json:"eventId"`
+	Action  string `json:"action"`
+	Space   string `json:"space"`
+	Path    string `json:"path"`
+	Offset  int    `json:"offset"`
+	Query   string `json:"q"`
+	Text    string `json:"text"`
+	Tag     string `json:"tag"`
+	Target  string `json:"target"`
 }
 
 type localPreview struct {
@@ -56,7 +57,7 @@ func (c *Console) LocalFile(ctx context.Context, req LocalFileRequest) (any, err
 	defer root.Close()
 	switch req.Action {
 	case "availability":
-		return c.fileAvailability(ctx, root, req.Space, name)
+		return c.fileAvailability(ctx, root, req.Space, name, req.EventID)
 	case "list":
 		return c.directories.list(root, name, req.Query, req.Offset)
 	case "open_directory":

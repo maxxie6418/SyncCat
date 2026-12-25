@@ -2,7 +2,7 @@
 (function (global) {
   const ui = global.SyncCatUI;
   const types = {
-    add: ['新增', 'blue'], modify: ['修改', 'blue'], delete: ['删除', 'gray'],
+    add: ['新增', 'green'], modify: ['修改', 'blue'], change: ['变动', 'gray'], delete: ['删除', 'gray'],
     transfer: ['完成', 'green'], conflict: ['冲突', 'red'], archive: ['归档', 'purple'], restore: ['恢复', 'purple']
   };
   const directions = { upload: '发送', download: '接收' };
@@ -22,18 +22,6 @@
   }
 
   const target = node => node === 'HomeLab-Hub' ? 'Office-PC-A' : 'HomeLab-Hub';
-  global.checkCurrentVersion = (path,node) => {
-    const dialog = ui.previewDialog({ title: '当前版本核验', bodyHtml: `
-      <strong class="mono">${ui.esc(path)}</strong>
-      <dl class="records-facts"><div><dt>${target(node)}</dt><dd>${ui.statusBadge('持有当前版本','green')}</dd></div>
-      <div><dt>Old-NAS</dt><dd>离线，无法核验</dd></div></dl>
-      <p class="preview-note">按当前引擎索引核验，无法由此确定发送方或历史接收时间。</p>
-      <button type="button" class="btn btn-sm" data-recheck>重新核验</button> <small class="kpi-sub" role="status"></small>` });
-    const stamp = () => dialog.querySelector('[role=status]').textContent = '样例观测 · ' + new Date().toLocaleTimeString();
-    dialog.querySelector('[data-recheck]').onclick = stamp;
-    stamp();
-  };
-
   function renderActivityPage(hostId, initialPreview, { openConflict, openVersion }) {
     const host = document.getElementById(hostId);
     let preview = initialPreview;
@@ -59,7 +47,7 @@
           </form>
           <div data-activity-results></div>
           <div class="records-foot activity-history-footer kpi-sub">
-            <span>留存上限 30 天 / 50 MB · 已用 14.2 MB · <span data-tip="样例记录在 15:05–15:08 存在采集缺口。">有采集缺口</span></span>
+            <span>留存上限 30 天 / 50 MB · 已用 14.2 MB · <span data-tip="样例记录在 15:05–15:07 存在采集缺口。">有采集缺口</span></span>
             <span data-activity-count role="status"></span>
           </div>
         </div>
@@ -100,19 +88,60 @@
     });
 
     const batchFilter = host.querySelector('[data-batch-filter]');
+    function sampleBatches() {
+      const other = target(preview.node);
+      return [
+        { space: 'syncCat', peer: other, count: 1, left: 0, start: '15:07:26', last: '15:07:41', label: '已追平', tone: 'green', id: 'pdf', size: '2.31 MB' },
+        { space: 'Eagle 资源库', peer: other, count: 86, left: 12, start: '14:21', last: '14:28', label: '待同步', tone: 'blue' },
+        { space: 'syncCat', peer: 'Old-NAS', count: 18, left: 18, start: '09:50', last: '10:11', label: '待核验', tone: 'amber' },
+        { space: 'syncCat', peer: other, count: 18, left: 0, start: '09:50', last: '09:52', label: '已追平', tone: 'green' }
+      ];
+    }
+
+    global.checkCurrentVersion = (path, space) => {
+      const event = preview.events.find(item => item.path === path && item.space === space);
+      showSyncDetails(event || { path, space });
+    };
+
+    function showSyncDetails(entry) {
+      const batch = entry.batch && sampleBatches().find(({space, id}) => space === entry.space && id === entry.batch);
+      const peer = target(preview.node);
+      const state = entry.current === true ? ['持有当前版本','green']
+        : entry.current === false ? ['仍是旧版本','amber'] : ['暂无法确认','gray'];
+      const info = [entry.space, entry.size, entry.at && entry.at.replace('T',' ') + ' ' + types[activityType(entry)][0]].filter(Boolean);
+      const dialog = ui.previewDialog({ title: '文件同步情况', size: 'sync', bodyHtml: `
+        <div class="sync-file"><strong>${ui.esc(entry.path)}</strong>
+          <div class="kpi-sub">${ui.esc(info.join(' · '))}</div>
+          ${entry.basis ? `<div class="kpi-sub">${ui.esc(entry.basis)}</div>` : ''}</div>
+        <section class="sync-section">
+          <div class="sync-line"><strong>各设备当前版本</strong><button type="button" class="btn btn-sm" data-recheck>重新核验</button></div>
+          <div class="sync-peers">
+            <div class="sync-line"><span>${peer}</span>${ui.statusBadge(...state)}</div>
+            ${entry.space === 'syncCat' ? `<div class="sync-line"><span>Old-NAS</span>${ui.statusBadge('离线，无法核验','gray')}</div>` : ''}
+          </div>
+          <small class="kpi-sub" role="status"></small>
+        </section>
+        <section class="sync-section">
+          <strong>相关批次</strong>
+          ${batch ? `<div class="sync-line"><span>${batch.peer} · ${batch.start} – ${batch.last} · ${batch.count} 项 · ${batch.size}</span>${ui.statusBadge(batch.label, batch.tone)}</div>
+            <p class="kpi-sub">按空间、时间和大小匹配。批次追平时间无法证明该文件的接收时间或发送方。</p>`
+            : '<p class="kpi-sub">未找到匹配批次，无法据此判断文件是否已送达。</p>'}
+        </section>` });
+      const stamp = () => {
+        dialog.querySelector('[role=status]').textContent = '按当前引擎索引核验 · 示例数据 · ' + new Date().toLocaleTimeString();
+      };
+      dialog.querySelector('[data-recheck]').onclick = stamp;
+      stamp();
+    }
+
     function batches() {
       const {space,peer,from,to} = Object.fromEntries([...batchFilter.querySelectorAll('[name]')].map(el => [el.name,el.value]));
       const day = preview.events[0].at.slice(0,10);
-      const other = target(preview.node);
-      const data = [
-        ['Eagle 资源库',other,86,12,'14:21','14:28','待同步','blue'],
-        ['syncCat','Old-NAS',18,18,'09:50','10:11','待核验','amber'],
-        ['syncCat',other,18,0,'09:50','09:52','已追平','green']
-      ].filter(([s,p]) => (!space || space === s) && (!peer || peer === p) && (!from || day >= from) && (!to || day <= to));
+      const data = sampleBatches().filter(({space:s,peer:p}) => (!space || space === s) && (!peer || peer === p) && (!from || day >= from) && (!to || day <= to));
       host.querySelector('[data-batch-list]').innerHTML = data.length ? `<div class="records-table-scroll"><table class="records-table">
         <thead><tr><th>同步空间</th><th>目标设备</th><th>待同步项</th><th>最近观测</th><th>状态</th></tr></thead>
-        <tbody>${data.map(([s,p,n,left,start,last,label,tone]) => `<tr><td>${s}</td><td>${p}</td>
-          <td>初始 ${n} 项 · 剩余 ${left} 项<br><small class="kpi-sub">待删除 0 项</small></td>
+        <tbody>${data.map(({space:s,peer:p,count:n,left,start,last,label,tone,size}) => `<tr><td>${s}</td><td>${p}</td>
+          <td>初始 ${n} 项 · 剩余 ${left} 项<br><small class="kpi-sub">待删除 0 项${size ? ` · ${size}` : ''}</small></td>
           <td class="mono">${day} ${last}<br><small class="kpi-sub">开始于 ${start}</small></td>
           <td>${ui.statusBadge(label,tone)}${tone==='amber' ? ' · 观测曾中断' : ''}</td></tr>`).join('')}</tbody></table></div>`
         : `<p class="records-empty">${from && to && from > to ? '起始日期不能晚于截止日期' : '暂无符合条件的同步批次'}</p>`;
@@ -132,8 +161,9 @@
       ).sort((a, b) => b.at.localeCompare(a.at));
     }
 
+    let events = [];
     function renderHistory() {
-      const events = filteredHistory();
+      events = filteredHistory();
       host.querySelector('[data-activity-count]').textContent = `${events.length} 条`;
       results.innerHTML = events.length ? `<div class="records-table-scroll"><table class="records-table" aria-label="历史活动">
         <thead><tr><th scope="col">时间</th><th scope="col">事件</th><th scope="col">同步空间 / 路径</th><th scope="col">来源设备</th><th scope="col">状态 / 操作</th></tr></thead>
@@ -141,7 +171,7 @@
       </table></div>` : '<p class="records-empty">没有符合筛选条件的活动</p>';
     }
 
-    function historyRow(entry) {
+    function historyRow(entry, index) {
       const [label, tone] = types[activityType(entry)];
       const resolved = entry.type === 'conflict' && preview.getResolution(entry.fileId);
       const action = entry.type === 'conflict' && !resolved
@@ -157,11 +187,11 @@
         : `<span class="records-path mono" title="${ui.esc(entry.path)}">${ui.esc(entry.path)}</span>`;
       return `<tr>
         <td><time class="records-time mono" datetime="${entry.at}">${entry.at.slice(0, 10)}<small>${entry.at.slice(11)}</small></time></td>
-        <td>${ui.statusBadge(label, entry.type === 'resolved' ? 'green' : tone)}</td>
+        <td><span ${entry.basis ? `data-tip="${ui.esc(entry.basis)}"` : ''}>${ui.statusBadge(label, entry.type === 'resolved' ? 'green' : tone)}</span></td>
         <td><span class="records-space">${ui.esc(entry.space)}</span>${itemPath}</td>
         <td class="records-device">${ui.esc(entry.device)}</td>
         <td><div class="records-row-action">${entry.summary || resolved ? `<span class="kpi-sub">${ui.esc(entry.summary || '已处理')}</span>` : ''}
-          ${!entry.items && ['add','modify','transfer'].includes(entry.type) ? `<button type="button" class="btn btn-sm" data-check="${ui.esc(entry.path)}">核验当前版本</button>` : ''}${action}</div></td>
+          ${!entry.items && !entry.path.endsWith('/') && ['add','modify','change','transfer'].includes(entry.type) ? `<button type="button" class="btn btn-sm" data-check="${ui.esc(entry.path)}" data-event="${index}">查看同步情况</button>` : ''}${action}</div></td>
       </tr>`;
     }
 
@@ -231,7 +261,7 @@
       if (conflict) openConflict(conflict.dataset.activityConflict);
       if (version) openVersion(version.dataset.activityFile, version.dataset.activityVersion);
       const check = event.target.closest('[data-check]');
-      if (check) global.checkCurrentVersion(check.dataset.check,preview.node);
+      if (check) showSyncDetails(events[check.dataset.event]);
     });
     queueResults.addEventListener('click', event => {
       const choice = event.target.closest('[data-priority]');

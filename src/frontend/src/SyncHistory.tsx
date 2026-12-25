@@ -1,4 +1,5 @@
 import { useCallback, useState } from 'react';
+import { eventLabels, type ActivityEvent } from './useActivityHistory';
 import { Modal } from './Modal';
 import { formatBytes } from './model';
 import { desktop } from './runtime';
@@ -13,6 +14,12 @@ type Batch = { id: number; space: string; device: string; started: number; at: n
 type Listing = { batches?: Batch[]; next?: number };
 const labels: Record<string, string> = { pending: '待同步', checking: '核验中', unknown: '待核验', interrupted: '已中断', complete: '已追平' };
 const stamp = (at: number) => new Date(at).toLocaleString('sv-SE');
+
+function batchTime(row: Batch) {
+  const start = stamp(row.started);
+  const end = stamp(row.at);
+  return start.slice(5) + ' – ' + end.slice(start.slice(0, 10) === end.slice(0, 10) ? 11 : 5);
+}
 
 function useBatches(ws: Workspace, batches: string, space: string, device = '', from?: number, to?: number, offset = 0) {
   const web = ws.web;
@@ -70,47 +77,73 @@ export function SyncHistory({ ws, initialSpace }: { ws: Workspace; initialSpace?
   </Card>;
 }
 
-type Availability = { at: number; state: string; devices?: Record<string, string> };
+type Availability = { basis?: string; size?: number; event?: ActivityEvent; related?: Batch[]; historyUnavailable?: boolean; at: number; state: string; devices?: Record<string, string> };
 const reasons: Record<string, string> = { different: '本机与全局版本不同', invalid: '索引无效、已忽略或文件已删除',
   scanning: '文件已变更，等待索引更新', unknown: '引擎暂时无法核验' };
 
-export function CheckFile({ ws, space, path }: { ws: Workspace; space: string; path: string }) {
+type FileScope = { ws: Workspace; space: string; path: string; eventId?: number };
+
+export function CheckFile({ ws, space, path, eventId }: FileScope) {
   const [open, setOpen] = useState(false);
   const folder = ws.snapshot?.spaces.find(s => s.id === space);
   return <>
-    <button type="button" className="text-btn" disabled={!ws.connected || !folder} onClick={() => setOpen(true)}>核验当前版本</button>
-    {open && folder && <VersionDialog key={JSON.stringify([space, path])} ws={ws} space={space} path={path} close={() => setOpen(false)} />}
+    <button type="button" className="btn sync-check" disabled={!ws.connected || !folder} onClick={() => setOpen(true)}>查看同步情况</button>
+    {open && folder && <VersionDialog key={JSON.stringify([space, path, eventId])} eventId={eventId} ws={ws} space={space} path={path} close={() => setOpen(false)} />}
   </>;
 }
 
-function VersionDialog({ ws, space, path, close }: { ws: Workspace; space: string; path: string; close: () => void }) {
+function VersionDialog({ ws, space, path, eventId, close }: FileScope & { close: () => void }) {
   const { web, snapshot } = ws;
   const [revision, refresh] = useState(0);
   const read = useCallback((signal: AbortSignal) => web
-    ? api<Availability>(consoleURL('file/availability', { space, path }), undefined, signal)
-    : desktop.localFile<Availability>({ action: 'availability', space, path }), [web, space, path, revision]);
+    ? api<Availability>(consoleURL('file/availability', { space, path, eventId }), undefined, signal)
+    : desktop.localFile<Availability>({ action: 'availability', space, path, eventId }), [web, space, path, eventId, revision]);
   const result = useResourceQuery(ws.connected ? read : null);
   const folder = snapshot?.spaces.find(s => s.id === space);
   const data = result.value;
-  return <Modal title="当前版本核验" busy={false} onCancel={close} onSubmit={e => { e.preventDefault(); close(); }}
-      actions={<><button type="button" className="btn" disabled={!ws.connected || (!data && !result.error)} onClick={() => refresh(n => n + 1)}>重新核验</button><button className="btn primary">关闭</button></>}>
-      <p style={{ overflowWrap: 'anywhere' }}>{path}</p>
+  const peers = folder?.peers ?? [];
+  const names = new Map(snapshot?.devices?.map(device => [device.id, device.name || device.id.split('-')[0]]));
+  const related = data?.related?.filter(batch => peers.some(peer => peer.deviceId === batch.device)) ?? [];
+  const event = data?.event;
+  return <Modal title="文件同步情况" size="medium" className="sync-detail" busy={false} onCancel={close}
+    onSubmit={e => { e.preventDefault(); close(); }} actions={<button className="btn">关闭</button>}>
+    <section>
+      <strong className="sync-filename">{path}</strong>
+      <small>{folder?.label || space}{data?.size != null && ' · 当前 ' + formatBytes(data.size)}
+        {event && ' · ' + stamp(event.at) + ' ' + (eventLabels[event.action] ?? event.action)}</small>
+      {data?.basis && <small>{data.basis}</small>}
+    </section>
+    <section>
+      <div className="sync-heading"><strong>各设备当前版本</strong>
+        <button type="button" className="btn sync-check" disabled={!ws.connected || (!data && !result.error)}
+          onClick={() => refresh(n => n + 1)}>重新核验</button></div>
       <ResultNotice pending={ws.connected && !data && !result.error} error={!ws.connected ? '管理服务未连接' : result.error} />
-      {data && <><p className="muted">索引查询于 {stamp(data.at)} · 仅反映当前路径，不代表历史接收时间</p>
-        {data.state !== 'matched' ? <p>{reasons[data.state] ?? '无法核验'}</p> : <>
-          <p>本机与全局版本一致</p>
-          {!folder?.peers?.length && <p>暂无可核验的目标设备</p>}
-          {folder?.peers?.map(peer => {
-            const id = peer.deviceId;
-            const device = snapshot?.devices?.find(d => d.id === id);
-            const state = data.devices?.[id];
-            const text = !ws.currentObservation || !device || device.connected == null ? '连接待核验'
-              : device.paused || folder.paused || peer.state === 'paused' ? '已暂停'
-              : !device.connected ? '离线，无法核验' : state === 'available' ? '持有当前版本'
-              : state === 'temporary' ? '仅有临时块' : '索引未列出，无法核验';
-            return <div className="version-peer" key={id}><span>{device?.name || id.split('-')[0]}</span><strong>{text}</strong></div>;
-          })}
-        </>}
+      {data && <>
+        {data.state !== 'matched' && <p>{reasons[data.state] ?? '无法核验'}</p>}
+        {!peers.length && <p>暂无可核验的目标设备</p>}
+        {!!peers.length && <div className="sync-peers">{peers.map(peer => {
+          const id = peer.deviceId;
+          const device = snapshot?.devices?.find(d => d.id === id);
+          const state = data.devices?.[id];
+          const text = !ws.currentObservation || !device || device.connected == null ? '连接待核验'
+            : device.paused || folder?.paused || peer.state === 'paused' ? '已暂停'
+            : !device.connected ? '离线，无法核验' : data.state !== 'matched' ? '暂无法确认'
+            : state === 'available' ? '持有当前版本' : state === 'temporary' ? '仅有临时块' : '索引未列出，无法核验';
+          return <div className="version-peer" key={id}><span>{names.get(id) || id.split('-')[0]}</span>
+            <strong data-ok={ws.currentObservation && !!device?.connected && !device.paused && !folder?.paused && peer.state !== 'paused' && data.state === 'matched' && state === 'available'}>{text}</strong></div>;
+        })}</div>}
+        <small>索引查询于 {stamp(data.at)} · 仅反映当前路径的最新版本</small>
       </>}
-    </Modal>;
+    </section>
+    {data && <section><strong>相关批次</strong>
+      {related.map(row => <div className="version-peer sync-batch" key={row.id}>
+        <span>{names.get(row.device) || row.device.split('-')[0]} · {batchTime(row)}
+          <small>初始 {row.initial} 项{row.bytes != null && ' · 约 ' + formatBytes(row.bytes)}{row.gap && ' · 观测曾中断'}</small></span>
+        <strong data-ok={row.state === 'complete'}>{labels[row.state] ?? '待核验'}</strong>
+      </div>)}
+      <small>{data.historyUnavailable ? '同步历史暂不可用。' : related.length
+        ? '按空间和活动时间匹配，仅供对照。批次追平时间无法证明该文件的接收时间或发送方。'
+        : '未找到匹配批次，无法据此判断文件是否已送达。'}</small>
+    </section>}
+  </Modal>;
 }

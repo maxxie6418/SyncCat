@@ -75,6 +75,7 @@ CREATE TABLE IF NOT EXISTS activity (
   UNIQUE(engine,event)
 );
 CREATE INDEX IF NOT EXISTS activity_by_time ON activity(at DESC);
+CREATE INDEX IF NOT EXISTS activity_path ON activity(space,path,id DESC);
 CREATE TABLE IF NOT EXISTS sync_batches (
  id INTEGER PRIMARY KEY, space TEXT NOT NULL, device TEXT NOT NULL,
  started INTEGER NOT NULL, at INTEGER NOT NULL, state TEXT NOT NULL,
@@ -101,6 +102,20 @@ CREATE TEMP VIEW activity_revision AS SELECT total_changes() AS writes, data_ver
 		if err == nil && !hasDevice {
 			_, err = db.Exec(`ALTER TABLE activity ADD COLUMN device TEXT NOT NULL DEFAULT ''`)
 		}
+	}
+	// Keep raw engine observations intact, including pre-upgrade history.
+	// Resolve the preceding event before applying search, date or action filters.
+	if err == nil {
+		_, err = db.Exec(`CREATE TEMP VIEW file_events AS
+ SELECT id,at,space,path,device,action AS raw_action,
+ CASE WHEN action IN ('modified','recent-create') THEN
+   COALESCE((SELECT CASE WHEN p.action='deleted' OR (p.action='upload' AND a.at-p.at<=60000)
+                         THEN 'added' ELSE 'modified' END FROM activity p WHERE p.space=a.space AND p.path=a.path AND p.id<a.id
+         AND p.at<=a.at AND p.action IN ('added','modified','recent-create','change','deleted','edit','upload','restore')
+         ORDER BY p.id DESC LIMIT 1)
+     ,CASE WHEN action='recent-create' THEN 'added' ELSE 'change' END)
+ ELSE action END AS action
+ FROM activity a`)
 	}
 	if err != nil {
 		db.Close()
@@ -219,7 +234,11 @@ func (c *Console) RecordActivity(ctx context.Context) {
 		case c.Gate <- struct{}{}:
 			read := c.Manager.CaptureActivity()
 			<-c.Gate
-			return read(poll, engine, cursor)
+			generation, next, batch, err := read(poll, engine, cursor)
+			if err == nil {
+				c.markRecentCreates(poll, batch.Files)
+			}
+			return generation, next, batch, err
 		case <-poll.Done():
 			return engine, cursor, syncthing.ActivityBatch{}, poll.Err()
 		}
@@ -292,7 +311,7 @@ func (a *Activity) insertFiles(ctx context.Context, tx *sql.Tx, generation int64
 				continue
 			}
 			action := row.Action
-			if (action == "added" || action == "modified") && conflictPattern.MatchString(path.Base(row.Path)) {
+			if (action == "added" || action == "modified" || action == "recent-create") && conflictPattern.MatchString(path.Base(row.Path)) {
 				action = "conflict-detected"
 			}
 			args = append(args, generation, row.ID, row.At.UnixMilli(), row.Space, row.Path, action, row.Device)
@@ -363,7 +382,15 @@ func (a *Activity) Query(ctx context.Context, query ActivityQuery, export bool) 
 	if export || query.Group {
 		limit, offset = activityRows, 0
 	}
-	rows, err := a.db.QueryContext(ctx, `SELECT id,at,space,path,action,device FROM activity
+	// Background queries for conflicts and transfers need no classification.
+	source := "activity"
+	switch query.Action {
+	case "", "added", "modified", "change":
+		source = "file_events"
+	case "recent-create":
+		return ActivityPage{Items: []activityEntry{}}, nil
+	}
+	rows, err := a.db.QueryContext(ctx, `SELECT id,at,space,path,action,device FROM `+source+` AS activity
  WHERE at >= ? AND at <= ? AND (? = '' OR space = ?) AND (? = '' OR action = ?) AND (? = '' OR instr(lower(path), lower(?)) > 0)
  AND (? = '' OR device = ? OR (? = 'unknown' AND device = ''))
  AND (? OR instr('/' || path, '/.') = 0)
