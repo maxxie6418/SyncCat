@@ -210,7 +210,7 @@ export function useWorkspace(web = false) {
     restart: () => run('正在启动引擎', commands.restart, '已重新读取引擎状态。'),
     pauseSpaces: (paused: boolean) => run('正在更新空间状态', () => commands.pauseSpaces(paused), paused ? '已暂停传输。' : '已恢复本次统一暂停的空间。'),
     open: (id: string) => run('正在打开目录', () => desktop.open(id), '已打开本地目录。'),
-    scan: (id: string) => run('正在请求扫描', () => commands.scan(id), '已提交扫描请求。'),
+    scan: (id: string, sub?: string) => run('正在请求扫描', () => commands.scan(id, sub), '已提交扫描请求。'),
     setScanOptions: (id: string, watcher: boolean, interval: number) => run('正在保存扫描设置', () => commands.setScanOptions(id, watcher, interval), '扫描设置已更新。', true),
     rename: (id: string, label: string) => run('正在修改空间名称', () => commands.rename(id, label), '空间名称已更新。', true),
     remove: (id: string) => run('正在解除同步', () => commands.remove(id), '已解除同步，本地文件已保留。', true),

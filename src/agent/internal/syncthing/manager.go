@@ -45,6 +45,7 @@ type Manager struct {
 	scanCtx                           context.Context
 	cancelScans                       context.CancelFunc
 	scans                             map[string]*scanJob
+	resourceUndo                      map[string]ResourceChange
 	tailnetPath                       func(device, address string) bool
 	beforePeerRegistration            func(device string) error
 }

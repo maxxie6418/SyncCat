@@ -70,14 +70,18 @@ func TestLongScanRunsOnceOutsideRPC(t *testing.T) {
 	api := engineAPI{client: server.Client(), address: strings.TrimPrefix(server.URL, "https://")}
 	api.client.Timeout = 10 * time.Millisecond
 	m := Manager{engineAPI: api, scanCtx: context.Background(), scans: make(map[string]*scanJob)}
-	m.queueScan("folder")
+	if err := m.queuePath("folder", ""); err != nil {
+		t.Fatal(err)
+	}
 	select {
 	case <-entered:
 	case <-time.After(time.Second):
 		t.Fatal("scan did not start")
 	}
 	job := m.scans["folder"]
-	m.queueScan("folder")
+	if err := m.queuePath("folder", ""); err != nil {
+		t.Fatal(err)
+	}
 	if m.scans["folder"] != job {
 		t.Fatal("duplicate scan queued")
 	}

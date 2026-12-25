@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"synccat/agent/internal/observe"
@@ -28,6 +29,8 @@ type Activity struct {
 	db        *sql.DB
 	retention observe.RetentionLimit
 	desktop   bool
+	recent    atomic.Pointer[recentResult]
+	grouped   atomic.Pointer[groupResult]
 }
 
 type activityEntry struct {
@@ -90,7 +93,8 @@ CREATE TABLE IF NOT EXISTS signin_history (
   id INTEGER PRIMARY KEY, at INTEGER NOT NULL, method TEXT NOT NULL, entry TEXT NOT NULL, result TEXT NOT NULL,
   locked_until INTEGER, UNIQUE(method,locked_until)
 );
-CREATE INDEX IF NOT EXISTS signin_by_time ON signin_history(at DESC);`)
+CREATE INDEX IF NOT EXISTS signin_by_time ON signin_history(at DESC);
+CREATE TEMP VIEW activity_revision AS SELECT total_changes() AS writes, data_version FROM pragma_data_version;`)
 	if err == nil {
 		var hasDevice bool
 		err = db.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('activity') WHERE name = 'device')`).Scan(&hasDevice)
@@ -118,6 +122,41 @@ func (a *Activity) Retention() *observe.RetentionLimit {
 	return &result
 }
 
+const recentWindowMillis = 7 * 24 * 60 * 60 * 1000
+
+// One immutable snapshot per view. On our single SQLite connection,
+// total_changes covers local writes (including permissions), data_version
+// covers other writers. If the connection is replaced the temporary view
+// disappears, so snapshots cannot match a reset counter. Future events also
+// invalidate on entering the window.
+type activityStamp struct {
+	changes, version, future, oldest int64
+	desktop                          bool
+}
+
+type recentResult struct {
+	stamp         activityStamp
+	ids           []string
+	from, through int64
+	items         []syncthing.TrayTransfer
+}
+
+type groupResult struct {
+	stamp activityStamp
+	query ActivityQuery
+	at    int64
+	page  ActivityPage
+}
+
+func (a *Activity) stamp(ctx context.Context, now int64) (activityStamp, bool) {
+	s := activityStamp{desktop: a.desktop}
+	err := a.db.QueryRowContext(ctx, `SELECT writes,data_version,
+ COALESCE((SELECT MIN(at) FROM activity WHERE at>?),0),
+ COALESCE((SELECT MIN(at) FROM activity WHERE at>=?),0)
+ FROM temp.activity_revision`, now, now-recentWindowMillis).Scan(&s.changes, &s.version, &s.future, &s.oldest)
+	return s, err == nil
+}
+
 func (a *Activity) RecentTransfers(ctx context.Context, spaces []syncthing.Space) []syncthing.TrayTransfer {
 	recent := []syncthing.TrayTransfer{}
 	if len(spaces) == 0 {
@@ -128,8 +167,17 @@ func (a *Activity) RecentTransfers(ctx context.Context, spaces []syncthing.Space
 	}
 	ctx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
 	defer cancel()
-	now := time.Now()
-	args := []any{now.Add(-7 * 24 * time.Hour).UnixMilli(), now.UnixMilli(), a.desktop}
+	end := time.Now().UnixMilli()
+	start := end - recentWindowMillis
+	ids := make([]string, len(spaces))
+	for i := range spaces {
+		ids[i] = spaces[i].ID
+	}
+	stamp, ok := a.stamp(ctx, end)
+	if hit := a.recent.Load(); ok && hit != nil && hit.stamp == stamp && end >= hit.from && end <= hit.through && slices.Equal(ids, hit.ids) {
+		return slices.Clone(hit.items)
+	}
+	args := []any{start, end, a.desktop}
 	for _, space := range spaces {
 		args = append(args, space.ID)
 	}
@@ -143,6 +191,7 @@ func (a *Activity) RecentTransfers(ctx context.Context, spaces []syncthing.Space
 		return nil
 	}
 	defer rows.Close()
+	through := end + 30000
 	for rows.Next() {
 		var item syncthing.TrayTransfer
 		var at int64
@@ -154,6 +203,9 @@ func (a *Activity) RecentTransfers(ctx context.Context, spaces []syncthing.Space
 	}
 	if rows.Err() != nil {
 		return nil
+	}
+	if ok {
+		a.recent.Store(&recentResult{stamp, ids, end, through, slices.Clone(recent)})
 	}
 	return recent
 }
@@ -200,18 +252,8 @@ func (a *Activity) Record(ctx context.Context, read syncthing.ActivityReader) {
 					return
 				}
 				defer tx.Rollback()
-				for _, row := range batch.Files {
-					if _, err := validatePath(row.Path, a.desktop); err != nil {
-						continue
-					}
-					action := row.Action
-					if (action == "added" || action == "modified") && conflictPattern.MatchString(path.Base(row.Path)) {
-						action = "conflict-detected"
-					}
-					if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO activity(engine,event,at,space,path,action,device) VALUES(?,?,?,?,?,?,?)`,
-						generation, row.ID, row.At.UnixMilli(), row.Space, row.Path, action, row.Device); err != nil {
-						return
-					}
+				if err := a.insertFiles(ctx, tx, generation, batch.Files); err != nil {
+					return
 				}
 				for _, connection := range batch.Connections {
 					if saveDeviceConnection(ctx, tx, connection) != nil {
@@ -234,6 +276,37 @@ func (a *Activity) Record(ctx context.Context, read syncthing.ActivityReader) {
 			return
 		}
 	}
+}
+
+// Bound each statement independently of burst size. All chunks still share
+// the transaction with peer progress and the event cursor advances on commit.
+func (a *Activity) insertFiles(ctx context.Context, tx *sql.Tx, generation int64, files []syncthing.FileEvent) error {
+	const chunk = 64
+	const values = "(?,?,?,?,?,?,?),"
+	const insert = "INSERT OR IGNORE INTO activity(engine,event,at,space,path,action,device) VALUES "
+	for len(files) > 0 {
+		n := min(len(files), chunk)
+		args := make([]any, 0, n*7)
+		for _, row := range files[:n] {
+			if _, err := validatePath(row.Path, a.desktop); err != nil {
+				continue
+			}
+			action := row.Action
+			if (action == "added" || action == "modified") && conflictPattern.MatchString(path.Base(row.Path)) {
+				action = "conflict-detected"
+			}
+			args = append(args, generation, row.ID, row.At.UnixMilli(), row.Space, row.Path, action, row.Device)
+		}
+		files = files[n:]
+		if len(args) == 0 {
+			continue
+		}
+		statement := insert + strings.TrimSuffix(strings.Repeat(values, len(args)/7), ",")
+		if _, err := tx.ExecContext(ctx, statement, args...); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (c *Console) logFileAction(ctx context.Context, space, path, action string) {
@@ -269,22 +342,33 @@ func (a *Activity) Query(ctx context.Context, query ActivityQuery, export bool) 
 	}
 	query.Term = strings.TrimSpace(query.Term)
 	query.Offset = min(max(0, query.Offset), activityRows)
+	key := query
 	if query.To <= 0 {
 		query.To = time.Now().UnixMilli()
 	}
 	if query.Batches != "" && !export {
 		return a.batches(ctx, query)
 	}
+	var stamp activityStamp
+	var cacheable bool
+	if query.Group && !export && key.To <= 0 && len(key.Term)+len(key.Action)+len(key.Space)+len(key.Device) <= 4096 {
+		stamp, cacheable = a.stamp(ctx, query.To)
+		if hit := a.grouped.Load(); cacheable && hit != nil && hit.stamp == stamp && hit.query == key && query.To >= hit.at && query.To-hit.at < 30000 {
+			page := hit.page
+			page.Items = slices.Clone(page.Items)
+			return page, nil
+		}
+	}
 	limit, offset := 201, query.Offset
 	if export || query.Group {
 		limit, offset = activityRows, 0
 	}
 	rows, err := a.db.QueryContext(ctx, `SELECT id,at,space,path,action,device FROM activity
- WHERE at >= ? AND at <= ? AND (? = '' OR space = ?) AND (? = '' OR action = ?) AND instr(lower(path), lower(?)) > 0
+ WHERE at >= ? AND at <= ? AND (? = '' OR space = ?) AND (? = '' OR action = ?) AND (? = '' OR instr(lower(path), lower(?)) > 0)
  AND (? = '' OR device = ? OR (? = 'unknown' AND device = ''))
  AND (? OR instr('/' || path, '/.') = 0)
  AND NOT EXISTS (SELECT 1 FROM space_access WHERE space_access.space = activity.space AND mode = 'hidden')
-ORDER BY at DESC, id DESC LIMIT ? OFFSET ?`, query.From, query.To, query.Space, query.Space, query.Action, query.Action, query.Term,
+ORDER BY at DESC, id DESC LIMIT ? OFFSET ?`, query.From, query.To, query.Space, query.Space, query.Action, query.Action, query.Term, query.Term,
 		query.Device, query.Device, query.Device, a.desktop, limit, offset)
 	if err != nil {
 		return ActivityPage{}, errors.New("无法读取文件活动。")
@@ -294,6 +378,11 @@ ORDER BY at DESC, id DESC LIMIT ? OFFSET ?`, query.From, query.To, query.Space, 
 		page, err := groupedActivity(rows, query.Offset)
 		if err != nil {
 			return ActivityPage{}, errors.New("无法读取文件活动。")
+		}
+		if cacheable && len(page.Items) <= 512 {
+			snapshot := page
+			snapshot.Items = slices.Clone(page.Items)
+			a.grouped.Store(&groupResult{stamp, key, query.To, snapshot})
 		}
 		return page, nil
 	}
@@ -331,8 +420,8 @@ func groupedActivity(rows *sql.Rows, offset int) (ActivityPage, error) {
 	result := ActivityPage{Items: []activityEntry{}}
 	index := 0
 	var lastIncluded int64
+	var item activityEntry
 	for rows.Next() {
-		var item activityEntry
 		if err := rows.Scan(&item.ID, &item.At, &item.Space, &item.Path, &item.Action, &item.Device); err != nil {
 			return ActivityPage{}, err
 		}
@@ -341,6 +430,10 @@ func groupedActivity(rows *sql.Rows, offset int) (ActivityPage, error) {
 		}
 		key := groupKey{item.Space, path.Dir(item.Path), item.Action, item.Device}
 		current := active[key]
+		// Once the next page exists, only rows extending a selected group matter.
+		if result.Next != 0 && (current == nil || !current.keep || current.at-item.At > batchWindow) {
+			continue
+		}
 		if current == nil || current.at-item.At > batchWindow {
 			current = &group{at: item.At, keep: index >= offset && index < offset+pageSize}
 			active[key] = current

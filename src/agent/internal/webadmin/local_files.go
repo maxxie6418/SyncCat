@@ -58,7 +58,7 @@ func (c *Console) LocalFile(ctx context.Context, req LocalFileRequest) (any, err
 	case "availability":
 		return c.fileAvailability(ctx, root, req.Space, name)
 	case "list":
-		return listDirectory(root, name, req.Query, req.Offset)
+		return c.directories.list(root, name, req.Query, req.Offset)
 	case "open_directory":
 		dir, err := openDirectory(root, name)
 		if err != nil {

@@ -455,8 +455,15 @@ async fn set_paused(id: String, paused: bool, backend: State<'_, Backend>) -> Co
 }
 
 #[tauri::command]
-async fn scan(id: String, backend: State<'_, Backend>) -> CommandResult {
-    backend.request(json!({"action":"scan","id":id})).await
+async fn resource_settings(id: Option<String>, resources: Option<Value>, backend: State<'_, Backend>) -> CommandResult {
+    let action = if id.is_some() { "space_resources" } else { "node_resources" };
+    backend.request(json!({"action":action,"id":id.unwrap_or_default(),"resources":resources})).await
+}
+
+#[tauri::command]
+async fn scan(id: String, sub: Option<String>, backend: State<'_, Backend>) -> CommandResult {
+    let action = if sub.is_some() { "scan_path" } else { "scan" };
+    backend.request(json!({"action":action,"id":id,"sub":sub})).await
 }
 
 #[tauri::command]
@@ -540,6 +547,7 @@ fn main() {
             local_file,
             space_ignores,
             space_version_settings,
+            resource_settings,
             open_location,
             export_local_file,
             activity_query,

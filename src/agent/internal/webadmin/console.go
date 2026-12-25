@@ -29,6 +29,7 @@ type Console struct {
 	Activity     *Activity
 	Backups      *Backups
 	export       *localExport
+	directories  directoryCache
 	State        string
 	Gate         chan struct{}
 }
@@ -47,6 +48,8 @@ func (a *webAdmin) consoleHandler(c *Console) http.Handler {
 	mux.HandleFunc("POST /api/console/files/access", a.requireVerification(c.fileAccess))
 	mux.HandleFunc("GET /api/console/space/ignores", c.spaceIgnores)
 	mux.HandleFunc("POST /api/console/space/ignores", a.requireVerification(c.spaceIgnores))
+	mux.HandleFunc("GET /api/console/resources", c.resources)
+	mux.HandleFunc("POST /api/console/resources", a.requireVerification(c.resources))
 	mux.HandleFunc("GET /api/console/space/version-settings", c.spaceVersionSettings)
 	mux.HandleFunc("POST /api/console/space/version-settings", a.requireVerification(c.spaceVersionSettings))
 	mux.HandleFunc("GET /api/console/file/availability", c.getAvailability)
@@ -283,6 +286,41 @@ func (c *Console) spaceIgnores(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (c *Console) resources(w http.ResponseWriter, r *http.Request) {
+	var update *syncthing.ResourceChange
+	if r.Method == http.MethodPost {
+		update = &syncthing.ResourceChange{}
+		if !readJSON(w, r, update) {
+			return
+		}
+	}
+	c.withManager(w, r, func(ctx context.Context) {
+		id := r.URL.Query().Get("space")
+		action := "node_resources"
+		if r.URL.Query().Has("space") {
+			if id == "" {
+				consoleError(w, http.StatusBadRequest, errPath)
+				return
+			}
+			if !c.requireFileAccess(ctx, w, id, update != nil) {
+				return
+			}
+			action = "space_resources"
+		}
+		result, err := c.Manager.Action(ctx, syncthing.Request{Action: action, ID: id, Resources: update})
+		if err != nil {
+			consoleError(w, http.StatusBadRequest, err)
+			return
+		}
+		settings := result.(syncthing.ResourceSettings)
+		if id != "" {
+			mode, err := c.accessMode(ctx, id)
+			settings.ReadOnly = err != nil || mode != "write"
+		}
+		writeJSON(w, http.StatusOK, settings)
+	})
+}
+
 func (c *Console) spaceVersionSettings(w http.ResponseWriter, r *http.Request) {
 	var update *syncthing.VersionSettings
 	if r.Method == http.MethodPost {
@@ -353,6 +391,14 @@ func (c *Console) workspaceAction(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			input.Path = path
+		case "scan_path":
+			if !c.requireFileAccess(ctx, w, input.ID, true) {
+				return
+			}
+			if _, err := relativePath(input.Sub, false); err != nil {
+				consoleError(w, http.StatusBadRequest, errPath)
+				return
+			}
 		case "pause_spaces":
 			if input.Paused == nil {
 				consoleError(w, http.StatusBadRequest, errors.New("请提供目标暂停状态。"))

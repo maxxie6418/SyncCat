@@ -42,6 +42,75 @@ async function fixture(dist, api) {
   return { page, button, browse, select, editor, edit };
 }
 
+async function resourceSettings() {
+  const initial = { fsWatcherDelayS: 10, fsWatcherTimeoutS: 0, copiers: 0, hashers: 0, pullerMaxPendingKiB: 0 };
+  const state = { A: { current: initial }, node: { current: { maxFolderConcurrency: 0 } } };
+  const writes = [];
+  const { page, button } = await fixture(webDir, (route, url) => {
+    const path = url.pathname;
+    if (path.startsWith('/api/auth/')) return route.fulfill({ json: { signedIn: true } });
+    if (path.endsWith('/workspace')) return route.fulfill({ json: snapshot });
+    if (path.endsWith('/files/access')) return route.fulfill({ json: { mode: 'write' } });
+    if (path.endsWith('/files')) return route.fulfill({ json: { items: url.searchParams.get('path')
+      ? [{ ...entry, path: 'photos/sample.txt' }] : [{ name: 'photos', path: 'photos', directory: true }] } });
+    if (path.endsWith('/file')) return route.fulfill(url.searchParams.get('view') === 'info'
+      ? { json: { ...entry, path: 'photos/sample.txt' } } : { body: 'abc' });
+    if (path.endsWith('/resources')) {
+      const scope = url.searchParams.get('space') ?? 'node';
+      if (route.request().method() === 'POST') {
+        const { previous, next } = route.request().postDataJSON();
+        assert.deepEqual(previous, state[scope].current);
+        writes.push(scope);
+        state[scope] = { current: next, undo: previous };
+      }
+      return route.fulfill({ json: state[scope] });
+    }
+    return route.fulfill({ json: { items: [], records: [], total: 0 } });
+  });
+  const dialog = page.locator('dialog');
+  const save = async () => {
+    await dialog.locator('[name=password]').fill('fixture');
+    await dialog.getByRole('button', { name: '保存' }).click();
+    await dialog.waitFor({ state: 'hidden' });
+  };
+  await page.goto(origin + '/web.html');
+  await button('同步空间').click();
+  await button('编辑资源策略').click();
+  assert.equal(await dialog.locator('select').inputValue(), '均衡');
+  await dialog.locator('select').selectOption('高性能');
+  assert.equal(await dialog.getByLabel('复制并发').inputValue(), '8');
+  await dialog.locator('select').selectOption('自定义');
+  await dialog.getByLabel('最长等待').fill('1');
+  assert(await dialog.getByRole('button', { name: '保存' }).isDisabled());
+  await dialog.locator('select').selectOption('节能');
+  assert.equal(writes.length, 0);
+  await save();
+  assert.equal(state.A.current.copiers, 1);
+  await button('编辑资源策略').click();
+  await button('恢复上次设置').click();
+  await save();
+  assert.deepEqual(state.A.current, initial);
+  await button('系统设置').click();
+  await page.getByRole('tab', { name: '引擎与运行' }).click();
+  await button('设置并发').click();
+  await dialog.getByLabel('同时处理的空间数').fill('1');
+  await save();
+  assert.deepEqual(state.node.current, { maxFolderConcurrency: 1 });
+  assert.deepEqual(writes, ['A', 'A', 'node']);
+  await button('内容浏览').click();
+  assert.equal(await button('扫描此目录').count(), 0);
+  await page.locator('.console-list-button').filter({ hasText: 'photos' }).first().click();
+  const scan = async (label, sub) => {
+    const request = page.waitForRequest(req => req.url().endsWith('/workspace') && req.method() === 'POST');
+    await button(label).click();
+    assert.deepEqual((await request).postDataJSON(), { action: 'scan_path', id: 'A', sub });
+  };
+  await scan('扫描此目录', 'photos');
+  await page.locator('.console-list-button').filter({ hasText: entry.name }).first().click();
+  await scan('扫描此文件', 'photos/sample.txt');
+  await page.close();
+}
+
 async function connectionAndHistory() {
   const writes = [];
   const peer = { id: 'Home', name: 'Home', connected: false, paused: false, selectedRoute: 'native', tailnetBound: true };
@@ -1164,6 +1233,7 @@ async function desktop() {
 }
 
 try {
+  await resourceSettings();
   await connectionAndHistory();
   await dailyActions();
   await trayReturn();

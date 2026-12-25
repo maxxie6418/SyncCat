@@ -258,6 +258,8 @@ function FilePreview({ item, space, refresh, revision, writable, local, localRoo
         onClick={() => void ws.copyValue(fullPath ?? item.path, fullPath ? '完整路径' : '相对路径')}>{fullPath ?? item.path} ⧉</button>
       {fullPath && <button className="text-btn" onClick={() => void ws.copyValue(item.path, '相对路径')}>复制相对路径</button>}
     </div>
+    {(local || writable) && <button type="button" className="text-btn" disabled={!!ws.pending || !!draft?.dirty || ws.snapshot?.spaces.find(s => s.id === space)?.paused}
+      onClick={() => void ws.scan(space, item.path)}>扫描此文件</button>}
     <FileFacts item={item} space={space} ws={ws} dirty={!!draft?.dirty} />
     {showRecovery && <div className="console-actions">
       <button type="button" className="text-btn" onClick={() => showRecovery(space, 'versions', item.path)}>文件历史</button>
@@ -362,6 +364,8 @@ export function Directory({ space, writable, local = false, localRoot, initialPa
       {local ? <FileSystemAction key={directory} label="打开当前目录" run={() => desktop.openLocation(space, directory, true)} /> : writable ? <label className="btn file-upload-button">
         上传文件<input aria-label="上传文件" type="file" onChange={event => { setUpload(event.target.files?.[0]); event.target.value = ''; }} />
       </label> : null}
+      {directory && (local || writable) && <button type="button" className="btn" disabled={!!ws.pending || ws.snapshot?.spaces.find(s => s.id === space)?.paused}
+        onClick={() => void ws.scan(space, directory)}>扫描此目录</button>}
       <button type="button" className="btn" aria-label="刷新目录" title="刷新目录" onClick={() => { listing.refresh(); located.refresh(); setRevision(n => n + 1); }}><Icon name="refresh" /></button>
     </div>
     <div className={'console-two-columns browser-panes' + (wide ? ' wide' : treeOpen ? ' expanded' : '')}>

@@ -10,7 +10,7 @@ import { archiveIndex, compareLines, directoryOf, extensionOf, type Version } fr
 import { CsvPreview, PdfPreview } from './ArchivePreview';
 import { MarkdownPreview } from './MarkdownPreview';
 type Conflict = { path: string; original: string; modifiedAt: number };
-type Repository = { versions: Version[]; conflicts: Conflict[]; policy: string; keep: number; policyEditable: boolean; engineError: boolean; writable: boolean };
+type Repository = { versions: Version[]; policy: string; keep: number; policyEditable: boolean; engineError: boolean; writable: boolean };
 type Review = { source: string; target: string };
 type Selection = { space: string; refresh: (created?: Version[]) => void; initialVersion?: string; writable: boolean; revision: number; initialPath?: string };
 
@@ -103,7 +103,7 @@ function ArchiveSearch({ scope, open }: { scope: string; open: (item: Version) =
     for (const { id } of spaces) {
       if (signal.aborted) break;
       try {
-        const data = await api<Repository>(consoleURL('versions', { space: id }), undefined, signal);
+        const data = await api<Repository>(consoleURL('versions', { space: id, view: 'versions' }), undefined, signal);
         for (const item of data.versions) if (item.space === id) items.push(item);
         if (data.engineError) incomplete++;
       } catch (error) {
@@ -242,6 +242,12 @@ function ConflictDetail({ space, item, refresh, writable }: Selection & { item: 
   </Card>;
 }
 
+function ConflictList(selection: Selection) {
+  const records = useConsoleQuery<{ conflicts: Conflict[] }>(consoleURL('versions', { space: selection.space, view: 'conflicts' }));
+  if (!records.value) return <ResultNotice error={records.error} pending={!records.error} />;
+  return <Conflicts {...selection} items={records.value.conflicts} />;
+}
+
 function Conflicts({ items, ...selection }: Selection & { items: Conflict[] }) {
   const { initialPath } = selection;
   const [selected, setSelected] = useState(() => {
@@ -280,7 +286,7 @@ export function RecoveryPage({ ws, target, initialView, initialPath, refreshConf
   }
   const focus = jump?.space === space ? jump : undefined;
   const path = focus?.path ?? (space === target ? initialPath : undefined);
-  const records = useConsoleQuery<Repository>(space && !search ? consoleURL('versions', { space }) : null);
+  const records = useConsoleQuery<Repository>(space && !search ? consoleURL('versions', { space, view: 'versions' }) : null);
   const [revision, setRevision] = useState(0);
   const refresh = (archives: Version[] = []) => {
     setCreated(archives);
@@ -319,7 +325,7 @@ export function RecoveryPage({ ws, target, initialView, initialPath, refreshConf
         查看本次归档 · {item.reason === 'restore' ? '恢复前文件' : i === 0 ? '冲突副本' : '原文件'} · {item.path}
       </button>)}
     {space && records.value && <Tabs key={JSON.stringify([space, focus?.id])} label="恢复管理分类" initial={focus ? 'versions' : initialView ?? (target ? 'versions' : 'conflicts')} items={[
-      { id: 'conflicts', label: '待处理冲突', content: <Conflicts {...selection} space={space} items={records.value.conflicts} /> },
+      { id: 'conflicts', label: '待处理冲突', content: <ConflictList key={revision} {...selection} space={space} /> },
       { id: 'versions', label: '历史版本', content: <Versions {...selection} space={space} items={records.value.versions}
         disabled={!records.value.engineError && records.value.policy === ''}
         engineReadable={!records.value.engineError && (records.value.policyEditable && !!records.value.policy || records.value.versions.some(item => item.reason === 'sync'))} /> },

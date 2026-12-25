@@ -15,9 +15,11 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"sort"
+	"runtime"
+	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -52,7 +54,7 @@ func validatePath(value string, localActivity bool) (string, error) {
 	if value == "." || len(value) > 4096 || !fs.ValidPath(value) || strings.ContainsAny(value, "\\:") || strings.ContainsFunc(value, unicode.IsControl) {
 		return "", errPath
 	}
-	for _, part := range strings.Split(value, "/") {
+	for part := range strings.SplitSeq(value, "/") {
 		if len(part) > 255 {
 			return "", errPath
 		}
@@ -181,41 +183,106 @@ type fileListing struct {
 	Next  int         `json:"next,omitempty"`
 }
 
-func listDirectory(root *os.Root, name, query string, offset int) (fileListing, error) {
+// Cache names only, never handles or permissions. Every page opens the
+// authorized directory again and checks the actual files it returns.
+type directoryCache struct {
+	last atomic.Pointer[directorySnapshot]
+}
+
+type directorySnapshot struct {
+	info  os.FileInfo
+	query string
+	names []string
+	until time.Time
+}
+
+func (cache *directoryCache) list(root *os.Root, name, query string, offset int) (fileListing, error) {
 	dir, err := openDirectory(root, name)
 	if err != nil {
 		return fileListing{}, errPath
 	}
 	defer dir.Close()
-	entries, err := fs.ReadDir(dir.FS(), ".")
+	f, err := dir.Open(".")
+	if err != nil {
+		return fileListing{}, errPath
+	}
+	defer f.Close()
+	info, err := f.Stat()
 	if err != nil {
 		return fileListing{}, errPath
 	}
 	query = strings.ToLower(strings.TrimSpace(query))
-	visible := entries[:0]
-	for _, entry := range entries {
-		if (entry.Type().IsRegular() || entry.IsDir()) && strings.Contains(strings.ToLower(entry.Name()), query) {
-			if _, err := relativePath(entry.Name(), false); err == nil {
-				visible = append(visible, entry)
+	start := max(0, offset)
+	if hit := cache.last.Load(); start > 0 && hit != nil && hit.query == query && time.Now().Before(hit.until) && info.ModTime().Equal(hit.info.ModTime()) && os.SameFile(info, hit.info) {
+		start = min(start, len(hit.names))
+		end := min(start+200, len(hit.names))
+		items := make([]fileEntry, 0, end-start)
+		for _, child := range hit.names[start:end] {
+			meta, e := dir.Lstat(child)
+			if e == nil && (meta.IsDir() || meta.Mode().IsRegular()) {
+				items = append(items, listedFile(name, child, meta))
 			}
 		}
+		return fileListing{Items: items, Next: nextOffset(end, len(hit.names))}, nil
 	}
-	sort.SliceStable(visible, func(i, j int) bool { return visible[i].IsDir() && !visible[j].IsDir() })
-	start := min(max(0, offset), len(visible))
+	entries, err := f.ReadDir(-1)
+	if err != nil {
+		return fileListing{}, errPath
+	}
+	visible := entries[:0]
+	size := 0
+	for _, entry := range entries {
+		child := entry.Name()
+		if (!entry.Type().IsRegular() && !entry.IsDir()) || (query != "" && !strings.Contains(strings.ToLower(child), query)) {
+			continue
+		}
+		if _, err := relativePath(child, false); err == nil {
+			visible = append(visible, entry)
+			size += len(child)
+		}
+	}
+	slices.SortFunc(visible, func(a, b fs.DirEntry) int {
+		if a.IsDir() != b.IsDir() {
+			if a.IsDir() {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(a.Name(), b.Name())
+	})
+	// Windows ReadDir already returns metadata. On small directories
+	// re-enumerating costs less than issuing 200 separate Lstat calls.
+	threshold := 200
+	if runtime.GOOS == "windows" {
+		threshold = 5000
+	}
+	if len(entries) >= threshold && len(visible) > 200 && len(visible) <= 50000 && size+len(query) <= 2<<20 {
+		names := make([]string, len(visible))
+		for i, e := range visible {
+			names[i] = e.Name()
+		}
+		cache.last.Store(&directorySnapshot{info, query, names, time.Now().Add(10 * time.Second)})
+	} else {
+		cache.last.Store(nil)
+	}
+	start = min(start, len(visible))
 	end := min(start+200, len(visible))
 	items := make([]fileEntry, 0, end-start)
 	for _, entry := range visible[start:end] {
-		info, err := entry.Info()
-		if err != nil || !(info.IsDir() || info.Mode().IsRegular()) {
-			continue
+		meta, e := entry.Info()
+		if e == nil && (meta.IsDir() || meta.Mode().IsRegular()) {
+			items = append(items, listedFile(name, entry.Name(), meta))
 		}
-		kind := ""
-		if info.Mode().IsRegular() {
-			kind = previewKind(entry.Name())
-		}
-		items = append(items, fileEntry{entry.Name(), path.Join(name, entry.Name()), info.IsDir(), info.Size(), info.ModTime().UnixMilli(), kind})
 	}
 	return fileListing{Items: items, Next: nextOffset(end, len(visible))}, nil
+}
+
+func listedFile(parent, child string, info os.FileInfo) fileEntry {
+	kind := ""
+	if info.Mode().IsRegular() {
+		kind = previewKind(child)
+	}
+	return fileEntry{child, path.Join(parent, child), info.IsDir(), info.Size(), info.ModTime().UnixMilli(), kind}
 }
 
 func (c *Console) listFiles(w http.ResponseWriter, r *http.Request) {
@@ -226,7 +293,7 @@ func (c *Console) listFiles(w http.ResponseWriter, r *http.Request) {
 	}
 	offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
 	c.withSpace(w, r, func(_ context.Context, _ string, root *os.Root) {
-		result, err := listDirectory(root, name, r.URL.Query().Get("q"), offset)
+		result, err := c.directories.list(root, name, r.URL.Query().Get("q"), offset)
 		if err != nil {
 			consoleError(w, http.StatusNotFound, err)
 			return

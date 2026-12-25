@@ -98,9 +98,12 @@ func readVersion(root *os.Root, id, space string) (versionEntry, error) {
 	return version, nil
 }
 
-func conflicts(root *os.Root) []conflictEntry {
+func conflicts(ctx context.Context, root *os.Root) []conflictEntry {
 	items := []conflictEntry{}
 	_ = fs.WalkDir(root.FS(), ".", func(name string, entry fs.DirEntry, err error) error {
+		if ctx.Err() != nil {
+			return fs.SkipAll
+		}
 		if err != nil {
 			return nil
 		}
@@ -133,6 +136,7 @@ func (c *Console) listVersions(w http.ResponseWriter, r *http.Request) {
 		c.reviewRecovery(w, r)
 		return
 	}
+	view := r.URL.Query().Get("view")
 	var authorized *os.Root
 	var engine []versionEntry
 	var policy syncthing.Versioning
@@ -144,6 +148,9 @@ func (c *Console) listVersions(w http.ResponseWriter, r *http.Request) {
 			consoleError(w, http.StatusNotFound, errPath)
 			return
 		}
+		if view == "conflicts" {
+			return
+		}
 		mode, err := c.accessMode(ctx, space)
 		writable = err == nil && mode == "write"
 		engine, policy, err = c.engineVersions(ctx, space)
@@ -153,6 +160,13 @@ func (c *Console) listVersions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer authorized.Close()
+	if view == "conflicts" {
+		items := conflicts(r.Context(), authorized)
+		if r.Context().Err() == nil {
+			writeJSON(w, http.StatusOK, map[string]any{"conflicts": items})
+		}
+		return
+	}
 	root, err := c.archiveRoot()
 	if err != nil {
 		consoleError(w, http.StatusServiceUnavailable, errors.New("版本存储不可用。"))
@@ -174,8 +188,13 @@ func (c *Console) listVersions(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	sort.Slice(items, func(i, j int) bool { return items[i].ArchivedAt > items[j].ArchivedAt })
+	// Older clients expect both lists in a single response.
+	var found []conflictEntry
+	if view != "versions" {
+		found = conflicts(r.Context(), authorized)
+	}
 	kind, count, editable := policyInfo(policy)
-	writeJSON(w, http.StatusOK, map[string]any{"versions": items, "conflicts": conflicts(authorized), "policy": kind,
+	writeJSON(w, http.StatusOK, map[string]any{"versions": items, "conflicts": found, "policy": kind,
 		"keep": count, "writable": writable, "policyEditable": writable && editable && !engineError, "engineError": engineError})
 }
 

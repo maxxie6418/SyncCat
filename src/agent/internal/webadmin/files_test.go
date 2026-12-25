@@ -198,11 +198,12 @@ func TestDirectoryPageKeepsFoldersBeforeFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer root.Close()
-	page, err := listDirectory(root, ".", "", 0)
+	var cache directoryCache
+	page, err := cache.list(root, ".", "", 0)
 	if err != nil || page.Next != 200 || len(page.Items) != 200 || !page.Items[199].Directory {
 		t.Fatalf("first page: next=%d err=%v", page.Next, err)
 	}
-	page, err = listDirectory(root, ".", "", page.Next)
+	page, err = cache.list(root, ".", "", page.Next)
 	if err != nil || len(page.Items) != 2 || !page.Items[0].Directory || page.Items[1].Directory || page.Next != 0 {
 		t.Fatalf("unexpected second page: %+v %v", page, err)
 	}

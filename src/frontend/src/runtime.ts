@@ -24,6 +24,9 @@ type LocalFileRequest =
   | { action: 'save'; space: string; path: string; text: string; tag: string };
 
 export type ActivityQuery = { batches?: string; q: string; space: string; action: string; device?: string; from?: number; to?: number; offset?: number; group?: boolean };
+export type ResourceValues = Record<string, number>;
+export type ResourceChange = { previous: ResourceValues; next: ResourceValues };
+export type ResourceSettings = { readOnly?: boolean; current: ResourceValues; undo?: ResourceValues };
 export type VersionSettings = { count: number; days: number; editable: boolean };
 
 // This boundary owns the desktop transport. Shared views only consume product data.
@@ -64,7 +67,8 @@ export const desktop = {
   setPaused: (id: string, paused: boolean) => invoke<Snapshot>('set_paused', { id, paused }),
   rename: (id: string, label: string) => invoke<Snapshot>('rename_space', { id, label }),
   remove: (id: string) => invoke<Snapshot>('remove_space', { id }),
-  scan: (id: string) => invoke<Snapshot>('scan', { id }),
+  scan: (id: string, sub?: string) => invoke<Snapshot>('scan', { id, sub }),
+  resources: (id?: string, resources?: ResourceChange) => invoke<ResourceSettings>('resource_settings', { id, resources }),
   setScanOptions: (id: string, fsWatcherEnabled: boolean, rescanIntervalS: number) => invoke<Snapshot>('set_scan_options', { id, fsWatcherEnabled, rescanIntervalS }),
   open: (id: string) => invoke<null>('open_space', { id }),
   restart: () => invoke<Snapshot>('restart_engine'),

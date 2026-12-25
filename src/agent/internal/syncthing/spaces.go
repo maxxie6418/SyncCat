@@ -6,6 +6,7 @@ import (
 	"encoding/base32"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"net/url"
 	"os"
@@ -40,6 +41,8 @@ type Space struct {
 }
 
 type Request struct {
+	Resources       *ResourceChange  `json:"resources"`
+	Sub             string           `json:"sub"`
 	Action          string           `json:"action"`
 	ID              string           `json:"id"`
 	Path            string           `json:"path"`
@@ -216,29 +219,67 @@ func (m engineAPI) readFolderStatus(ctx context.Context, f *Space) {
 	}
 }
 
+func (m *Manager) validateScanPath(space Space, sub string) error {
+	invalid := errors.New("请在空间内选择已有文件或子目录。")
+	if sub == "." || len(sub) > 4096 || !fs.ValidPath(sub) || strings.ContainsAny(sub, "\\:") || strings.IndexFunc(sub, unicode.IsControl) >= 0 {
+		return invalid
+	}
+	resolved, err := m.allowedDir(space.Path)
+	if err != nil || !containsDir(space.Path, resolved) || !containsDir(resolved, space.Path) {
+		return invalid
+	}
+	root, err := os.OpenRoot(resolved)
+	if err != nil {
+		return invalid
+	}
+	defer root.Close()
+	name := ""
+	for part := range strings.SplitSeq(sub, "/") {
+		if strings.HasPrefix(part, ".") || len(part) > 255 || strings.TrimRight(part, ". ") != part {
+			return invalid
+		}
+		name = filepath.Join(name, part)
+		info, e := root.Lstat(name)
+		if e != nil || (!info.IsDir() && !info.Mode().IsRegular()) {
+			return invalid
+		}
+	}
+	return nil
+}
+
 type scanJob struct {
+	sub  string
 	done chan struct{}
 	err  error // read only after done closes
 }
 
 // The official scan endpoint responds when the scan finishes, which can take minutes.
-func (m *Manager) queueScan(id string) {
+
+func (m *Manager) queuePath(id, sub string) error {
 	if job := m.scans[id]; job != nil {
 		select {
 		case <-job.done:
 		default:
-			return
+			if job.sub == "" || job.sub == sub || strings.HasPrefix(sub, job.sub+"/") {
+				return nil
+			}
+			return errors.New("此空间正在扫描其他路径，请稍后重试。")
 		}
 	}
-	job := &scanJob{done: make(chan struct{})}
+	job := &scanJob{sub: sub, done: make(chan struct{})}
 	m.scans[id] = job
 	api := m.engineAPI
 	api.client = &http.Client{Transport: api.client.Transport, CheckRedirect: api.client.CheckRedirect}
 	ctx := m.scanCtx
 	go func() {
-		job.err = api.rest(ctx, "POST", "db/scan?folder="+url.QueryEscape(id), nil, nil)
+		endpoint := "db/scan?folder=" + url.QueryEscape(id)
+		if sub != "" {
+			endpoint += "&sub=" + url.QueryEscape(sub)
+		}
+		job.err = api.rest(ctx, "POST", endpoint, nil, nil)
 		close(job.done)
 	}()
+	return nil
 }
 
 func containsDir(parent, child string) bool {
@@ -379,8 +420,10 @@ func (m *Manager) Action(ctx context.Context, req Request) (any, error) {
 	if state, _ := m.status(ctx); state != "ready" {
 		return nil, errUnavailable
 	}
-	if err := m.prepareNetwork(ctx); err != nil {
-		return nil, err
+	if action != "node_resources" && action != "space_resources" {
+		if err := m.prepareNetwork(ctx); err != nil {
+			return nil, err
+		}
 	}
 	if action == "inspect_exit" {
 		return m.observeExit(ctx, req.DeviceID)
@@ -394,6 +437,11 @@ func (m *Manager) Action(ctx context.Context, req Request) (any, error) {
 			return nil, err
 		}
 		return m.Snapshot(ctx), nil
+	case "node_resources":
+		if id != "" {
+			return nil, errors.New("本机设置不能指定空间。")
+		}
+		return m.resourceSettings(ctx, "", req.Resources)
 	case "open_pairing":
 		if !m.pairingOpen() {
 			m.pairingUntil = time.Now().Add(pairingDuration)
@@ -454,6 +502,11 @@ func (m *Manager) Action(ctx context.Context, req Request) (any, error) {
 			return nil, errMarkerPending
 		}
 		return m.SpaceVersionSettings(ctx, id, req.VersionSettings)
+	case "space_resources":
+		if space.MarkerName == pendingMarker {
+			return nil, errMarkerPending
+		}
+		return m.resourceSettings(ctx, id, req.Resources)
 	case "set_scan_options":
 		if req.Watcher == nil || req.ScanEvery == nil || *req.ScanEvery < 0 || *req.ScanEvery > 365*24*60*60 {
 			return nil, errors.New("请输入有效的文件监听状态和扫描间隔，范围为 0 到 31536000 秒。")
@@ -481,14 +534,25 @@ func (m *Manager) Action(ctx context.Context, req Request) (any, error) {
 		err = m.rest(ctx, "DELETE", "config/folders/"+url.PathEscape(id), nil, nil)
 		if err == nil {
 			delete(m.scans, id)
+			delete(m.resourceUndo, id)
 			delete(m.markerReviews, id)
 			err = m.forgetTransferPause(id)
 		}
-	case "scan":
+	case "scan", "scan_path":
 		if space.Paused {
 			return nil, errors.New("请先恢复已暂停的空间。")
 		}
-		m.queueScan(id)
+		if action == "scan_path" {
+			if space.MarkerName == pendingMarker {
+				return nil, errMarkerPending
+			}
+			if err := m.validateScanPath(space, req.Sub); err != nil {
+				return nil, err
+			}
+		} else if req.Sub != "" {
+			return nil, errors.New("请使用局部扫描。")
+		}
+		err = m.queuePath(id, req.Sub)
 	default:
 		return nil, errors.New("未知的应用操作。")
 	}

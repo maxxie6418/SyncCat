@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useState } from 'react';
+import { ResourceSettingsDialog } from './ResourceSettingsDialog';
 import { Modal } from './Modal';
 import { UpdateControls } from './UpdateControls';
 import { useDrafts } from './FileDrafts';
@@ -99,6 +100,7 @@ export function SettingsView({ ws, theme, setTheme, openDiagnostics, showGuide, 
   sessionAction?: React.ReactNode;
   ws: Workspace; theme: Theme; setTheme: (theme: Theme) => void; openDiagnostics: () => void; showGuide: () => void;
 }) {
+  const [resources, setResources] = useState(false);
   const [restarting, setRestarting] = useState(false);
   const desktop = ws.desktopConnected;
   const busy = Boolean(ws.pending);
@@ -154,6 +156,9 @@ export function SettingsView({ ws, theme, setTheme, openDiagnostics, showGuide, 
         <div className="settings-stack">
           {(desktop || ws.web) && <Card title="应用更新"><UpdateControls web={ws.web} /></Card>}
           <Card title="引擎维护">
+            <Setting name="本机空间并发" description="限制同时处理的同步空间数量。">
+              <button type="button" className="btn" disabled={!ws.connected || busy} onClick={() => setResources(true)}>设置并发</button>
+            </Setting>
             <Setting name="重启同步引擎" description="同步会在重启期间短暂停止。">
               <button type="button" className="btn" disabled={!ws.connected || busy} onClick={() => setRestarting(true)}>重启引擎</button>
             </Setting>
@@ -162,6 +167,7 @@ export function SettingsView({ ws, theme, setTheme, openDiagnostics, showGuide, 
         </div>
       </> },
     ]} />
+    {resources && <ResourceSettingsDialog web={ws.web} close={() => setResources(false)} />}
     {restarting && <Modal title="重启同步引擎" busy={busy} onCancel={() => setRestarting(false)} onSubmit={async event => {
       event.preventDefault();
       if (!ws.connected || busy) return;

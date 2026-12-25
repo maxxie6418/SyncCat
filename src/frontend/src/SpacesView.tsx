@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
+import { ResourceSettingsDialog } from './ResourceSettingsDialog';
 import { Modal } from './Modal';
 import { displayTime, formatBytes, spaceStatus } from './model';
 import type { Space, SpaceStorage } from './model';
@@ -24,7 +25,7 @@ type Props = {
   showConflict: (notice: ConflictNotice) => void; openBrowser: (id: string) => void;
   openActivity: (id: string, action?: string, path?: string) => void;
 };
-type Change = { kind: 'rename' | 'remove' | 'pause' | 'scan' | 'ignore' | 'versions'; space: Space };
+type Change = { kind: 'rename' | 'remove' | 'pause' | 'scan' | 'resources' | 'ignore' | 'versions'; space: Space };
 
 function indexedSize(space: Space) {
   return [
@@ -215,6 +216,8 @@ function Details({ space, ws, change, openBrowser, openActivity, showConflict, o
           ? '等待读取设置' : `监听${space.fsWatcherEnabled ? '开启' : '关闭'} · 定期扫描${space.rescanIntervalS ? `每 ${space.rescanIntervalS} 秒` : '关闭'}`}</small></div>
           <button className="btn" disabled={disabled || space.fsWatcherEnabled == null || space.rescanIntervalS == null}
             onClick={() => change({ kind: 'scan', space })}>编辑扫描设置</button></div>
+        <div><div><strong>空间资源策略</strong><small>调整监听延迟、复制和哈希并发</small></div>
+          <button className="btn" disabled={disabled} onClick={() => change({ kind: 'resources', space })}>编辑资源策略</button></div>
         <div><div><strong>忽略规则</strong><small>.stignore</small></div>
           <button className="btn" disabled={disabled} onClick={() => change({ kind: 'ignore', space })}>编辑忽略规则</button></div>
         <div><div><strong>同步版本保留</strong><small>设置引擎归档的数量和保留天数</small></div>
@@ -378,6 +381,7 @@ export function SpacesView({ ws, selectedId, onSelect, focusInvitations, startCr
       {creationError && <p role="alert" className="app-modal-problem">{creationError}</p>}
     </Modal>}
     {change?.kind === 'scan' ? <ScanSettings space={change.space} ws={ws} dismiss={() => setChange(null)} />
+      : change?.kind === 'resources' ? <ResourceSettingsDialog space={change.space} web={ws.web} close={() => setChange(null)} />
       : change?.kind === 'ignore' ? <IgnoreSettings space={change.space} web={ws.web} dismiss={() => setChange(null)} />
       : change?.kind === 'versions' ? <RetentionSettings space={change.space} web={ws.web} dismiss={() => setChange(null)} />
       : change && <ChangeDialog change={change} ws={ws} dismiss={() => setChange(null)} />}

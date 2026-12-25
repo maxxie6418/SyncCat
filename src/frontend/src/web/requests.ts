@@ -71,7 +71,7 @@ export const webCommands = {
   setPaused: (id: string, paused: boolean) => action('set_paused', { id, paused }),
   rename: (id: string, label: string) => action('rename_space', { id, label }),
   remove: (id: string) => action('remove_space', { id }),
-  scan: (id: string) => action('scan', { id }),
+  scan: (id: string, sub?: string) => action(sub === undefined ? 'scan' : 'scan_path', { id, sub }),
   setScanOptions: (id: string, fsWatcherEnabled: boolean, rescanIntervalS: number) => action('set_scan_options', { id, fsWatcherEnabled, rescanIntervalS }),
   restart: () => action('restart_engine'),
   pauseSpaces: (paused: boolean) => action('set_transfer_paused', { paused }),
