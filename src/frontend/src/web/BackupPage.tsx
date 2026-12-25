@@ -183,6 +183,30 @@ function exportSettings(ws: Workspace, state: BackupState) {
     'SyncCat-settings-' + capturedAt.toISOString().replace(/[:.]/g, '-') + '.json');
 }
 
+// Mounted only while the recovery tab is active. Reuse the same verification,
+// snapshot and isolated restore flow as the backup management page.
+export function SpaceBackups({ space }: { space: string }) {
+  const { value, error, refresh } = useConsoleQuery<BackupState>(consoleURL('backups'));
+  const [selected, setSelected] = useState('');
+  const [action, setAction] = useState<Action>();
+  const plans = (value?.tasks ?? []).filter(task => task.space === space);
+  const task = plans.find(item => item.id === selected);
+  return <>
+    <Card title="此空间的冷备" action={<button type="button" className="btn" onClick={refresh}>刷新</button>}>
+      <ResultNotice error={error} pending={!value && !error} />
+      <small>冷备快照按计划保存，恢复到隔离目录。请在「容灾与备份」中管理计划。</small>
+      {value && !plans.length && <Blank title="此空间暂无关联的冷备计划" />}
+      {plans.map(item => <div key={item.id} className="setting-row">
+        <div><strong>{item.name}</strong><small>最近成功 · {item.lastSuccess ? timeLabel(item.lastSuccess) : '暂无记录'}</small></div>
+        <button type="button" className="btn" disabled={!value || !available(value, item)} onClick={() => setSelected(item.id)}>查看快照</button>
+      </div>)}
+    </Card>
+    {task && value && available(value, task) && <TaskDetails key={task.id} task={task} busy={!!value.running} verified={value.verified?.[task.id]}
+      run={(snapshot, kind) => setAction({ task, kind, snapshot })} />}
+    {action && <BackupConfirmation action={action} close={() => setAction(undefined)} refresh={refresh} />}
+  </>;
+}
+
 export function BackupPage({ ws }: { ws: Workspace }) {
   const { value, error, refresh } = useConsoleQuery<BackupState>(consoleURL('backups'), 3000);
   const [editing, setEditing] = useState<Task | 'new'>();

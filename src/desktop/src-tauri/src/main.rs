@@ -203,8 +203,8 @@ async fn activity_query(query: Value, backend: State<'_, Backend>) -> CommandRes
 }
 
 #[tauri::command]
-async fn activity_queue(backend: State<'_, Backend>) -> CommandResult {
-    backend.request(json!({"action":"activity_queue"})).await
+async fn activity_queue(remote: Option<bool>, backend: State<'_, Backend>) -> CommandResult {
+    backend.request(json!({"action":"activity_queue","enabled":remote})).await
 }
 
 #[tauri::command]
@@ -455,6 +455,11 @@ async fn set_paused(id: String, paused: bool, backend: State<'_, Backend>) -> Co
 }
 
 #[tauri::command]
+async fn native_query(query: Value, backend: State<'_, Backend>) -> CommandResult {
+    backend.request(json!({"action":"native","native":query})).await
+}
+
+#[tauri::command]
 async fn resource_settings(id: Option<String>, resources: Option<Value>, backend: State<'_, Backend>) -> CommandResult {
     let action = if id.is_some() { "space_resources" } else { "node_resources" };
     backend.request(json!({"action":action,"id":id.unwrap_or_default(),"resources":resources})).await
@@ -547,6 +552,7 @@ fn main() {
             local_file,
             space_ignores,
             space_version_settings,
+            native_query,
             resource_settings,
             open_location,
             export_local_file,

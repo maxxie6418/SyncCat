@@ -1,3 +1,5 @@
+import { preference } from '../nativePreferences';
+import { PriorityButton } from '../NativeTools';
 import { CheckFile, SyncHistory } from '../SyncHistory';
 import { createPortal } from 'react-dom';
 import { Fragment, useCallback, useDeferredValue, useState } from 'react';
@@ -175,7 +177,7 @@ function History({ tools, ws, recover, openFile, initialSpace = '', initialPath 
 export type FileQueue = {
   items: {
     space: string; path: string; direction: 'receive' | 'send'; state: 'syncing' | 'sync-waiting';
-    device?: string; size?: number; done?: number; rate?: number; reason?: string;
+    remoteBlocks?: number; device?: string; size?: number; done?: number; rate?: number; reason?: string;
   }[];
   partial: boolean;
   recent?: { space: string; path: string; at: string }[];
@@ -186,14 +188,14 @@ const queueStates = {
   'sync-waiting': { tone: 'warning', label: '等待中' },
 } as const;
 const queueReasons: Record<string, string> = {
-  queued: '已进入接收队列', pending: '等待引擎排队', 'remote-need': '对端需要此文件，实际传输状态未知',
+  'remote-progress': '对端下载中，数据可能来自其他设备', queued: '已进入接收队列', pending: '等待引擎排队', 'remote-need': '对端需要此文件，实际传输状态未知',
 };
 
 const queueURL = consoleURL('activity/queue');
 
-export function useFileQueue(web: boolean, enabled: boolean, scope = '') {
+export function useFileQueue(web: boolean, enabled: boolean, scope = '', remote = false) {
   const read = useCallback((signal: AbortSignal) =>
-    web ? api<FileQueue>(queueURL, undefined, signal) : desktop.activityQueue<FileQueue>(), [web, scope]);
+    web ? api<FileQueue>(remote ? queueURL + '?remote=1' : queueURL, undefined, signal) : desktop.activityQueue<FileQueue>(remote), [web, scope, remote]);
   const result = useResourceQuery(enabled ? read : null, 5000);
   const current = useCurrentObservation(result.value);
   return { ...result, value: current ? result.value : undefined };
@@ -209,7 +211,7 @@ function Queue({ ws, openSpace, initialSpace }: { ws: Workspace; openSpace: (id:
   const [space, setSpace] = useState(initialSpace ?? '');
   const [selected, setDetails] = useState<FileQueue['items'][number]>();
   const ready = snapshot?.engineState === 'ready' && (web || desktopConnected) && !ws.readError;
-  const queue = useFileQueue(web, ready);
+  const queue = useFileQueue(web, ready, '', preference('remoteProgress'));
   const pending = new Map(ready ? snapshot.spaces.map(item =>
     [item.id, pendingPeers(item, snapshot.devices, snapshot.observedAt)] as const) : []);
   const candidates = ready ? snapshot.spaces.filter(item => (isQueuedSpace(item) || pending.get(item.id)?.length)
@@ -257,7 +259,7 @@ function Queue({ ws, openSpace, initialSpace }: { ws: Workspace; openSpace: (id:
           {file.device ? <span title={file.device}>{deviceNames.get(file.device) ?? file.device}</span> : null}
           {file.size == null ? null : <span>{formatBytes(file.size)}</span>}
         </div>
-        <Badge status={queueStates[file.state]} />
+        <Badge status={file.remoteBlocks ? { tone: 'active', label: '对端下载中' } : queueStates[file.state]} />
         {file.done != null && file.size != null && file.size > 0 ? <div className="console-row">
           <progress aria-label={`${file.path} 接收进度`} value={file.done} max={file.size} />
           <span>{Math.floor(file.done * 100 / file.size)}%</span>
@@ -288,7 +290,10 @@ function Queue({ ws, openSpace, initialSpace }: { ws: Workspace; openSpace: (id:
           : pausedIds.has(selected.space) ? '空间已暂停' : '当前队列未列出，完成状态未知'}</dd></div> : <>
         <div><dt>状态</dt><dd><Badge status={queueStates[details.state]} /></dd></div>
         <div><dt>大小</dt><dd>{details.size == null ? '未知' : formatBytes(details.size)}</dd></div>
+        {details.direction === 'receive' && details.reason === 'queued' && <div><dt>本机队列</dt><dd>
+          <PriorityButton web={web} space={details.space} path={details.path} refresh={queue.refresh} /></dd></div>}
         {details.direction === 'receive' ? <div><dt>接收进度</dt><dd>{details.done == null ? '未知' : formatBytes(details.done)}</dd></div> : null}
+        {!!details.remoteBlocks && <div><dt>对端报告</dt><dd>{details.remoteBlocks} 个块，无法确认版本或发送来源</dd></div>}
         {details.reason && queueReasons[details.reason] ? <div><dt>等待原因</dt><dd>{queueReasons[details.reason]}</dd></div> : null}
         </>}
       </dl>

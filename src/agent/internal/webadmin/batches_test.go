@@ -70,6 +70,24 @@ func TestBatchRecovery(t *testing.T) {
 	if got := read("B")[0]; got.State == "complete" {
 		t.Fatal("old index", got)
 	}
+	if _, err := a.db.Exec("UPDATE sync_batches SET checked=? WHERE device='B'", time.Now().Add(-7*time.Second).UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	hintBatch := syncthing.ActivityBatch{IndexHints: []syncthing.IndexHint{{Space: "other", Device: "B"}}, Check: func(ctx context.Context, space, device string) syncthing.ProgressEvent {
+		calls++
+		return verify(ctx, space, device)
+	}}
+	a.checkBatches(ctx, hintBatch)
+	if calls != 0 {
+		t.Fatal("unrelated index triggered check")
+	}
+	hintBatch.IndexHints[0].Space = "photos"
+	a.checkBatches(ctx, hintBatch)
+	a.checkBatches(ctx, hintBatch)
+	if calls != 1 || read("B")[0].State == "complete" {
+		t.Fatal("index hint bypassed limit or sequence check", calls)
+	}
 	seq++
 	save(false, event("B", "checking", 0))
 	a.checkBatches(ctx, syncthing.ActivityBatch{Check: verify})

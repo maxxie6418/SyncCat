@@ -524,13 +524,13 @@ func (c *Console) activityList(w http.ResponseWriter, r *http.Request) {
 
 func (c *Console) activityQueue(w http.ResponseWriter, r *http.Request) {
 	c.withManager(w, r, func(ctx context.Context) {
-		queue, err := c.Manager.ActivityQueue(ctx, func(ctx context.Context, space syncthing.Space) (bool, error) {
+		queue, err := c.Manager.QueueWithProgress(ctx, func(ctx context.Context, space syncthing.Space) (bool, error) {
 			if c.Manager.ServiceStorageRoot(space.Path) == "" {
 				return false, nil
 			}
 			mode, err := c.accessMode(ctx, space.ID)
 			return mode == "read" || mode == "write", err
-		})
+		}, r.URL.Query().Get("remote") == "1")
 		if err != nil {
 			consoleError(w, http.StatusServiceUnavailable, err)
 			return

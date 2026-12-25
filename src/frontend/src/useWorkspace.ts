@@ -1,3 +1,4 @@
+import { preference } from './nativePreferences';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Snapshot, Space, SpaceStorage, SyncMode } from './model';
 import { desktop, desktopConnected } from './runtime';
@@ -57,6 +58,22 @@ export function useWorkspace(web = false) {
     const notice = { id: ++nextNotice.current, text, error, expiresAt: Date.now() + noticeDuration };
     setNotices(items => [...items, notice].slice(-maxNotices));
   }, []);
+  const watchFailures = useRef(new Set<string>());
+  useEffect(() => {
+    if (snapshot?.engineState !== 'ready') return;
+    for (const space of snapshot.spaces) {
+      if (space.paused || space.localFiles == null) continue;
+      if (space.watchFailed && !watchFailures.current.has(space.id)) {
+        if (preference('watchNotices')) notify((space.label || space.id) + ' 文件监听异常，请检查同步空间。', true);
+        if (preference('watchSystem') && 'Notification' in window && Notification.permission === 'granted') {
+          try { new Notification('SyncCat 文件监听异常', { body: '请检查同步空间的监听状态。', tag: 'synccat-watch' }); }
+          catch { /* The space status remains available on unsupported clients. */ }
+        }
+      }
+      if (space.watchFailed) watchFailures.current.add(space.id);
+      else watchFailures.current.delete(space.id);
+    }
+  }, [snapshot, notify]);
   const reportError = useCallback((text: string) => notify(text, true), [notify]);
 
   useEffect(() => {

@@ -13,16 +13,17 @@ import (
 const queuePageSize = 12
 
 type QueueFile struct {
-	Space     string `json:"space"`
-	Path      string `json:"path"`
-	Direction string `json:"direction"`
-	State     string `json:"state"`
-	Device    string `json:"device,omitempty"`
-	Size      *int64 `json:"size,omitempty"`
-	Done      *int64 `json:"done,omitempty"`
-	Rate      *int64 `json:"rate,omitempty"`
-	Reason    string `json:"reason,omitempty"`
-	blocks    int64
+	RemoteBlocks int64  `json:"remoteBlocks,omitempty"`
+	Space        string `json:"space"`
+	Path         string `json:"path"`
+	Direction    string `json:"direction"`
+	State        string `json:"state"`
+	Device       string `json:"device,omitempty"`
+	Size         *int64 `json:"size,omitempty"`
+	Done         *int64 `json:"done,omitempty"`
+	Rate         *int64 `json:"rate,omitempty"`
+	Reason       string `json:"reason,omitempty"`
+	blocks       int64
 }
 
 type FileQueue struct {
@@ -158,6 +159,9 @@ func (m *Manager) queueSpaces(ctx context.Context) ([]Space, error) {
 // ActivityQueue is called under the same manager lock as a workspace snapshot.
 // The file-level engine endpoints are bounded separately from routine polling.
 func (m *Manager) ActivityQueue(ctx context.Context, allow func(context.Context, Space) (bool, error)) (FileQueue, error) {
+	return m.QueueWithProgress(ctx, allow, false)
+}
+func (m *Manager) QueueWithProgress(ctx context.Context, allow func(context.Context, Space) (bool, error), remote bool) (FileQueue, error) {
 	queue := FileQueue{Items: []QueueFile{}}
 	spaces, err := m.queueSpaces(ctx)
 	if err != nil {
@@ -222,6 +226,9 @@ func (m *Manager) ActivityQueue(ctx context.Context, allow func(context.Context,
 		}
 	}
 	m.attachDownloadProgress(ctx, queue.Items)
+	if remote {
+		m.attachRemoteProgress(ctx, queue.Items)
+	}
 	return queue, nil
 }
 
@@ -237,7 +244,7 @@ func (api engineAPI) remoteQueue(ctx context.Context, space, device string) ([]Q
 		if eligiblePath(name) && file.isTransfer() {
 			tasks = append(tasks, QueueFile{
 				Space: space, Path: name, Direction: "send", Device: device,
-				State: "sync-waiting", Size: file.Size, Reason: "remote-need",
+				State: "sync-waiting", Size: file.Size, Reason: "remote-need", blocks: file.NumBlocks,
 			})
 		}
 	}
@@ -306,6 +313,53 @@ func (api engineAPI) attachDownloadProgress(ctx context.Context, tasks []QueueFi
 			sample.CopiedFromElsewhere == before.CopiedFromElsewhere {
 			rate := int64(float64(sample.BytesDone-before.BytesDone) / seconds)
 			task.Rate = &rate
+		}
+	}
+}
+
+// Only enrich live remote needs. A block report carries no version or source
+// attribution, so never turn it into a percentage, byte rate or receipt.
+func (api engineAPI) attachRemoteProgress(ctx context.Context, tasks []QueueFile) {
+	if !slices.ContainsFunc(tasks, func(t QueueFile) bool { return t.Direction == "send" }) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
+	defer cancel()
+	var events []struct {
+		Time time.Time
+		Type string
+		Data struct {
+			Device, Folder, ID string
+			State              map[string]int64
+		}
+	}
+	if api.rest(ctx, "GET", "events?events=RemoteDownloadProgress,DeviceConnected,DeviceDisconnected&limit=12&timeout=0", nil, &events) != nil {
+		return
+	}
+	for i := range tasks {
+		t := &tasks[i]
+		if t.Direction != "send" {
+			continue
+		}
+		for j := len(events) - 1; j >= 0; j-- {
+			e := events[j]
+			if e.Data.ID == t.Device && e.Type != "RemoteDownloadProgress" {
+				break
+			}
+			if e.Type != "RemoteDownloadProgress" || e.Data.Folder != t.Space || e.Data.Device != t.Device {
+				continue
+			}
+			age := time.Since(e.Time)
+			blocks := e.Data.State[t.Path]
+			if blocks == 0 {
+				blocks = e.Data.State[filepath.FromSlash(t.Path)]
+			}
+			if age >= 0 && age <= 12*time.Second && blocks > 0 && (t.blocks == 0 || blocks <= t.blocks) {
+				t.RemoteBlocks = blocks
+				t.State = "syncing"
+				t.Reason = "remote-progress"
+			}
+			break
 		}
 	}
 }

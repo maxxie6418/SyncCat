@@ -1,3 +1,4 @@
+import { scanProgress } from './model';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { EngineActivity } from './EngineActivity';
@@ -60,6 +61,7 @@ function Tasks({ spaces, ws, title, showQueue }: { spaces: Space[] | null; ws: W
       const status = active.length > 0 ? { tone: 'active' as const, label: '传输中' } : queueStatus(space, peers.length > 0 || listed.length > files.length, spaceStatus(space));
       return <button className="task-row" key={space.id} onClick={() => showQueue(space.id)}>
         <span className={`indicator tone-${status.tone}`} /><strong>{space.label || space.id}</strong><Badge status={status} />
+        {space.scan && <small className="muted">{scanProgress(space)}</small>}
         {peers.map(peer => <small key={peer.id} className="muted">{peer.text}</small>)}
         {files.length > 0 && <small className="muted">传输中 {active.length} · 等待中 {files.length - active.length}
           {progress?.done != null && progress.size ? ` · ${Math.floor(progress.done * 100 / progress.size)}%` : ''}

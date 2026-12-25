@@ -130,6 +130,17 @@ func TestNativePeerLifecycle(t *testing.T) {
 	if _, err := a.observationEvents(ctx, 0); err != nil {
 		t.Fatal(err)
 	}
+	info, err := a.peerInfo(ctx, b.device, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	compression := info.(map[string]any)["values"].(map[string]string)["compression"]
+	for _, v := range []string{"always", "never", compression} {
+		if _, e := a.peerInfo(ctx, b.device, &PolicyChange{"compression", compression, v}); e != nil {
+			t.Fatalf("compression %s to %s: %v", compression, v, e)
+		}
+		compression = v
+	}
 	register(b, a, aAddr)
 	connected := func() bool {
 		snapshot := a.Snapshot(ctx)
@@ -311,7 +322,7 @@ func TestNativePeerLifecycle(t *testing.T) {
 	action(a, Request{Action: "scan", ID: shared})
 	waitForPeer(t, "file queue observes both transfer directions", func() bool {
 		receiving, receiveErr := b.ActivityQueue(ctx, nil)
-		sending, sendErr := a.ActivityQueue(ctx, nil)
+		sending, sendErr := a.QueueWithProgress(ctx, nil, true)
 		return receiveErr == nil && sendErr == nil &&
 			slices.ContainsFunc(receiving.Items, func(item QueueFile) bool {
 				return item.Space == shared && item.Path == "queue.bin" && item.Direction == "receive" &&
@@ -328,6 +339,12 @@ func TestNativePeerLifecycle(t *testing.T) {
 				item.Done != nil && *item.Done > 0 && item.Rate != nil && *item.Rate > 0
 		})
 	})
+	reported, _ := a.QueueWithProgress(ctx, nil, true)
+	for _, item := range reported.Items {
+		if item.Path == "queue.bin" && item.Device == b.device {
+			t.Log("peer reported blocks", item.RemoteBlocks)
+		}
+	}
 	if send, receive := sendingIcon.sample(ctx, a.engineAPI, a.CaptureObservation()), receivingIcon.sample(ctx, b.engineAPI, b.CaptureObservation()); send != "active" || receive != "active" {
 		t.Fatalf("tray indicators during file transfer: sender %s, receiver %s", send, receive)
 	}
@@ -440,6 +457,30 @@ func TestNativePeerLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	for _, kind := range []string{"staggered", "trashcan"} {
+		previous, err := b.SpaceVersionSettings(ctx, shared, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		next, err := b.SpaceVersionSettings(ctx, shared, &VersionSettings{Strategy: kind, Days: 30, Previous: previous.Previous})
+		if err != nil {
+			t.Fatal(err)
+		}
+		name := kind + ".txt"
+		for _, content := range []string{"previous", "replacement content"} {
+			copyFile(aPath, name, content)
+			action(a, Request{Action: "scan_path", ID: shared, Sub: name})
+			waitForPeer(t, "scoped versioned transfer "+kind, func() bool { return fileIs(bPath, name, content) })
+		}
+		waitForPeer(t, "previous version retained "+kind, func() bool {
+			history, e := b.FileVersions(ctx, shared)
+			return e == nil && len(history[name]) == 1 && history[name][0].Size == 8
+		})
+		if _, err = b.SpaceVersionSettings(ctx, shared, &VersionSettings{Strategy: "off", Previous: next.Previous}); err != nil {
+			t.Fatal(err)
+		}
+		t.Log(kind, "retained previous incoming file")
+	}
 	rejected := newOffer(blank("rejected"))
 	action(b, Request{Action: "reject_space", ID: rejected, DeviceID: a.device})
 	ignored, err := b.deviceConfig(ctx, a.device)

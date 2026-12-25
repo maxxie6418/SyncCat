@@ -21,26 +21,31 @@ import (
 )
 
 type Space struct {
-	ContainerPath string         `json:"containerPath,omitempty"`
-	Storage       string         `json:"storage,omitempty"`
-	ID            string         `json:"id"`
-	Label         string         `json:"label"`
-	Path          string         `json:"path"`
-	MarkerName    string         `json:"markerName"`
-	Mode          string         `json:"type"`
-	Paused        bool           `json:"paused"`
-	State         string         `json:"state"`
-	Issue         string         `json:"issue,omitempty"`
-	LocalFiles    *int64         `json:"localFiles,omitempty"`
-	LocalBytes    *int64         `json:"localBytes,omitempty"`
-	Members       []folderMember `json:"devices,omitempty"`
-	Peers         []PeerProgress `json:"peers,omitempty"`
-	Watcher       *bool          `json:"fsWatcherEnabled,omitempty"`
-	ScanEvery     *int           `json:"rescanIntervalS,omitempty"`
-	needItems     int64
+	ErrorCount     int            `json:"errorCount,omitempty"`
+	WatchFailed    bool           `json:"watchFailed,omitempty"`
+	WatchRecovered int64          `json:"watchRecovered,omitempty"`
+	Scan           *ScanSample    `json:"scan,omitempty"`
+	ContainerPath  string         `json:"containerPath,omitempty"`
+	Storage        string         `json:"storage,omitempty"`
+	ID             string         `json:"id"`
+	Label          string         `json:"label"`
+	Path           string         `json:"path"`
+	MarkerName     string         `json:"markerName"`
+	Mode           string         `json:"type"`
+	Paused         bool           `json:"paused"`
+	State          string         `json:"state"`
+	Issue          string         `json:"issue,omitempty"`
+	LocalFiles     *int64         `json:"localFiles,omitempty"`
+	LocalBytes     *int64         `json:"localBytes,omitempty"`
+	Members        []folderMember `json:"devices,omitempty"`
+	Peers          []PeerProgress `json:"peers,omitempty"`
+	Watcher        *bool          `json:"fsWatcherEnabled,omitempty"`
+	ScanEvery      *int           `json:"rescanIntervalS,omitempty"`
+	needItems      int64
 }
 
 type Request struct {
+	Native          *NativeRequest   `json:"native"`
 	Resources       *ResourceChange  `json:"resources"`
 	Sub             string           `json:"sub"`
 	Action          string           `json:"action"`
@@ -198,6 +203,8 @@ func (m engineAPI) readFolderStatus(ctx context.Context, f *Space) {
 	if err := m.rest(ctx, "GET", "db/status?folder="+url.QueryEscape(f.ID), nil, &status); err == nil {
 		f.LocalFiles, f.LocalBytes = status.LocalFiles, status.LocalBytes
 		f.needItems = status.NeedTotalItems
+		f.ErrorCount = status.Errors
+		f.WatchFailed = status.WatchError != ""
 		if status.State != "" {
 			f.State = status.State
 		}
@@ -419,6 +426,9 @@ func (m *Manager) Action(ctx context.Context, req Request) (any, error) {
 	defer cancel()
 	if state, _ := m.status(ctx); state != "ready" {
 		return nil, errUnavailable
+	}
+	if action == "native" {
+		return m.Native(ctx, req.Native)
 	}
 	if action != "node_resources" && action != "space_resources" {
 		if err := m.prepareNetwork(ctx); err != nil {

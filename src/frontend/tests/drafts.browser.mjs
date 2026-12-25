@@ -42,6 +42,83 @@ async function fixture(dist, api) {
   return { page, button, browse, select, editor, edit };
 }
 
+async function nativeTools() {
+  const writes = [], queries = [];
+  const space = { ...snapshot.spaces[0], type: 'receiveonly', errorCount: 1, watchFailed: true, rescanIntervalS: 3600 };
+  const { page, button } = await fixture(webDir, (route, url) => {
+    const path = url.pathname;
+    const body = route.request().postDataJSON();
+    const answer = json => route.fulfill({ json });
+    if (path.startsWith('/api/auth/')) return answer({ signedIn: true });
+    if (path.endsWith('/workspace')) return answer({ ...snapshot, spaces: [space] });
+    if (path.endsWith('/files/access')) return answer({ mode: 'read' });
+    if (path.endsWith('/native/query')) {
+      queries.push(body.kind);
+      if (body.kind === 'policy') return answer({ values: { order: 'random', minDiskFree: '1%', blockPullOrder: 'standard', copyRangeMethod: 'standard' } });
+      if (body.kind === 'browse') return answer({ items: body.path ? [{ path: 'index/preview.jpg', size: 42 }] : [{ path: 'index', directory: true }] });
+      return answer({ items: [{ path: body.kind + '.txt' }] });
+    }
+    if (path.endsWith('/native/apply')) { writes.push(body); return answer({}); }
+    if (path.endsWith('/space/version-settings')) {
+      if (body) writes.push(body);
+      return answer({ strategy: 'off', count: 0, days: 0, previous: 'revision', editable: true });
+    }
+    if (path.endsWith('/activity/queue')) return answer({ items: [
+      { direction: 'receive', space: 'A', path: 'local.mov', state: 'sync-waiting', reason: 'queued' },
+      { direction: 'send', space: 'A', path: 'remote.mov', state: 'syncing', device: 'p', remoteBlocks: 3, reason: 'remote-progress' },
+    ] });
+    if (path.endsWith('/versions')) return answer({ versions: [], conflicts: [], writable: true });
+    if (path.endsWith('/backups')) return answer({ tasks: [{ id: 'one', space: 'A', name: 'current-plan' }, { id: 'two', space: 'B', name: 'other-plan' }] });
+    return answer({ items: [], records: [], total: 0 });
+  });
+  const dialog = page.locator('dialog[open]').last();
+  const confirm = async () => {
+    await dialog.locator('[name=password]').fill('fixture');
+    await dialog.getByRole('button', { name: '确认' }).click();
+  };
+  await page.goto(origin + '/web.html');
+  await button('同步空间').click();
+  await button('查看 1 项文件错误').click();
+  await dialog.getByText('errors.txt').waitFor();
+  await dialog.getByRole('button', { name: '关闭', exact: true }).click();
+  await button('检查本地改动').click();
+  await dialog.getByText('changes.txt').waitFor();
+  await dialog.getByRole('button', { name: '关闭', exact: true }).click();
+  await button('编辑策略').click();
+  await dialog.getByRole('combobox', { name: '下载顺序', exact: true }).selectOption('smallestFirst');
+  await confirm();
+  await dialog.waitFor({ state: 'hidden' });
+  assert.deepEqual(writes[0].change, { key: 'order', previous: 'random', value: 'smallestFirst' });
+  await button('编辑保留策略').click();
+  await dialog.getByLabel('版本策略').selectOption('staggered');
+  await confirm();
+  await dialog.waitFor({ state: 'hidden' });
+  assert.equal(writes[1].strategy, 'staggered');
+  await button('内容浏览').click();
+  assert(!queries.includes('browse'));
+  await button('全局索引').click();
+  await dialog.getByText('index/').click();
+  await dialog.getByText('index/preview.jpg').waitFor();
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth && node.getBoundingClientRect().right <= innerWidth));
+  await dialog.getByRole('button', { name: '关闭', exact: true }).click();
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await button('活动日志').click();
+  await page.getByRole('tab', { name: '当前队列' }).click();
+  await page.getByText('对端下载中', { exact: true }).waitFor();
+  await button('查看任务 local.mov').click();
+  await button('优先下载').click();
+  await confirm();
+  await page.locator('dialog[open]').nth(1).waitFor({ state: 'hidden' });
+  assert.equal(writes[2].kind, 'priority');
+  await dialog.getByRole('button', { name: '关闭', exact: true }).click();
+  await button('恢复管理').click();
+  await page.getByRole('tab', { name: '冷备快照' }).click();
+  await page.getByText('current-plan').waitFor();
+  assert.equal(await page.getByText('other-plan').count(), 0);
+  await page.close();
+}
+
 async function resourceSettings() {
   const initial = { fsWatcherDelayS: 10, fsWatcherTimeoutS: 0, copiers: 0, hashers: 0, pullerMaxPendingKiB: 0 };
   const state = { A: { current: initial }, node: { current: { maxFolderConcurrency: 0 } } };
@@ -1233,6 +1310,7 @@ async function desktop() {
 }
 
 try {
+  await nativeTools();
   await resourceSettings();
   await connectionAndHistory();
   await dailyActions();

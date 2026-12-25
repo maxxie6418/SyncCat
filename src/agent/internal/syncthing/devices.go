@@ -11,6 +11,7 @@ import (
 )
 
 type Device struct {
+	DiscoveredAt       int64              `json:"discoveredAt,omitempty"`
 	ID                 string             `json:"id"`
 	Name               string             `json:"name"`
 	Alias              string             `json:"alias"`

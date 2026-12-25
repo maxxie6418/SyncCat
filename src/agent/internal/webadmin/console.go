@@ -48,6 +48,8 @@ func (a *webAdmin) consoleHandler(c *Console) http.Handler {
 	mux.HandleFunc("POST /api/console/files/access", a.requireVerification(c.fileAccess))
 	mux.HandleFunc("GET /api/console/space/ignores", c.spaceIgnores)
 	mux.HandleFunc("POST /api/console/space/ignores", a.requireVerification(c.spaceIgnores))
+	mux.HandleFunc("POST /api/console/native/query", c.nativeQuery)
+	mux.HandleFunc("POST /api/console/native/apply", a.requireVerification(c.nativeQuery))
 	mux.HandleFunc("GET /api/console/resources", c.resources)
 	mux.HandleFunc("POST /api/console/resources", a.requireVerification(c.resources))
 	mux.HandleFunc("GET /api/console/space/version-settings", c.spaceVersionSettings)
@@ -324,7 +326,10 @@ func (c *Console) resources(w http.ResponseWriter, r *http.Request) {
 func (c *Console) spaceVersionSettings(w http.ResponseWriter, r *http.Request) {
 	var update *syncthing.VersionSettings
 	if r.Method == http.MethodPost {
-		var input struct{ Count, Days *int }
+		var input struct {
+			Count, Days        *int
+			Strategy, Previous string
+		}
 		if !readJSON(w, r, &input) {
 			return
 		}
@@ -332,7 +337,7 @@ func (c *Console) spaceVersionSettings(w http.ResponseWriter, r *http.Request) {
 			consoleError(w, http.StatusBadRequest, errors.New("请提供版本数量和保留天数。"))
 			return
 		}
-		update = &syncthing.VersionSettings{Count: *input.Count, Days: *input.Days}
+		update = &syncthing.VersionSettings{Count: *input.Count, Days: *input.Days, Strategy: input.Strategy, Previous: input.Previous}
 	}
 	c.withSpace(w, r, func(ctx context.Context, space string, _ *os.Root) {
 		if update != nil && !c.mayWrite(ctx, w, space) {
@@ -538,5 +543,49 @@ func (c *Console) observationSession(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		consoleError(w, http.StatusBadRequest, errors.New("请先选择已配对的设备。"))
+	})
+}
+
+func (c *Console) nativeQuery(w http.ResponseWriter, r *http.Request) {
+	var q syncthing.NativeRequest
+	if !readJSON(w, r, &q) {
+		return
+	}
+	if q.Write() && r.URL.Path != "/api/console/native/apply" {
+		consoleError(w, 403, errPath)
+		return
+	}
+	c.withManager(w, r, func(ctx context.Context) {
+		if q.Space != "" && !c.requireFileAccess(ctx, w, q.Space, q.Write()) {
+			return
+		}
+		if q.Space != "" {
+			root, err := c.spaceRoot(ctx, q.Space)
+			if err != nil {
+				consoleError(w, 403, errPath)
+				return
+			}
+			root.Close()
+		}
+		value, err := c.Manager.Action(ctx, syncthing.Request{Action: "native", Native: &q})
+		if err != nil {
+			consoleError(w, 400, err)
+			return
+		}
+		if q.Space != "" {
+			mode, e := c.accessMode(ctx, q.Space)
+			if e != nil || mode != "read" && mode != "write" {
+				consoleError(w, 403, errPath)
+				return
+			}
+			switch v := value.(type) {
+			case map[string]any:
+				v["readOnly"] = mode != "write"
+			case syncthing.NativePage:
+				v.ReadOnly = mode != "write"
+				value = v
+			}
+		}
+		writeJSON(w, 200, value)
 	})
 }

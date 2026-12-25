@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { Device, DeviceNetwork } from './model';
 import { displayTime, formatBytes, type deviceEvidence } from './model';
+import { PolicyDialog } from './NativeTools';
 import { ConnectionHistory } from './ConnectionHistory';
 import { DisabledAction } from './ui';
 import { DesktopRateLimits } from './RateLimits';
@@ -20,6 +21,7 @@ export function DeviceNetworkDialog({ device, evidence, web, dismiss, refresh, b
   setBusy: (value: boolean) => void;
 }) {
   const id = device.id;
+  const [compression, setCompression] = useState(false);
   const [action, setAction] = useState('');
   const [attempt, setAttempt] = useState<'waiting' | 'timeout'>();
   const [historyRevision, setHistoryRevision] = useState(0);
@@ -185,6 +187,8 @@ export function DeviceNetworkDialog({ device, evidence, web, dismiss, refresh, b
       </div>}
       {current.node && <small>{current.route === 'tailnet' && '解绑会切回原生通道。'}解除后，本机将停止自动关联此设备。</small>}
     </>}
+    <button type="button" className="btn" disabled={busy} onClick={() => setCompression(true)}>设置传输压缩</button>
+    {compression && <PolicyDialog device={id} web={web} close={() => setCompression(false)} />}
     <ConnectionHistory id={id} web={web} revision={historyRevision} />
     <details className="device-rate-limits">
       <summary>{web && native ? '收发限速与固定地址' : '收发限速'}</summary>

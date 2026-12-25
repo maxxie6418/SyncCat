@@ -1,3 +1,4 @@
+import { PeerStats } from './NativeTools';
 import { NetworkInterfaces } from './NetworkInterfaces';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
@@ -314,6 +315,8 @@ function PeerDetails({ ws, device, samples, dismiss, openSpace }: {
       <div><dt>同步引擎版本</dt><dd className="mono">{device.engineVersion ? `Syncthing ${device.engineVersion}` : '暂无记录'}</dd></div>
       <div><dt>引擎资料更新时间</dt><dd><ConnectionTime value={device.engineVersionAt} /></dd></div>
       <div><dt>连接收发速率</dt><dd className="mono">{speed ? `↓ ${formatBytes(speed.incoming)}/s · ↑ ${formatBytes(speed.outgoing)}/s` : '未知'}</dd></div>
+      <PeerStats web={ws.web} id={device.id} />
+      {!!device.discoveredAt && <div><dt>局域网发现</dt><dd>{new Date(device.discoveredAt).toLocaleString()}</dd></div>}
       <div><dt>最近连接</dt><dd><ConnectionTime value={device.lastConnectedAt} /></dd></div>
       {evidence && <>
         <div><dt>所选通道</dt><dd>{evidence.route}</dd></div>

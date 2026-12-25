@@ -1,4 +1,5 @@
 import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { IndexButton } from '../NativeTools';
 import { CheckFile } from '../SyncHistory';
 import { Badge, Blank, Card, Icon } from '../ui';
 import type { Workspace } from '../useWorkspace';
@@ -361,6 +362,7 @@ export function Directory({ space, writable, local = false, localRoot, initialPa
   const rootLabel = ws.snapshot?.spaces.find(item => item.id === space)?.label || space;
   return <>
     <div className="browser-commands">
+      <IndexButton ws={ws} space={space} path={directory} />
       {local ? <FileSystemAction key={directory} label="打开当前目录" run={() => desktop.openLocation(space, directory, true)} /> : writable ? <label className="btn file-upload-button">
         上传文件<input aria-label="上传文件" type="file" onChange={event => { setUpload(event.target.files?.[0]); event.target.value = ''; }} />
       </label> : null}

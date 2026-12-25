@@ -26,6 +26,7 @@ type DeviceConnectionEvent struct {
 }
 
 type ActivityBatch struct {
+	IndexHints  []IndexHint
 	Progress    []ProgressEvent
 	Gap         bool
 	Check       func(context.Context, string, string) ProgressEvent
@@ -43,18 +44,19 @@ func (m *Manager) CaptureActivity() ActivityReader {
 			return engine, after, ActivityBatch{}, errUnavailable
 		}
 	}
+	signals := m.signals
 	api, current, done, localDevice := m.engineAPI, m.started.UnixNano(), m.done, m.device
 	return func(ctx context.Context, engine int64, after int) (int64, int, ActivityBatch, error) {
 		select {
 		case <-done:
 			return engine, after, ActivityBatch{}, errUnavailable
 		default:
-			return api.activity(ctx, current, engine, after, localDevice)
+			return api.activity(ctx, current, engine, after, localDevice, signals)
 		}
 	}
 }
 
-func (api engineAPI) activity(ctx context.Context, current, engine int64, after int, localDevice string) (int64, int, ActivityBatch, error) {
+func (api engineAPI) activity(ctx context.Context, current, engine int64, after int, localDevice string, signals *liveSignals) (int64, int, ActivityBatch, error) {
 	if engine != current {
 		after = 0
 	}
@@ -68,10 +70,13 @@ func (api engineAPI) activity(ctx context.Context, current, engine int64, after 
 			Folder, Item, Path, Type, Action string
 			ID, ClientName, ClientVersion    string
 			ModifiedBy                       string
+			Current, Total                   int64
+			Rate                             float64
+			From, To                         string
 			Error                            *string
 		}
 	}
-	if err := api.rest(ctx, "GET", "events?events=LocalChangeDetected,RemoteChangeDetected,ItemFinished,DeviceConnected,DeviceDisconnected,FolderCompletion&timeout=1&since="+strconv.Itoa(after), nil, &items); err != nil {
+	if err := api.rest(ctx, "GET", "events?events=LocalChangeDetected,RemoteChangeDetected,ItemFinished,DeviceConnected,DeviceDisconnected,FolderCompletion,FolderScanProgress,FolderWatchStateChanged,RemoteIndexUpdated,DeviceDiscovered,ListenAddressesChanged&timeout=1&since="+strconv.Itoa(after), nil, &items); err != nil {
 		return engine, after, ActivityBatch{}, err
 	}
 	result := ActivityBatch{Check: api.checkProgress, Gap: engine != current}
@@ -98,6 +103,15 @@ func (api engineAPI) activity(ctx context.Context, current, engine int64, after 
 			result.Gap = true
 		}
 		after = max(after, event.ID)
+		d := event.Data
+		switch event.Type {
+		case "RemoteIndexUpdated":
+			result.hint(d.Folder, d.Device)
+			continue
+		case "FolderScanProgress", "FolderWatchStateChanged", "DeviceDiscovered", "ListenAddressesChanged":
+			signals.observe(event.Type, event.Time, d.Folder, d.Device, d.From, d.To, ScanSample{Current: d.Current, Total: d.Total, Rate: d.Rate})
+			continue
+		}
 		if event.Type == "DeviceDisconnected" {
 			result.Progress = append(result.Progress, ProgressEvent{Device: event.Data.ID, At: event.Time, State: "interrupted"})
 			continue

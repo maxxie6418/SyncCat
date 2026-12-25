@@ -27,7 +27,7 @@ export type ActivityQuery = { batches?: string; q: string; space: string; action
 export type ResourceValues = Record<string, number>;
 export type ResourceChange = { previous: ResourceValues; next: ResourceValues };
 export type ResourceSettings = { readOnly?: boolean; current: ResourceValues; undo?: ResourceValues };
-export type VersionSettings = { count: number; days: number; editable: boolean };
+export type VersionSettings = { strategy?: string; previous?: string; count: number; days: number; editable: boolean };
 
 // This boundary owns the desktop transport. Shared views only consume product data.
 export const desktop = {
@@ -42,7 +42,7 @@ export const desktop = {
   exportLocalFile: (space: string, path: string, tag: string) => invoke<boolean>('export_local_file', { space, path, tag }),
   cancelExport: (tag: string) => invoke('local_file', { request: { action: 'export_cancel', tag } }),
   activity: <T>(query: ActivityQuery) => invoke<T>('activity_query', { query }),
-  activityQueue: <T>() => invoke<T>('activity_queue'),
+  activityQueue: <T>(remote = false) => invoke<T>('activity_queue', { remote }),
   activityConflicts: <T>() => invoke<T>('activity_conflicts'),
   exportActivity: (query: ActivityQuery) => invoke<number | null>('activity_export', { query }),
   snapshot: (probePeers = false) => invoke<Snapshot>('snapshot', { probePeers }),
@@ -68,6 +68,7 @@ export const desktop = {
   rename: (id: string, label: string) => invoke<Snapshot>('rename_space', { id, label }),
   remove: (id: string) => invoke<Snapshot>('remove_space', { id }),
   scan: (id: string, sub?: string) => invoke<Snapshot>('scan', { id, sub }),
+  native: <T,>(query: object) => invoke<T>('native_query', { query }),
   resources: (id?: string, resources?: ResourceChange) => invoke<ResourceSettings>('resource_settings', { id, resources }),
   setScanOptions: (id: string, fsWatcherEnabled: boolean, rescanIntervalS: number) => invoke<Snapshot>('set_scan_options', { id, fsWatcherEnabled, rescanIntervalS }),
   open: (id: string) => invoke<null>('open_space', { id }),

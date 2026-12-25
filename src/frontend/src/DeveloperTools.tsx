@@ -47,6 +47,7 @@ export function DeveloperTools({ ws }: { ws: Workspace }) {
   return <div className="developer-tools-view">
     <header className="page-header">
       <div className="page-title-wrap"><h1>网络诊断</h1></div>
+      {!!ws.snapshot?.listenerChanged && <small className="muted">引擎监听地址变更 · {new Date(ws.snapshot.listenerChanged).toLocaleString()}</small>}
     </header>
     <Card title="深度网络诊断" tip="采集所选设备的连接、通道切换及本机进程资源数据。可随时结束诊断。"
       action={session ? <RemainingTime key={session.expiresAt} expiresAt={session.expiresAt} /> : null}>

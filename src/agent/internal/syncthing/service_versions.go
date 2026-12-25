@@ -2,7 +2,10 @@ package syncthing
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/url"
 	"strconv"
 	"time"
@@ -17,9 +20,11 @@ type Versioning struct {
 }
 
 type VersionSettings struct {
-	Count    int  `json:"count"`
-	Days     int  `json:"days"`
-	Editable bool `json:"editable"`
+	Strategy string `json:"strategy,omitempty"`
+	Previous string `json:"previous,omitempty"`
+	Count    int    `json:"count"`
+	Days     int    `json:"days"`
+	Editable bool   `json:"editable"`
 }
 
 type FileVersion struct {
@@ -41,13 +46,37 @@ func (m *Manager) SetSimpleVersioning(ctx context.Context, id string, count int)
 }
 
 func (m *Manager) SpaceVersionSettings(ctx context.Context, id string, update *VersionSettings) (VersionSettings, error) {
-	if update != nil {
+	if update != nil && update.Strategy != "" {
+		policy, err := m.Versioning(ctx, id)
+		if err != nil {
+			return VersionSettings{}, err
+		}
+		if err = applyStrategy(&policy, *update); err != nil {
+			return VersionSettings{}, err
+		}
+		if err = m.rest(ctx, "PATCH", "config/folders/"+url.PathEscape(id), map[string]any{"versioning": policy}, nil); err != nil {
+			return VersionSettings{}, err
+		}
+	} else if update != nil {
 		if err := m.setSimpleVersioning(ctx, id, update.Count, &update.Days); err != nil {
 			return VersionSettings{}, err
 		}
 	}
 	policy, err := m.Versioning(ctx, id)
-	view := VersionSettings{Editable: policy.CanEdit()}
+	view := VersionSettings{Editable: err == nil && policy.managedStrategy(), Strategy: policy.strategyName(), Previous: policy.revision()}
+	if policy.Type == "staggered" {
+		seconds, e := strconv.Atoi(policy.Params["maxAge"])
+		if e != nil {
+			seconds = 31536000
+		}
+		view.Days = seconds / 86400
+		if seconds%86400 != 0 {
+			view.Editable = false
+		}
+	}
+	if policy.Type == "trashcan" {
+		view.Days, _ = strconv.Atoi(policy.Params["cleanoutDays"])
+	}
 	if policy.Type == "simple" {
 		var parseErr error
 		view.Count, parseErr = strconv.Atoi(policy.Params["keep"])
@@ -55,6 +84,9 @@ func (m *Manager) SpaceVersionSettings(ctx context.Context, id string, update *V
 			view.Count = 5
 		}
 		view.Days, _ = strconv.Atoi(policy.Params["cleanoutDays"])
+	}
+	if err == nil && update != nil && update.Strategy != "" && (view.Strategy != update.Strategy || view.Count != update.Count || view.Days != update.Days) {
+		return VersionSettings{}, errPolicyChanged
 	}
 	return view, err
 }
@@ -98,4 +130,57 @@ func (m *Manager) FileVersions(ctx context.Context, id string) (map[string][]Fil
 	var result map[string][]FileVersion
 	err := m.rest(ctx, "GET", "folder/versions?folder="+url.QueryEscape(id), nil, &result)
 	return result, err
+}
+
+func (v Versioning) revision() string {
+	raw, _ := json.Marshal(v)
+	return fmt.Sprintf("%x", sha256.Sum256(raw))
+}
+func (v Versioning) strategyName() string {
+	switch v.Type {
+	case "":
+		return "off"
+	case "simple", "trashcan", "staggered", "external":
+		return v.Type
+	}
+	return "custom"
+}
+func (v Versioning) managedStrategy() bool {
+	return v.CanEdit() || v.FSPath == "" && (v.FSType == "" || v.FSType == "basic") && (v.Type == "staggered" || v.Type == "trashcan")
+}
+func applyStrategy(v *Versioning, s VersionSettings) error {
+	if !v.managedStrategy() || s.Previous != v.revision() {
+		return errPolicyChanged
+	}
+	if s.Days < 0 || s.Days > 36500 || s.Count < 0 || s.Count > 1000 || s.Strategy != "simple" && s.Count != 0 {
+		return errNative
+	}
+	if v.Type != s.Strategy || v.Params == nil {
+		v.Params = map[string]string{}
+	}
+	v.Type = s.Strategy
+	switch s.Strategy {
+	case "off":
+		if s.Days != 0 {
+			return errNative
+		}
+		v.Type = ""
+		v.Params = nil
+	case "simple":
+		if s.Count == 0 {
+			return errNative
+		}
+		v.Params["keep"] = strconv.Itoa(s.Count)
+		v.Params["cleanoutDays"] = strconv.Itoa(s.Days)
+	case "staggered":
+		if s.Days == 0 {
+			return errNative
+		}
+		v.Params["maxAge"] = strconv.FormatInt(int64(s.Days)*86400, 10)
+	case "trashcan":
+		v.Params["cleanoutDays"] = strconv.Itoa(s.Days)
+	default:
+		return errNative
+	}
+	return nil
 }

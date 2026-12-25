@@ -59,7 +59,7 @@ func execute(ctx context.Context, manager *syncthing.Manager, network *tailnet.M
 	case "activity_export":
 		return content.ExportActivity(ctx, req.Activity, req.Path, req.File.Tag)
 	case "activity_queue":
-		queue, err := manager.ActivityQueue(ctx, nil)
+		queue, err := manager.QueueWithProgress(ctx, nil, req.Enabled != nil && *req.Enabled)
 		if err == nil {
 			queue.Recent = content.Activity.RecentTransfers(ctx, queue.Spaces)
 		}

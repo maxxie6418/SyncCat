@@ -73,14 +73,24 @@ func (a *Activity) checkBatches(ctx context.Context, b syncthing.ActivityBatch) 
 	}
 	ctx, cancel := context.WithTimeout(ctx, 750*time.Millisecond)
 	defer cancel()
+	// Index events shorten the wait only for the exact peer and space.
+	// The existing sequence check remains the sole completion criterion.
+	due := "checked < ? - 15000"
+	for range b.IndexHints {
+		due += " OR (space=? AND device=? AND checked < ? - 5000)"
+	}
 	for range 4 {
 		var id int64
 		var space, device string
 		var seq sql.NullInt64
 		now := time.Now()
+		args := []any{now.UnixMilli()}
+		for _, h := range b.IndexHints {
+			args = append(args, h.Space, h.Device, now.UnixMilli())
+		}
 		err := a.db.QueryRowContext(ctx, `SELECT id,space,device,base_seq FROM sync_batches
- WHERE state<>'complete' AND state<>'interrupted' AND checked < ? - 15000
- ORDER BY checked LIMIT 1`, now.UnixMilli()).Scan(&id, &space, &device, &seq)
+ WHERE state<>'complete' AND state<>'interrupted' AND (`+due+`)
+ ORDER BY checked LIMIT 1`, args...).Scan(&id, &space, &device, &seq)
 		if err != nil {
 			return
 		}

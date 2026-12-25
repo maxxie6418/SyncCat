@@ -45,6 +45,7 @@ type Manager struct {
 	scanCtx                           context.Context
 	cancelScans                       context.CancelFunc
 	scans                             map[string]*scanJob
+	signals                           *liveSignals
 	resourceUndo                      map[string]ResourceChange
 	tailnetPath                       func(device, address string) bool
 	beforePeerRegistration            func(device string) error
@@ -63,6 +64,7 @@ type engineAPI struct {
 	client       *http.Client
 }
 type Snapshot struct {
+	ListenerChanged   int64                   `json:"listenerChanged,omitempty"`
 	NASHostRoot       string                  `json:"nasHostRoot,omitempty"`
 	VolumeHostRoot    string                  `json:"volumeHostRoot,omitempty"`
 	VolumeName        string                  `json:"volumeName,omitempty"`
@@ -239,6 +241,7 @@ func (m *Manager) launch(ctx context.Context) error {
 	m.cmd = cmd
 	m.scanCtx, m.cancelScans = context.WithCancel(context.Background())
 	m.scans = make(map[string]*scanJob)
+	m.signals = newSignals()
 	done := make(chan struct{})
 	m.done = done
 	m.started = time.Now()
@@ -352,6 +355,7 @@ func (m *Manager) Snapshot(ctx context.Context) Snapshot {
 			result.TransferPaused = m.transferPaused(spaces)
 			result.EngineMemoryBytes = m.engineMemoryBytes
 			m.observePeers(ctx, m.engineAPI, &result)
+			m.signals.decorate(&result)
 			m.queueSample = newQueueSample(sampled, spaces)
 			if m.namesErr != nil {
 				result.Error = m.namesErr.Error()

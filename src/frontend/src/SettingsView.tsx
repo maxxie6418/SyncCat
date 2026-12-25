@@ -1,3 +1,5 @@
+import { preference, setPreference } from './nativePreferences';
+import { NetworkSummary } from './NativeTools';
 import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useState } from 'react';
 import { ResourceSettingsDialog } from './ResourceSettingsDialog';
@@ -137,6 +139,37 @@ export function SettingsView({ ws, theme, setTheme, openDiagnostics, showGuide, 
           <Setting name="计费网络暂停" description="暂未接入"><PendingSwitch name="计费网络暂停" /></Setting>
           <Setting name="低电量暂停" description="暂未接入"><PendingSwitch name="低电量暂停" /></Setting>
         </Card>}
+        <Card title="同步提示">
+          {(['remoteProgress', 'watchNotices'] as const).map(key => {
+            const name = key === 'remoteProgress' ? '对端下载进度' : '监听异常提醒';
+            return <Setting key={key} name={name} description={key === 'remoteProgress' ? '仅打开当前队列时查询，缺少样本时保留待同步。' : '界面打开时提示新故障，关闭后空间仍显示异常。'}>
+              <input className="setting-switch" type="checkbox" role="switch" aria-label={name} defaultChecked={preference(key)}
+                onChange={event => { try { setPreference(key, event.target.checked); } catch { event.target.checked = !event.target.checked; ws.reportError('无法保存本机偏好。'); } }} />
+            </Setting>;
+          })}
+          {'Notification' in window && <Setting name="监听异常系统通知" description="仅在界面运行且系统允许通知时发送，不含文件路径。">
+            <input type="checkbox" role="switch" className="setting-switch" aria-label="监听异常系统通知"
+              defaultChecked={preference('watchSystem') && Notification.permission === 'granted'}
+              onChange={async event => {
+                const input = event.currentTarget;
+                const enabled = input.checked;
+                input.disabled = true;
+                try {
+                  if (enabled && await Notification.requestPermission() !== 'granted') {
+                    input.checked = false;
+                    ws.reportError('未取得系统通知权限。');
+                  }
+                  setPreference('watchSystem', input.checked);
+                } catch { input.checked = false; ws.reportError('当前环境无法设置系统通知。'); }
+                finally { input.disabled = false; }
+              }} />
+          </Setting>}
+        </Card>
+        <Card title="服务节点">
+          <Setting name="加密副本" description="计划支持将指定空间以密文保存到服务节点。该节点无法直接预览文件内容。">
+            <span className="muted">规划中</span>
+          </Setting>
+        </Card>
       </> },
       { id: 'security', label: '安全与日志', content: <>
         {ws.web ? <AdministratorSettings /> : <Card title="安全口令"><Setting name="冻结与解冻验证"><DisabledAction>修改口令</DisabledAction></Setting></Card>}
@@ -155,6 +188,7 @@ export function SettingsView({ ws, theme, setTheme, openDiagnostics, showGuide, 
         </div>)}</dl></Card>
         <div className="settings-stack">
           {(desktop || ws.web) && <Card title="应用更新"><UpdateControls web={ws.web} /></Card>}
+          <Card title="发现与中继"><NetworkSummary web={ws.web} /></Card>
           <Card title="引擎维护">
             <Setting name="本机空间并发" description="限制同时处理的同步空间数量。">
               <button type="button" className="btn" disabled={!ws.connected || busy} onClick={() => setResources(true)}>设置并发</button>

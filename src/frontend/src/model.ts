@@ -1,4 +1,8 @@
 export interface Space {
+  errorCount?: number;
+  watchFailed?: boolean;
+  watchRecovered?: number;
+  scan?: { current: number; total: number; rate: number };
   containerPath?: string;
   storage?: SpaceStorage;
   id: string;
@@ -24,6 +28,7 @@ export const syncModeLabels: Record<SyncMode, string> = {
 };
 
 export interface Device {
+  discoveredAt?: number;
   id: string;
   // The service resolves the display name. Only alias is editable on this node.
   name: string;
@@ -163,6 +168,7 @@ export interface PeerProgress {
 export type SpaceStorage = 'default' | 'nas';
 
 export interface Snapshot {
+  listenerChanged?: number;
   appVersion: string;
   expectedEngineVersion: string;
   engineVersion: string;
@@ -487,4 +493,11 @@ export function displayTime(value?: string) {
   if (!value) return '';
   const time = new Date(value);
   return Number.isNaN(time.getTime()) ? '' : time.toLocaleTimeString('zh-CN', { hour12: false });
+}
+
+export function scanProgress(space: Space) {
+  const s = space.scan;
+  if (space.paused || space.state !== 'scanning' || !s || s.total <= 0) return '';
+  return '已扫描 ' + formatBytes(s.current) + ' / ' + formatBytes(s.total) +
+    (s.rate > 0 ? ' · ' + formatBytes(s.rate) + '/s' : '');
 }

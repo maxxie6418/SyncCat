@@ -1,3 +1,4 @@
+import { SpaceBackups } from './BackupPage';
 import { useEffect, useMemo, useState } from 'react';
 import { formatBytes } from '../model';
 import { Blank, Card, Tabs } from '../ui';
@@ -317,6 +318,8 @@ export function RecoveryPage({ ws, target, initialView, initialPath, refreshConf
       <button className="btn" disabled={!space} onClick={() => refresh()}>刷新</button>
     </div></header>
     <ResultNotice error={records.error} pending={!!space && !records.value} />
+    {records.value?.policy === 'external' && <small>当前使用外部归档，请在对应归档工具中核对旧版。</small>}
+    {['staggered', 'trashcan'].includes(records.value?.policy ?? '') && <small>当前同步归档采用{records.value?.policy === 'staggered' ? '阶梯保留' : '回收站'}。如需调整，请前往同步空间的基础设置。</small>}
     {records.value?.engineError && <p className="muted" role="status">当前无法读取 Syncthing 同步归档。</p>}
     {records.value && !selection.writable && <p className="muted" role="status">当前空间仅可查看和导出文件。</p>}
     {!space && <Card title="同步空间"><Blank title={chosen ? "原空间已不可用，请重新选择" : "暂无可查询空间"} /></Card>}
@@ -329,6 +332,7 @@ export function RecoveryPage({ ws, target, initialView, initialPath, refreshConf
       { id: 'versions', label: '历史版本', content: <Versions {...selection} space={space} items={records.value.versions}
         disabled={!records.value.engineError && records.value.policy === ''}
         engineReadable={!records.value.engineError && (records.value.policyEditable && !!records.value.policy || records.value.versions.some(item => item.reason === 'sync'))} /> },
+      { id: 'backups', label: '冷备快照', content: <SpaceBackups key={space} space={space} /> },
     ]} />}
     {space && records.value?.policyEditable && policy?.space === space && <VerifyDialog title="设置同步版本保留" close={() => setPolicy(undefined)} run={async () => {
       const count = Number(policy.count);

@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
+import { FolderStats, NativeList, PolicyDialog } from './NativeTools';
+import { scanProgress } from './model';
 import { ResourceSettingsDialog } from './ResourceSettingsDialog';
 import { Modal } from './Modal';
 import { displayTime, formatBytes, spaceStatus } from './model';
@@ -25,7 +27,7 @@ type Props = {
   showConflict: (notice: ConflictNotice) => void; openBrowser: (id: string) => void;
   openActivity: (id: string, action?: string, path?: string) => void;
 };
-type Change = { kind: 'rename' | 'remove' | 'pause' | 'scan' | 'resources' | 'ignore' | 'versions'; space: Space };
+type Change = { kind: 'rename' | 'remove' | 'pause' | 'scan' | 'policy' | 'changes' | 'errors' | 'resources' | 'ignore' | 'versions'; space: Space };
 
 function indexedSize(space: Space) {
   return [
@@ -141,20 +143,30 @@ function RetentionSettings({ space, web, dismiss }: { space: Space; web: boolean
   const current = useResourceQuery(read);
   const [count, setCount] = useState<string>();
   const [days, setDays] = useState<string>();
-  const maxCount = count ?? (current.value ? String(current.value.count) : '');
-  const maxDays = days ?? (current.value ? String(current.value.days) : '');
-  return <VerifyDialog title="同步版本保留" verify={web} close={dismiss} run={async () => {
-    if (!current.value?.editable || maxCount === '' || maxDays === '') throw new Error('请先核对现有策略并输入版本数量及天数。');
-    const settings = { count: Number(maxCount), days: Number(maxDays) };
+  const [choice, setChoice] = useState<string>();
+  const strategy = choice ?? current.value?.strategy ?? 'off';
+  const simple = strategy === 'simple';
+  const maxCount = simple ? count ?? String(current.value?.count || 5) : '0';
+  const maxDays = strategy === 'off' ? '0' : days ?? String(current.value?.days ?? 0);
+  const names: Record<string, string> = { off: '关闭', simple: '简单保留', staggered: '阶梯保留', trashcan: '回收站', external: '外部归档（只读）', custom: '自定义（只读）' };
+  return <VerifyDialog size="medium" disabled={!current.value?.editable} title="同步版本保留" verify={web} close={dismiss} run={async () => {
+    if (!current.value?.editable || maxCount === '' || maxDays === '') throw new Error('请先核对现有策略。');
+    const settings = { count: Number(maxCount), days: Number(maxDays), strategy, previous: current.value.previous };
     if (web) await api<VersionSettings>(url, settings);
     else await desktop.spaceVersionSettings(space.id, settings);
   }}>
-    <label className="app-modal-field">每个文件最多保留的版本数<input type="number" min={0} max={1000} step={1} required
-      value={maxCount} disabled={!current.value?.editable} onChange={event => setCount(event.target.value)} /></label>
-    <label className="app-modal-field">版本保留天数<input type="number" min={0} max={36500} step={1} required
-      value={maxDays} disabled={!current.value?.editable} onChange={event => setDays(event.target.value)} /></label>
-    <small>数量设为 0 时停用，同时将天数设为 0。保留天数设为 0 时，仅按数量保留。缩短保留期限可能清理已有的引擎归档。</small>
-    {current.value && !current.value.editable && <p role="status" className="muted">{web ? '此空间未开放网页写入或使用了自定义版本策略。' : '当前使用自定义版本策略。'}</p>}
+    <label className="app-modal-field">版本策略<select value={strategy} disabled={!current.value?.editable} onChange={event => {
+      setChoice(event.target.value); setCount(undefined);
+      setDays(event.target.value === 'staggered' ? '365' : '0');
+    }}>{Object.entries(names).filter(([key]) => key === strategy || !['external', 'custom'].includes(key)).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
+    {simple && <label className="app-modal-field">每个文件最多保留的版本数<input type="number" min={1} max={1000} step={1} required
+      value={maxCount} disabled={!current.value?.editable} onChange={event => setCount(event.target.value)} /></label>}
+    {['simple', 'trashcan', 'staggered'].includes(strategy) && <label className="app-modal-field">版本保留天数<input type="number" min={strategy === 'staggered' ? 1 : 0} max={36500} step={1} required
+      value={maxDays} disabled={!current.value?.editable} onChange={event => setDays(event.target.value)} /></label>}
+    <small>{strategy === 'trashcan' ? '同一路径只留最近一份，0 天表示不按时间清理。' : strategy === 'staggered' ? '近期版本密集保留，旧版本按时间间隔逐步清理。'
+      : strategy === 'simple' ? '0 天表示仅按数量保留。' : strategy === 'external' ? '外部程序独立管理归档，需通过该程序恢复。' : ''}
+      切换策略或缩短期限可能清理旧版，改回设置无法找回已清理的文件。冷备计划独立运行。</small>
+    {current.value && !current.value.editable && <p role="status" className="muted">当前策略或权限仅允许查看。</p>}
     <ResultNotice pending={!current.value} error={current.error} />
   </VerifyDialog>;
 }
@@ -180,6 +192,11 @@ function Details({ space, ws, change, openBrowser, openActivity, showConflict, o
       </div>
     </header>
     {(space.issue || status.tone === 'error' || space.state === 'unknown' && !space.paused) && <p className="sp-inline-issue" role="status">{space.issue || (status.tone === 'error' ? '引擎报告空间异常，未返回详细原因。' : '尚未取得此空间的引擎状态。')}</p>}
+    {space.scan && <small role="status">{scanProgress(space)}</small>}
+    {space.watchFailed && <div className="sp-inline-issue">监听异常。{space.rescanIntervalS ? '定期扫描已启用。' : '请检查扫描设置。'}
+      <button className="text-btn" disabled={disabled || space.paused} onClick={() => void ws.scan(space.id)}>手动扫描</button></div>}
+    {!!space.watchRecovered && <small className="muted">监听已恢复 · {new Date(space.watchRecovered).toLocaleString()}</small>}
+    {!!space.errorCount && <button className="text-btn" onClick={() => change({ kind: 'errors', space })}>查看 {space.errorCount} 项文件错误</button>}
     {(matches.length > 0 || conflicts.error || conflicts.value?.partial) && <Card title="近期冲突" tip="近 30 天内记录且仍存在的冲突副本。">
       <ul className="space-conflicts">{matches.map(item => <li key={item.id}>
         <button type="button" className="text-btn" onClick={() => showConflict(item)}>{item.path}</button>
@@ -199,6 +216,7 @@ function Details({ space, ws, change, openBrowser, openActivity, showConflict, o
             {space.containerPath && space.containerPath !== space.path && <small>容器路径 · {space.containerPath}</small>}
           </dd>
         </div>
+        <FolderStats key={space.id} web={ws.web} id={space.id} />
         <div><dt>Folder ID</dt><dd><button className="sp-copy mono" title={'点击复制：' + space.id} aria-label="复制 Folder ID" onClick={() => void ws.copyValue(space.id, 'Folder ID')}>{space.id}</button></dd></div>
         <div><dt>本机索引规模</dt><dd className="mono">{indexedSize(space) || '未取得索引数据'}</dd></div>
         <div><dt>最近观测</dt><dd className="mono">{time || '尚无观测'}</dd></div>
@@ -216,6 +234,10 @@ function Details({ space, ws, change, openBrowser, openActivity, showConflict, o
           ? '等待读取设置' : `监听${space.fsWatcherEnabled ? '开启' : '关闭'} · 定期扫描${space.rescanIntervalS ? `每 ${space.rescanIntervalS} 秒` : '关闭'}`}</small></div>
           <button className="btn" disabled={disabled || space.fsWatcherEnabled == null || space.rescanIntervalS == null}
             onClick={() => change({ kind: 'scan', space })}>编辑扫描设置</button></div>
+        <div><div><strong>接收与磁盘策略</strong><small>{space.type === 'sendonly' ? '最低剩余空间' : '下载顺序、磁盘保护与复制方法'}</small></div>
+          <button className="btn" disabled={disabled} onClick={() => change({ kind: 'policy', space })}>编辑策略</button></div>
+        {space.type === 'receiveonly' && <div><div><strong>只接收差异</strong><small>只读检查本地新增、修改和删除</small></div>
+          <button className="btn" disabled={disabled || space.paused} onClick={() => change({ kind: 'changes', space })}>检查本地改动</button></div>}
         <div><div><strong>空间资源策略</strong><small>调整监听延迟、复制和哈希并发</small></div>
           <button className="btn" disabled={disabled} onClick={() => change({ kind: 'resources', space })}>编辑资源策略</button></div>
         <div><div><strong>忽略规则</strong><small>.stignore</small></div>
@@ -381,6 +403,8 @@ export function SpacesView({ ws, selectedId, onSelect, focusInvitations, startCr
       {creationError && <p role="alert" className="app-modal-problem">{creationError}</p>}
     </Modal>}
     {change?.kind === 'scan' ? <ScanSettings space={change.space} ws={ws} dismiss={() => setChange(null)} />
+      : change?.kind === 'policy' ? <PolicyDialog web={ws.web} space={change.space} close={() => setChange(null)} />
+      : change?.kind === 'errors' || change?.kind === 'changes' ? <NativeList kind={change.kind} ws={ws} space={change.space.id} close={() => setChange(null)} />
       : change?.kind === 'resources' ? <ResourceSettingsDialog space={change.space} web={ws.web} close={() => setChange(null)} />
       : change?.kind === 'ignore' ? <IgnoreSettings space={change.space} web={ws.web} dismiss={() => setChange(null)} />
       : change?.kind === 'versions' ? <RetentionSettings space={change.space} web={ws.web} dismiss={() => setChange(null)} />

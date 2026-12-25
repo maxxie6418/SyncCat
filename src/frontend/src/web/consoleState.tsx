@@ -56,13 +56,14 @@ export function useAdministratorVerification() {
   };
 }
 
-export function VerifyDialog({ title, children, run, close, verify = true }: { title: string; children?: ReactNode; run: () => Promise<void>; close: () => void; verify?: boolean }) {
+export function VerifyDialog({ title, children, run, close, verify = true, size, disabled = false }: { disabled?: boolean; size?: 'small' | 'medium'; title: string; children?: ReactNode; run: () => Promise<void>; close: () => void; verify?: boolean }) {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState('');
   const verifyAdministrator = useAdministratorVerification();
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy) return;
+    event.stopPropagation();
+    if (busy || disabled) return;
     const password = new FormData(event.currentTarget).get('password');
     setBusy(true);
     setProblem('');
@@ -76,12 +77,12 @@ export function VerifyDialog({ title, children, run, close, verify = true }: { t
       setBusy(false);
     }
   }
-  return <Modal title={title} busy={busy} onCancel={close} onSubmit={event => void submit(event)} actions={<>
+  return <Modal title={title} size={size} busy={busy} onCancel={close} onSubmit={event => void submit(event)} actions={<>
     <button type="button" className="btn" onClick={close} disabled={busy}>取消</button>
-    <button type="submit" className="btn primary" disabled={busy}>{busy ? '处理中…' : '确认'}</button>
+    <button type="submit" className="btn primary" disabled={busy || disabled}>{busy ? '处理中…' : '确认'}</button>
   </>}>
     {children}
-    {verify && <label className="app-modal-field">管理员密码<input required autoFocus name="password" type="password" autoComplete="current-password" /></label>}
+    {verify && !disabled && <label className="app-modal-field">管理员密码<input required autoFocus name="password" type="password" autoComplete="current-password" /></label>}
     {problem && <p role="alert" className="app-modal-problem">{problem}</p>}
   </Modal>;
 }
