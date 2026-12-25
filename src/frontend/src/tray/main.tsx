@@ -3,7 +3,8 @@ import { createRoot } from 'react-dom/client';
 import { invoke } from '@tauri-apps/api/core';
 import { StatusLogo } from '../StatusLogo';
 import { trafficRates, useTrafficHistory } from '../EngineActivity';
-import { pendingPeers, queueStatus } from '../spaceProgress';
+import { FileIcon } from '../FileIcon';
+import { pendingPeers, queueStatus, spaceAccent, spaceMeter } from '../spaceProgress';
 import { nodeStatus, engineUptime, formatBytes, isQueuedSpace, spaceStatus } from '../model';
 import type { Snapshot, Space, Status, TailnetStatus } from '../model';
 import { desktop } from '../runtime';
@@ -97,6 +98,7 @@ function TrayMenu() {
   const status = operation === '重启中' ? { label: operation, tone: 'active' as const }
     : health;
   const byId = new Map(spaces.map(space => [space.id, space]));
+  const accents = new Map(spaces.map((space, i) => [space.id, spaceAccent(i)]));
   const tasks = ready ? snapshot.queue ?? [] : [];
   const taskSpaces = new Set(tasks.map(task => task.space));
   const pending = new Map(ready ? spaces.map(space =>
@@ -177,15 +179,21 @@ function TrayMenu() {
   };
 
   function row(space: Space, { path, at, status = queueStatus(space, !!pending.get(space.id), spaceStatus(space)) }: { path?: string; at?: string; status?: Status } = {}) {
+    const meter = !path && !at ? spaceMeter(space, snapshot) : undefined;
+    const active = !at && status.tone === 'active';
     return <li key={JSON.stringify([space.id, path])} className="tray-row">
       <button className="tray-task" disabled={Boolean(operation)} title={path ?? (pending.get(space.id) || space.label)}
         onClick={() => void run('正在打开', () => trayAction({ action: 'open', space: space.id }))}>
-        <Icon name={path ? 'file' : space.paused ? 'pause' : 'refresh'} />
-        <span><strong>{path ? path.split(/[\\/]/).at(-1) : space.label}</strong>
-          <small>{path ? (at ? space.label : '接收 · ' + space.label) : pending.get(space.id) || '同步空间'}</small></span>
-        <span className="tray-task-status"><Badge status={status} />
+        {path ? <FileIcon name={path} /> : <Icon name={space.paused ? 'pause' : 'refresh'} />}
+        <span className="tray-task-name"><strong>{path ? path.split(/[\\/]/).at(-1) : space.label}</strong>
+          <small>{path ? <>{!at && '接收 · '}<b style={{ color: accents.get(space.id) }}>{space.label}</b></> : pending.get(space.id) || '同步空间'}</small></span>
+        <span className={'tray-task-status tone-' + status.tone}>{status.label}
+          {meter && <small>{Math.floor(meter.value)}%</small>}
           {at ? <small><time dateTime={at}>{completionTime.format(new Date(at))}</time></small> : null}</span>
       </button>
+      {(meter || active) && <span className="tray-meter" aria-hidden="true">
+        <i style={meter ? { width: meter.value + '%' } : undefined} className={meter ? '' : 'indeterminate'} />
+      </span>}
       <button className="tray-directory" disabled={Boolean(operation)} title="打开本机目录" aria-label={`打开 ${space.label} 的本机目录`}
         onClick={() => void run('正在打开目录', () => desktop.open(space.id))}><Icon name="folder" /></button>
     </li>;
@@ -225,8 +233,9 @@ function TrayMenu() {
       <div><dt>当前设备</dt><dd>{snapshot?.deviceName || '—'}</dd></div>
     </dl></div> : <>
       <div className="tray-queue-tabs" title="数字为本页显示项数" role="group" aria-label="同步任务">
-        <button type="button" aria-pressed={tab === 'queue'} onClick={() => setSelectedTab('queue')}>当前队列{ready && <span className="mono"> · {current.length + otherSpaces.length}</span>}</button>
-        <button type="button" aria-pressed={tab === 'recent'} onClick={() => setSelectedTab('recent')}>最近完成{ready && snapshot.recent && <span className="mono"> · {recent.length}</span>}</button>
+        <button type="button" aria-pressed={tab === 'queue'} onClick={() => setSelectedTab('queue')} aria-label={ready ? '当前队列 · ' + (current.length + otherSpaces.length) : '当前队列'}>当前队列</button>
+        <button type="button" aria-pressed={tab === 'recent'} onClick={() => setSelectedTab('recent')} aria-label={ready && snapshot.recent ? '最近完成 · ' + (recent.length) : '最近完成'}>最近完成</button>
+        {ready && <span className="mono">{tab === 'queue' ? current.length + otherSpaces.length + ' 项' : snapshot.recent ? recent.length + ' 项' : '—'}</span>}
       </div>
       <section className={`tray-queue-stage${trend && !confirmRestart ? ' has-trend' : ''}`}>
         <ol ref={list} onScroll={event => { offsets.current[tab] = event.currentTarget.scrollTop; }} key={tab} className="tray-queue" aria-label={tab === 'queue' ? '当前队列' : '最近完成'}>

@@ -30,7 +30,51 @@
     }]));
   }
 
+  // Keep the original interactive candidates available separately from shipped features.
   function renderExtensionsPage(hostId) {
+    const host = document.getElementById(hostId);
+    host.innerHTML = '<div data-current></div><details><summary>查看候选拓展原型</summary><div id="extensionCandidates"></div></details>';
+    const candidates = renderCandidates('extensionCandidates');
+    const current = host.querySelector('[data-current]');
+    const entries = [
+      ['备份与存储', 'Restic 加密冷备', '独立快照、定时计划和隔离恢复。', 'backup'],
+      ['备份与存储', 'WebDAV 仓库', '通过 Rclone 将加密快照保存到 WebDAV。', 'backup'],
+      ['日志与诊断', 'SQLite 文件活动', '保存节点实际观测到的文件变化和同步应用记录。', 'activity'],
+      ['日志与诊断', '网络诊断记录', '采集链路、进程及传输证据，提供脱敏 JSONL 导出。', 'developer']
+    ];
+    current.innerHTML = ui.pageHeader({ title: '功能拓展' }) + `
+      <div class="records-filter-row">
+        <input type="search" class="records-search" aria-label="搜索功能拓展" placeholder="搜索拓展" style="flex:1">
+        <button class="btn" aria-expanded="false" data-filter>筛选</button>
+        <button class="btn" data-reset hidden>清空筛选</button>
+      </div>
+      <div class="records-filter-row" data-options hidden>
+        <select aria-label="拓展分类"><option value="">全部分类</option><option>备份与存储</option><option>日志与诊断</option></select>
+        <select aria-label="拓展状态"><option value="">全部状态</option><option>可用</option><option>当前不可用</option><option>状态未知</option></select>
+      </div><div class="extension-categories"></div>`;
+    const [input, category, status] = current.querySelectorAll('input,select');
+    const toggle = current.querySelector('[data-filter]');
+    const reset = current.querySelector('[data-reset]');
+    const options = current.querySelector('[data-options]');
+    function render() {
+      reset.hidden = !input.value && !category.value && !status.value;
+      toggle.textContent = !options.hidden ? '收起筛选' : category.value || status.value ? '已筛选' : '筛选';
+      const shown = entries.filter(([group, title, text]) => (!category.value || category.value === group) &&
+        (!status.value || status.value === '可用') && (title + text).toLowerCase().includes(input.value.trim().toLowerCase()));
+      current.querySelector('.extension-categories').innerHTML = [...Map.groupBy(shown, item => item[0])].map(([group, items]) =>
+        `<section><h2>${group}</h2><div class="extension-cards">${items.map(([, title, detail, page]) =>
+          `<section class="card extension-card"><div class="archive-detail-head"><h3>${title}</h3>${ui.statusBadge('可用','green')}</div>
+          <p>${detail}</p><button class="btn" data-page="${page}">查看管理</button></section>`).join('')}</div></section>`).join('') || '没有符合筛选条件的拓展';
+    }
+    toggle.onclick = () => { options.hidden = !options.hidden; toggle.setAttribute('aria-expanded', String(!options.hidden)); render(); };
+    reset.onclick = () => { input.value = category.value = status.value = ''; render(); };
+    current.oninput = render;
+    current.onclick = event => { if (event.target.dataset.page) global.switchMainView(event.target.dataset.page); };
+    render();
+    return candidates;
+  }
+
+  function renderCandidates(hostId) {
     const host = document.getElementById(hostId);
     const state = { pc: makeModuleState(), web: makeModuleState() };
     let platform = 'pc';

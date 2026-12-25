@@ -1,5 +1,6 @@
 .browser-view { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; grid-template-rows: auto minmax(0, 1fr); flex: 1; min-height: 0; min-width: 0; overflow: auto; background: var(--bg-sidebar); }
 .browser-view > .page-header { min-width: 0; padding: 10px 12px 10px 16px; gap: 12px; justify-content: flex-start; }
+.browser-view .page-title-wrap h1 { font-size: 15.5px; }
 .browser-view .page-title-wrap { flex: none; }
 .browser-view .setting-select { min-width: 0; max-width: 100%; }
 .browser-view .page-header > select { display: none; }

@@ -50,7 +50,7 @@
 }
 .spaces-view .sp-search input:focus { border-color: var(--brand); }
 .sp-access { display: flex; align-items: center; gap: 6px; }
-.sp-access > .btn { flex: 1; white-space: nowrap; }
+.sp-access > .btn { min-height: 25px; padding-block: 2px; font-weight: 400; flex: 1; white-space: nowrap; }
 .spaces-view .sp-list { flex: 1; min-height: 66px; overflow-y: auto; margin-bottom: var(--invite-reserve, 0px); }
 .space-invitations {
   position: absolute; z-index: 2; inset-inline: 20px; bottom: 42px; max-height: min(38%, 220px); overflow: auto;
@@ -73,7 +73,7 @@
   gap: 5px;
   width: 100%;
   min-width: 0;
-  padding: 10px 12px 10px 11px;
+  padding: 10px 12px 9px 11px;
   background: transparent;
   border: 0;
   border-bottom: 1px solid var(--border);
@@ -85,10 +85,14 @@
 .spaces-view .sp-entry[aria-current] .sp-name { color: var(--brand); }
 .spaces-view .sp-entry-head, .spaces-view .sp-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
 .spaces-view .sp-entry .badge { flex: none; }
-.spaces-view .sp-name .icon { width: 15px; color: var(--brand); }
+.spaces-view .sp-name .icon { display: block; width: 15px; height: 15px; stroke-width: 2; }
+.spaces-view .sp-name strong { font-size: 13px; font-weight: 600; }
+.spaces-view .sp-entry[aria-current] strong { font-weight: 650; }
+.spaces-view .sp-track { margin-left: 22px; background: var(--bg-subtle); height: 4.5px; border-radius: 999px; overflow: hidden; }
+.spaces-view .sp-track > span { display: block; height: 100%; border-radius: inherit; }
 .spaces-view .sp-name strong, .spaces-view .sp-meta .mono, .spaces-view .sp-title h1 { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .spaces-view .sp-meta { padding-left: 22px; color: var(--text-muted); font-size: 11px; }
-.spaces-view .sp-meta small { flex: none; font: 10px var(--font-mono); }
+.spaces-view .sp-meta small { flex: none; font: 11px var(--font-mono); }
 .spaces-view .sp-list-empty { padding: 16px 12px; color: var(--text-muted); font-size: 11px; text-align: center; }
 .spaces-view .sp-count { display: flex; align-items: center; justify-content: space-between; flex: none; height: 34px; padding: 0 14px; border-top: 1px solid var(--border); font-size: 11px; color: var(--text-muted); }
 .spaces-view .sp-detail, .spaces-view .sp-empty {

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { FolderStats, NativeList, PolicyDialog } from './NativeTools';
+import { spaceAccent, spaceMeter } from './spaceProgress';
 import { scanProgress } from './model';
 import { ResourceSettingsDialog } from './ResourceSettingsDialog';
 import { Modal } from './Modal';
@@ -195,7 +196,7 @@ function Details({ space, ws, change, openBrowser, openActivity, showConflict, o
   return <section className="sp-detail" aria-label="当前空间">
     <header className="sp-head">
       {back && <button type="button" className="btn sp-back" onClick={back}><Icon name="next" />返回目录</button>}
-      <div className="sp-title"><i aria-hidden="true" /><h1 title={space.label || space.id}>{space.label || space.id}</h1><Badge status={status} /></div>
+      <div className="sp-title"><i aria-hidden="true" style={{ background: spaceAccent(ws.snapshot!.spaces.indexOf(space)) }} /><h1 title={space.label || space.id}>{space.label || space.id}</h1><Badge status={status} /></div>
       <div className="sp-tools">
         <button className="btn sp-square" title="扫描此空间" aria-label="扫描此空间" disabled={disabled || space.paused} onClick={() => void ws.scan(space.id)}><Icon name="refresh" /></button>
         <button className="btn sp-square" title="浏览空间" aria-label="浏览空间" disabled={disabled}
@@ -294,6 +295,7 @@ export function SpacesView({ ws, selectedId, onSelect, focusInvitations, startCr
   const [creationError, setCreationError] = useState('');
   const ready = ws.snapshot?.engineState === 'ready';
   const spaces = ready ? ws.snapshot!.spaces : [];
+  const accents = new Map(spaces.map((space, index) => [space.id, spaceAccent(index)]));
   const term = query.trim().toLowerCase();
   const visible = spaces.filter(space => !term || [space.label, space.path, space.id].some(value => value.toLowerCase().includes(term)));
   const [awaitingJoin, setAwaitingJoin] = useState(joinedSpace);
@@ -383,10 +385,19 @@ export function SpacesView({ ws, selectedId, onSelect, focusInvitations, startCr
         {scanFailures.length > 0 && <div className="sp-inline-issue" role="status">扫描请求未提交
           {scanFailures.map(item => <button type="button" className="text-btn" key={item.id} onClick={() => { setQuery(''); selectSpace(item.id); }}>{item.label || item.id}</button>)}
         </div>}
-        {visible.map(item => <button key={item.id} type="button" className="sp-entry" ref={selected?.id === item.id ? selectedEntry : undefined} aria-current={selected?.id === item.id ? 'true' : undefined} onClick={() => selectSpace(item.id)}>
-          <span className="sp-entry-head"><span className="sp-name"><Icon name="folder" /><strong>{item.label || item.id}</strong></span><Badge status={spaceStatus(item)} /></span>
-          <span className="sp-meta"><span className="mono" title={item.path}>{item.path}</span>{indexedSize(item) && <small>{indexedSize(item)}</small>}</span>
-        </button>)}
+        {visible.map(item => {
+          const meter = spaceMeter(item, ws.snapshot);
+          const status = !meter ? spaceStatus(item) : meter.done
+            ? { label: '已追平', tone: 'good' as const }
+            : { label: (item.state === 'scanning' ? '扫描中 ' : '对端 ') + Math.floor(meter.value) + '%', tone: 'active' as const };
+          return <button key={item.id} type="button" className="sp-entry" ref={selected?.id === item.id ? selectedEntry : undefined} aria-current={selected?.id === item.id ? 'true' : undefined} onClick={() => selectSpace(item.id)}>
+            <span className="sp-entry-head"><span className="sp-name"><span style={{ color: accents.get(item.id) }}><Icon name="folderOpen" /></span><strong>{item.label || item.id}</strong></span><Badge status={status} /></span>
+            <span className="sp-meta"><span className="mono" title={item.path}>{item.path}</span>{indexedSize(item) && <small>{indexedSize(item)}</small>}</span>
+            {meter && <span className="sp-track" title={meter.label + ' · ' + Math.floor(meter.value) + '%'}>
+              <span style={{ width: meter.value + '%', background: meter.done ? 'var(--green)' : 'var(--brand)' }} />
+            </span>}
+          </button>;
+        })}
         {compact && locating && <div role="status" className="sp-list-empty">{emptyTitle}</div>}
         {!visible.length && !locating && <div className="sp-list-empty">{compact ? emptyTitle : ready ? spaces.length ? '未找到匹配项' : '尚未添加文件夹' : '暂无可显示的目录'}
           {compact && ready && !!term && <button className="text-btn" onClick={() => setQuery('')}>清除搜索</button>}</div>}

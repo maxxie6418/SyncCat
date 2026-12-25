@@ -4,8 +4,8 @@
   const tabs = { events: '最近传输', history: '观测历史', nodes: '节点状态', links: '链路明细', compare: '通道对比' };
   const columns = {
     events: ['时间', '文件', '同步空间', '方向', '大小', '进度', '状态'],
-    nodes: ['节点 / 角色', '状态', 'Tailnet IP', '发送 / 接收', '在线时长', '最近在线'],
-    links: ['端点 A ⇄ 端点 B', '实际路径', '连接时长', '本机出口', '往返延迟', 'A → B', 'B → A', '链路状态'],
+    nodes: ['节点', '同步状态', '实际路径', '所选通道', '活跃路径', '收发速率', 'Tailnet 状态', '路径采样', '流量采样', '角色', 'Tailnet IP', '本机运行时长／对端最近连接'],
+    links: ['对端设备', '所选通道', '实际链路', '流量状态', '接收', '发送', '本机出口', '连接时长', 'RTT', '路径采样', '流量采样'],
     compare: ['同步通道', '常用路径', '平均发送', '平均接收', '峰值吞吐', '直连占比', '传输样本']
   };
   const comparison = [
@@ -62,13 +62,20 @@
       send += node.id === link.from ? link.forward : link.reverse;
       receive += node.id === link.from ? link.reverse : link.forward;
     }
-    return `<tr><td><button type="button" class="net-node-link" data-net-node="${node.id}">${ui.esc(node.name)}</button><small>${ui.esc(node.role)}${node.id === snapshot.localId ? ' · 本机' : ''}</small></td>
-      <td>${nodeBadge(node)}</td><td class="mono">${ui.esc(node.ip)}</td>
+    const direct = snapshot.links.find(link => involves(link, node.id) && involves(link, snapshot.localId) && node.id !== snapshot.localId);
+    const path = direct?.connected ? pathLabel(direct) : '—';
+    const sampled = direct?.latestLocalSample?.record.time || '—';
+    return `<tr><td><button type="button" class="net-node-link" data-net-node="${node.id}">${ui.esc(node.name)}</button></td>
+      <td>${nodeBadge(node)}</td><td>${path}</td><td>${ui.esc(direct?.requested || '—')}</td>
+      <td>${direct?.connected && send + receive > 0 ? path : '—'}</td>
       <td class="mono">${node.status === '离线' ? '—' : '↑ ' + formatRate(send) + '<small>↓ ' + formatRate(receive) + '</small>'}</td>
-      <td class="mono">${ui.esc(node.uptime)}</td><td>${ui.esc(node.lastSeen)}</td></tr>`;
+      <td>${['ts-direct', 'derp'].includes(direct?.path) && direct.connected ? '已连接' : '未知'}</td>
+      <td>${ui.esc(sampled)}</td><td>${ui.esc(sampled)}</td>
+      <td>${ui.esc(node.role)}</td><td class="mono">${ui.esc(node.ip)}</td>
+      <td class="mono">${ui.esc(node.id === snapshot.localId ? node.uptime : node.lastSeen)}</td></tr>`;
   }
 
-  function linkRow(link, names) {
+  function linkRow(link, names, localId) {
     const status = link.connected ? (link.forward + link.reverse > 0 ? '传输中' : '空闲') : (link.path === 'offline' ? '未连接' : '等待重连');
     const tone = { '传输中': 'blue', '空闲': 'green', '未连接': 'gray', '等待重连': 'amber' };
     const sample = link.latestLocalSample;
@@ -81,12 +88,17 @@
         <button type="button" class="net-sample-link" data-net-proxy="${ui.esc(key)}"
           aria-label="查看${ui.esc(record.peer)}的最近采样 ${ui.esc(record.time)}">最近采样 <span class="mono">${ui.esc(record.time)}</span> ›</button>`;
     }
-    const chosen = link.requested ? `<small>所选 · ${ui.esc(link.requested)}</small>` : '';
-    const reason = link.reason ? `<small>${ui.esc(link.reason)}</small>` : '';
-    return `<tr><td>${endpoints(link, names, '⇄')}</td><td>${link.connected ? pathLabel(link, sample?.record.channel) : '—'}${chosen}</td><td class="mono">${link.connected ? ui.esc(link.duration || "未知") : "—"}</td><td>${exit}</td>
+    const local = involves(link, localId);
+    const peer = local ? ui.esc(names[link.from === localId ? link.to : link.from]) : endpoints(link, names, '⇄');
+    const rate = forward => link.connected && local ? formatRate(forward ? link.forward : link.reverse) : '—';
+    const sampled = ui.esc(sample?.record.time || '—');
+    return `<tr><td>${peer}</td><td>${ui.esc(link.requested || '—')}</td>
+      <td>${link.connected ? pathLabel(link, sample?.record.channel) : '—'}</td>
+      <td>${ui.statusBadge(status, tone[status])}${link.reason ? '<small>' + ui.esc(link.reason) + '</small>' : ''}</td>
+      <td class="mono">${rate(link.to === localId)}</td><td class="mono">${rate(link.from === localId)}</td>
+      <td>${exit}</td><td class="mono">${link.connected ? ui.esc(link.duration || '未知') : '—'}</td>
       <td class="mono">${link.latency == null ? '未知' : link.latency + ' ms'}</td>
-      <td class="mono">${link.connected ? formatRate(link.forward) : '—'}</td><td class="mono">${link.connected ? formatRate(link.reverse) : '—'}</td>
-      <td>${ui.statusBadge(status, tone[status])}${reason}</td></tr>`;
+      <td>${sampled}</td><td>${sampled}</td></tr>`;
   }
 
   function compareRow(entry) {
@@ -199,7 +211,7 @@
       } else if (activeTab === 'nodes') {
         rows = snapshot.nodes.filter(n => !selectedId || n.id === selectedId).map(n => nodeRow(n, snapshot));
       } else if (activeTab === 'links') {
-        rows = snapshot.links.filter(link => involves(link, selectedId)).map(link => linkRow(link, names));
+        rows = snapshot.links.filter(link => involves(link, selectedId)).map(link => linkRow(link, names, snapshot.localId));
       } else {
         const hasComparison = snapshot.localId === 'office-a' && (!selectedId || selectedId === 'office-a' || selectedId === 'office-b');
         rows = hasComparison ? comparison.map(compareRow) : [];

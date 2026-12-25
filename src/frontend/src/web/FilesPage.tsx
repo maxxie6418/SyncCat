@@ -1,3 +1,4 @@
+import { FileIcon } from '../FileIcon';
 import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { PrivateNote, leaveNote } from '../PrivateNote';
 import { IndexButton } from '../NativeTools';
@@ -414,7 +415,7 @@ export function Directory({ space, writable, local = false, localRoot, initialPa
               setTarget(item.path);
             }
           }}>
-          <Icon name={item.directory ? 'folder' : 'file'} /><span title={item.name}>{item.name}{item.directory && '/'}</span>
+          {item.directory ? <Icon name="folderOpen" /> : <FileIcon name={item.name} />}<span title={item.name}>{item.name}{item.directory && '/'}</span>
           {!item.directory && <small className="mono">{formatBytes(item.size)}{item.modifiedAt ? ' · ' + new Date(item.modifiedAt).toLocaleString('sv-SE').slice(5, 16) : ''}</small>}
         </button></li>)}
       </ul> : null}

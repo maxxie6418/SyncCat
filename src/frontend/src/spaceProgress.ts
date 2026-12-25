@@ -1,4 +1,30 @@
-import type { Device, PeerProgress, Space, Status } from './model';
+import type { Device, PeerProgress, Snapshot, Space, Status } from './model';
+
+// Use the same unfiltered order as the content browser tabs.
+export function spaceAccent(index: number) {
+  return ['var(--brand)', 'var(--amber)', 'var(--green)', 'var(--purple)'][index % 4];
+}
+
+export function spaceMeter(space: Space, snapshot?: Pick<Snapshot, 'deviceId' | 'devices' | 'observedAt'> | null) {
+  const { devices, observedAt, deviceId } = snapshot ?? {};
+  if (space.paused || space.issue) return;
+  const scan = space.scan;
+  if (space.state === 'scanning' && scan && scan.total > 0 && scan.current >= 0) {
+    return { label: '本机扫描', value: Math.min(100, 100 * scan.current / scan.total), done: false };
+  }
+  const peers = space.peers;
+  if (!peers?.length || space.devices?.some(d => d.deviceID !== deviceId && !peers.some(p => p.deviceId === d.deviceID))) return;
+  let value = 100, done = true;
+  for (const peer of peers) {
+    const state = peerProgress(space, peer, devices?.find(d => d.id === peer.deviceId), observedAt);
+    if (state !== 'complete' && state !== 'pending') return;
+    value = Math.min(value, peer.completion!);
+    done &&= state === 'complete';
+  }
+  // A byte count of 100% can still have pending deletions.
+  if (!done && value === 100) return;
+  return { label: done ? '对端索引已追平' : '对端最低完成度', value, done };
+}
 
 const percent = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 1 });
 

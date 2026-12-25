@@ -178,3 +178,8 @@
 .native-history-actions { margin-bottom:10px; }
 .archive-detail .archive-detail-head { flex-wrap:wrap; }
 .archive-detail .header-actions, .archive-detail .archive-metadata { flex-wrap:wrap; }
+
+#viewExtensions [data-current] { display: grid; gap: 12px; min-width: 0; }
+#viewExtensions [data-current] [hidden] { display: none; }
+#viewExtensions [data-current] .extension-card button { align-self: start; padding: 0; color: var(--brand); border: 0; }
+#viewExtensions summary { color: var(--text-muted); cursor: pointer; font-size: 12px; }

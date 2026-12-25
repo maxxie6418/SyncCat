@@ -30,8 +30,10 @@ const items = spaces.map(({ id: space }, id) => ({
 const responses = {
   tailnet: { state: 'connected', address: '100.64.0.9' },
   workspace: snapshot, 'activity/queue': { items: [], partial: false }, 'activity/conflicts': { items: [], partial: false }, activity: { items },
-  'files/access': { mode: 'read' }, files: { items: [] },
-  backups: { restic: true, webdav: true, tasks: [{ id: '1', name: '冷备', backend: 'local', space: spaces[0].id, enabled: true }] },
+  'files/access': { mode: 'read' }, files: { items: ['Setup.EXE', 'desktop.ini', '说明.html', '脚本.js', '照片.jpg', '资料.zip', '未知.xyz', '无扩展名', '首页.HTM']
+    .map(name => ({ name, path: name, size: 1200 })) },
+  backups: { restic: true, webdav: true, tasks: [{ id: '1', name: '冷备', backend: 'local', space: spaces[0].id, enabled: true, everyHours: 24, keep: 7 },
+    { id: '2', name: '资料归档', backend: 's3', space: spaces[1].id, enabled: false, everyHours: 12, keep: 3 }] },
 };
 const browser = await chromium.launch(process.env.SYNCCAT_TEST_CHROME
   ? { executablePath: process.env.SYNCCAT_TEST_CHROME } : { channel: 'chrome' });
@@ -149,6 +151,9 @@ try {
   assert.equal(await dialog.getByLabel('服务器目录名').inputValue(), '');
   await button('取消').click();
   const entry = page.locator('.sp-entry').first();
+  await entry.getByText('对端 64%').waitFor();
+  const folderColors = await page.locator('.sp-entry .sp-name svg').evaluateAll(icons => icons.map(icon => getComputedStyle(icon).color));
+  assert.equal(new Set(folderColors).size, 4);
   for (const [width, height] of [[1000, 700], [390, 844], [640, 360]]) {
     await page.setViewportSize({ width, height });
     await entry.waitFor();
@@ -214,6 +219,12 @@ try {
   await page.locator('.browser-tabs').waitFor();
   assert.equal(await page.locator('.browser-view .page-header select').isVisible(), false);
   await page.locator('.browser-panes.wide').waitFor();
+  await page.getByText('无扩展名', { exact: true }).waitFor();
+  const glyphs = await page.locator('.browser-panes .console-list-button svg path').evaluateAll(paths => paths.map(p => p.getAttribute('d')));
+  assert.equal(new Set(glyphs).size, 7);
+  assert.notEqual(glyphs[2], glyphs[3], 'HTML 网页与 JS 源码应使用不同图标');
+  assert.equal(glyphs[2], glyphs[8], 'HTM 与 HTML 应使用相同网页图标');
+  assert.equal(glyphs[6], glyphs[7]);
   assert(await page.locator('.browser-panes').evaluate(el => {
     const panes = [...el.querySelectorAll(':scope > .card')].map(card => card.getBoundingClientRect());
     return panes.length === 3 && panes.every((pane, index) =>
@@ -223,6 +234,11 @@ try {
   await button('目录树').waitFor();
   await page.setViewportSize({ width: 1440, height: 900 });
   await navigate('容灾与备份');
+  await page.locator('.backup-split .console-list-button').last().click();
+  await page.locator('.backup-detail h2', { hasText: '资料归档' }).waitFor();
+  await page.getByRole('tab', { name: '配置快照' }).click();
+  await page.getByText('当前节点配置摘要').waitFor();
+  await page.getByRole('tab', { name: '备份任务' }).click();
   await button('维护').click();
   await button('验证仓库').waitFor();
   await navigate('功能拓展');

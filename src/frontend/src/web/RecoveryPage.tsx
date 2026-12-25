@@ -1,7 +1,7 @@
 import { SpaceBackups } from './BackupPage';
 import { useEffect, useMemo, useState } from 'react';
 import { formatBytes } from '../model';
-import { Blank, Card, Tabs } from '../ui';
+import { Blank, Card, Tabs, Tip } from '../ui';
 import type { Workspace } from '../useWorkspace';
 import { api, RequestError } from './requests';
 import { consoleURL, ResultNotice, useConsoleQuery, useResourceQuery, VerifyDialog } from './consoleState';
@@ -263,11 +263,11 @@ function Conflicts({ items, ...selection }: Selection & { items: Conflict[] }) {
     return items.find(value => value.path === initialPath)?.path ?? (matches.length === 1 ? matches[0].path : initialPath);
   });
   const item = items.find(value => value.path === selected);
-  return <div className="console-two-columns"><Card title="待处理冲突">
+  return <div className="management-split"><Card title="待处理" action={<small className="mono">{items.length} 项</small>}>
     {!items.length && <Blank title="暂无待处理冲突" />}
     {!item && items.length > 0 && <p className="muted" role="status">请从列表重新选择冲突副本。</p>}
     <ul className="console-list">{items.map(value => <li key={value.path}><button className="console-list-button" aria-current={item?.path === value.path ? 'true' : undefined}
-      onClick={() => setSelected(value.path)}><span className="archive-target">{value.original}<br />
+      onClick={() => setSelected(value.path)}><span className="archive-target"><strong>{value.original}</strong>
         <small className="mono">{value.path} · {archiveTime(value.modifiedAt)}</small></span></button></li>)}</ul>
   </Card>{item && <ConflictDetail key={selection.revision + ':' + item.path} {...selection} item={item} />}</div>;
 }
@@ -314,7 +314,7 @@ export function RecoveryPage({ ws, target, initialView, initialPath, refreshConf
     </section>;
   }
   return <section className="console-page">
-    <header className="page-header"><h1>恢复管理</h1><div className="console-actions">
+    <header className="page-header"><div className="page-title-wrap"><h1>恢复管理</h1><Tip text="按空间核对冲突、历史版本和冷备快照。跨空间检索可查找归档文件。" /></div><div className="console-actions">
       <button className="btn" disabled={!spaces.length} onClick={() => setSearch(true)}>跨空间检索</button>
       {spaces.length > 0 && <select className="setting-select" aria-label="恢复来源空间" value={space ?? ''} onChange={event => choose(event.target.value)}>
         {!space && <option disabled value="">请选择空间</option>}
@@ -333,8 +333,8 @@ export function RecoveryPage({ ws, target, initialView, initialPath, refreshConf
       <button key={item.id} className="btn archive-target" onClick={() => choose(item.space, item)}>
         查看本次归档 · {item.reason === 'restore' ? '恢复前文件' : i === 0 ? '冲突副本' : '原文件'} · {item.path}
       </button>)}
-    {space && records.value && <Tabs key={JSON.stringify([space, focus?.id])} label="恢复管理分类" initial={focus ? 'versions' : initialView ?? (target ? 'versions' : 'conflicts')} items={[
-      { id: 'conflicts', label: '待处理冲突', content: <ConflictList key={revision} {...selection} space={space} /> },
+    {space && records.value && <Tabs key={JSON.stringify([space, focus?.id])} label="恢复管理分类" initial={focus ? 'versions' : initialView ?? 'conflicts'} items={[
+      { id: 'conflicts', label: '冲突处理', content: <ConflictList key={revision} {...selection} space={space} /> },
       { id: 'versions', label: '历史版本', content: <Versions {...selection} space={space} items={records.value.versions}
         disabled={!records.value.engineError && records.value.policy === ''}
         engineReadable={!records.value.engineError && (records.value.policyEditable && !!records.value.policy || records.value.versions.some(item => item.reason === 'sync'))} /> },

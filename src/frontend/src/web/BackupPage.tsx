@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { formatBytes } from '../model';
 import { Modal } from '../Modal';
-import { Badge, Blank, Card } from '../ui';
+import { Badge, Blank, Card, Tabs, Tip } from '../ui';
 import type { Workspace } from '../useWorkspace';
 import { api, downloadFile } from './requests';
 import { consoleURL, errorMessage, ResultNotice, useAdministratorVerification, useConsoleQuery, VerifyDialog } from './consoleState';
@@ -247,44 +247,65 @@ export function BackupPage({ ws }: { ws: Workspace }) {
   const [action, setAction] = useState<Action>();
   const canCreate = value?.restic && !!ws.snapshot?.spaces.length;
   const [managing, setManaging] = useState<string>();
-  const task = value?.tasks.find(item => item.id === selected);
-  return <section className="console-page">
-    <header className="page-header"><h1>容灾与备份</h1><button className="btn primary" disabled={!canCreate} onClick={() => setEditing('new')}>新建备份计划</button></header>
-    <ResultNotice error={error} pending={!value} />
-    {value?.saveFailed && <p role="alert" className="app-modal-problem">备份状态写入失败，重启后可能丢失最近记录。请检查服务节点存储。</p>}
-    <Card title="独立冷备计划" action={<button className="btn" disabled={!value}
-      title="导出当前节点的版本、空间策略和计划摘要。离线字段为 null，不含凭据与路径。" onClick={() => value && exportSettings(ws, value)}>导出脱敏配置</button>}>
-      <div className="console-row">执行节点 · {ws.snapshot?.deviceName || ws.snapshot?.deviceId || '未知'}
-        {value && <span className="mono">{value.tasks.filter(item => item.enabled).length} / {value.tasks.length} 个计划启用</span>}
-      </div>
-      {value && !value.restic && <Blank title="此节点未安装 Restic" />}
+  const [snapshots, setSnapshots] = useState('');
+  const task = value?.tasks.find(item => item.id === selected) ?? value?.tasks[0];
+  const source = (item: Task) => (ws.snapshot?.spaces.find(space => space.id === item.space)?.label ?? item.space) + ' · ' + backendLabels[item.backend];
+  const plans = <div className="management-split backup-split">
+    <Card title="备份任务" action={<small className="mono">{value?.tasks.length ?? 0} 项</small>}>
+      {!value?.restic && value && <Blank title="此节点未安装 Restic" />}
       {value?.restic && !value.tasks.length && <Blank title="暂无备份计划" detail="为已有同步空间配置独立加密仓库。" />}
-      <ul className="console-list">{value?.tasks.map(item => <li className="console-backup-task" key={item.id}>
-        <div className="console-row"><strong>{item.name}</strong><Badge status={value.running === item.id ? { tone: 'warning', label: '运行中' }
-          : { tone: item.enabled ? 'good' : 'neutral', label: item.enabled ? '已启用' : '已暂停' }} /></div>
-        <small>{backendLabels[item.backend]} · {ws.snapshot?.spaces.find(space => space.id === item.space)?.label ?? item.space}</small>
-        <small className="mono">每 {item.everyHours} 小时 · 保留 {item.keep} 份快照</small>
-        {item.lastStatus === 'failed' && <small role="status">请核对来源空间、仓库可用性和剩余容量后重试。</small>}
-        {item.lastAttempt && item.lastStatus && <small className={item.lastStatus === 'failed' ? 'app-modal-problem' : undefined}>
-          最近备份尝试{resultLabel({ at: item.lastAttempt, status: item.lastStatus })}
-        </small>}
-        <small>最近备份成功 · {item.lastSuccess ? timeLabel(item.lastSuccess) : '暂无可确认记录'}</small>
-        {item.lastCheck && <small>最近验证{resultLabel(item.lastCheck)}</small>}
-        {item.lastRestore && <small>最近恢复{resultLabel(item.lastRestore)}</small>}
-        <div className="result-tools">
-          <button className="btn" aria-expanded={managing === item.id} onClick={() => setManaging(managing === item.id ? undefined : item.id)}>
-            {managing === item.id ? '收起维护' : '维护'}
-          </button>
-          <button className="btn" disabled={!available(value, item)} onClick={() => setSelected(item.id)}>查看快照</button>
-          <button className="btn primary" disabled={!!value.running || !available(value, item)} onClick={() => setAction({ task: item, kind: 'run' })}>{item.lastStatus === 'failed' ? '重试备份' : '立即备份'}</button>
-        </div>
-        {managing === item.id && <div className="console-actions">
-          <button className="btn" onClick={() => setEditing(item)} disabled={value.running === item.id}>编辑</button>
-          <button className="btn" disabled={!!value.running || !available(value, item)} onClick={() => setAction({ task: item, kind: 'check' })}>验证仓库</button>
-        </div>}
+      <ul className="console-list">{value?.tasks.map(item => <li key={item.id}>
+        <button className="console-list-button" aria-current={item.id === task?.id ? 'true' : undefined}
+          onClick={() => { setSelected(item.id); setManaging(undefined); setSnapshots(''); }}>
+          <span><strong>{item.name}</strong><small>{source(item)}</small></span>
+          <Badge status={value.running === item.id ? { tone: 'active', label: '运行中' }
+            : !item.enabled ? { tone: 'neutral', label: '已暂停' }
+            : item.lastStatus === 'failed' ? { tone: 'error', label: '上次失败' }
+            : { tone: 'good', label: item.lastStatus === 'success' ? '最近成功' : '已启用' }} />
+        </button>
       </li>)}</ul>
     </Card>
-    {task && value && available(value, task) && <TaskDetails key={task.id} task={task} busy={!!value?.running} verified={value.verified?.[task.id]} run={(snapshot, kind) => setAction({ task, kind, snapshot })} />}
+    {task && value && <div className="backup-detail">
+      <Card title={task.name}>
+        <small>{source(task)}</small>
+        <small className="mono">每 {task.everyHours} 小时 · 保留 {task.keep} 份快照</small>
+        {task.lastStatus === 'failed' && <small role="status">请核对来源空间、仓库可用性和剩余容量后重试。</small>}
+        {task.lastAttempt && task.lastStatus && <small className={task.lastStatus === 'failed' ? 'app-modal-problem' : undefined}>
+          最近备份尝试{resultLabel({ at: task.lastAttempt, status: task.lastStatus })}
+        </small>}
+        <small>最近备份成功 · {task.lastSuccess ? timeLabel(task.lastSuccess) : '暂无可确认记录'}</small>
+        {task.lastCheck && <small>最近验证{resultLabel(task.lastCheck)}</small>}
+        {task.lastRestore && <small>最近恢复{resultLabel(task.lastRestore)}</small>}
+        <div className="result-tools">
+          <button className="btn" aria-expanded={managing === task.id} onClick={() => setManaging(managing === task.id ? undefined : task.id)}>
+            {managing === task.id ? '收起维护' : '维护'}
+          </button>
+          <button className="btn" disabled={!available(value, task)} onClick={() => setSnapshots(task.id)}>查看快照</button>
+          <button className="btn primary" disabled={!!value.running || !available(value, task)} onClick={() => setAction({ task, kind: 'run' })}>{task.lastStatus === 'failed' ? '重试备份' : '立即备份'}</button>
+        </div>
+        {managing === task.id && <div className="console-actions">
+          <button className="btn" onClick={() => setEditing(task)} disabled={value.running === task.id}>编辑</button>
+          <button className="btn" disabled={!!value.running || !available(value, task)} onClick={() => setAction({ task, kind: 'check' })}>验证仓库</button>
+        </div>}
+      </Card>
+      {snapshots === task.id && available(value, task) && <TaskDetails key={task.id} task={task} busy={!!value?.running} verified={value.verified?.[task.id]} run={(snapshot, kind) => setAction({ task, kind, snapshot })} />}
+    </div>}
+  </div>;
+  return <section className="console-page">
+    <header className="page-header"><div className="page-title-wrap"><h1>容灾与备份</h1><Tip text="备份任务在当前服务节点执行。查看快照时才会访问相应仓库。" /></div>
+      <div className="page-actions"><button className="btn" disabled={!value} onClick={() => value && exportSettings(ws, value)}>导出脱敏配置</button>
+      <button className="btn primary" disabled={!canCreate} onClick={() => setEditing('new')}>新建备份计划</button></div></header>
+    <ResultNotice error={error} pending={!value} />
+    {value?.saveFailed && <p role="alert" className="app-modal-problem">备份状态写入失败，重启后可能丢失最近记录。请检查服务节点存储。</p>}
+    <Tabs label="备份管理分类" items={[
+      { id: 'plans', label: '备份任务', content: plans },
+      { id: 'config', label: '配置快照', content: <Card title="当前节点配置摘要">
+        <div className="console-row">执行节点 · {ws.snapshot?.deviceName || ws.snapshot?.deviceId || '未知'}
+          {value && <span className="mono">{value.tasks.filter(item => item.enabled).length} / {value.tasks.length} 个计划启用</span>}
+        </div>
+        <small>包含版本、空间策略和计划摘要。离线字段为 null，不含凭据与路径。</small>
+      </Card> },
+    ]} />
     {editing && <TaskEditor ws={ws} task={editing === 'new' ? undefined : editing} webdav={!!value?.webdav} close={() => setEditing(undefined)} saved={refresh} />}
     {action && <BackupConfirmation action={action} close={() => setAction(undefined)} refresh={refresh} />}
   </section>;

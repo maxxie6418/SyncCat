@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { pendingPeers, queueStatus, filePeerStatus, peerProgress, progressText, syncCheck } from '../src/spaceProgress.ts';
+import { spaceMeter, pendingPeers, queueStatus, filePeerStatus, peerProgress, progressText, syncCheck } from '../src/spaceProgress.ts';
 
 const at = '2026-12-12T01:00:00.000Z';
 const peer = { deviceId: 'B', state: 'valid', completion: 100, needItems: 0, needDeletes: 0, observedAt: '2026-12-12T01:00:00.232Z' };
@@ -63,4 +63,18 @@ test('idle sender uses current peer observations even when the file queue is emp
     [{}, { connected: false }], [{}, {}, { paused: true }], [{}, {}, { issue: '错误' }]]) {
     assert.deepEqual(pending(...args), []);
   }
+});
+
+test('space meters ignore self, reject stale or missing peers and never count pending deletes as complete', () => {
+  const snapshot = { deviceId: 'A', devices: [device, { id: 'C', connected: true }], observedAt: at };
+  const space = { ...folder, devices: [{ deviceID: 'A' }, { deviceID: 'B' }] };
+  assert.equal(spaceMeter(space, snapshot).done, true);
+  const meter = patch => spaceMeter({ ...space, peers: [{ ...peer, ...patch }] }, snapshot);
+  assert.equal(meter({ stale: true }), undefined);
+  assert.equal(meter({ needDeletes: 1 }), undefined);
+  assert.equal(spaceMeter({ ...space, peers: [] }, snapshot), undefined);
+  const shared = { ...space, devices: [...space.devices, { deviceID: 'C' }] };
+  assert.equal(spaceMeter(shared, snapshot), undefined);
+  const slow = { ...peer, deviceId: 'C', needItems: 2, completion: 74 };
+  assert.equal(spaceMeter({ ...shared, peers: [peer, slow] }, snapshot).value, 74);
 });
