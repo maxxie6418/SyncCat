@@ -30,6 +30,7 @@ type Manager struct {
 	started                           time.Time
 	engineMemoryBytes                 *int64
 	dataPorts                         []string
+	discovery                         map[string]discoveryHealth
 	verified                          bool
 	nativeSync, networkPrepared       bool
 	nativePort                        uint16
@@ -75,6 +76,7 @@ type Snapshot struct {
 	State             string                  `json:"engineState"`
 	Device            string                  `json:"deviceId"`
 	DeviceName        string                  `json:"deviceName,omitempty"`
+	NetworkState      string                  `json:"networkState,omitempty"`
 	LocalInterfaces   []networkInterface      `json:"localInterfaces,omitempty"`
 	DataPorts         []string                `json:"dataPorts,omitempty"`
 	EngineStartedAt   string                  `json:"engineStartedAt,omitempty"`
@@ -299,6 +301,7 @@ func (m *Manager) status(ctx context.Context) (state, reason string) {
 		MyID                    string
 		Alloc                   *int64
 		ConnectionServiceStatus map[string]dataListener
+		DiscoveryStatus         map[string]discoveryHealth
 	}
 	if err := m.rest(statusCtx, "GET", "system/status", nil, &status); err != nil {
 		if !m.verified && time.Since(m.started) < 20*time.Second {
@@ -319,6 +322,7 @@ func (m *Manager) status(ctx context.Context) (state, reason string) {
 		m.verified = true
 	}
 	m.engineMemoryBytes = status.Alloc
+	m.discovery = status.DiscoveryStatus
 	m.dataPorts = listeningDataPorts(status.ConnectionServiceStatus)
 	return "ready", ""
 }
@@ -345,7 +349,7 @@ func (m *Manager) Snapshot(ctx context.Context) Snapshot {
 	if state == "ready" {
 		result.Device = m.device
 		result.EngineStartedAt = m.started.UTC().Format(time.RFC3339Nano)
-		result.LocalInterfaces = localInterfaces()
+		result.LocalInterfaces, result.NetworkState = localNetwork(m.discovery)
 		result.DataPorts = m.dataPorts
 		spaces, err := m.spaces(ctx, true)
 		if err != nil {

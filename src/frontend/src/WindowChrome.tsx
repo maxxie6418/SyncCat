@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import logo from './assets/synccat-logo.svg';
+import { StatusLogo } from './StatusLogo';
+import type { NodeStatus } from './model';
 import './window-chrome.css';
 
 interface ChromeProps {
+  health: NodeStatus;
   desktop: boolean;
   web?: boolean;
   toolbar?: React.ReactNode;
@@ -70,12 +72,12 @@ function WindowControls({ reportError }: Pick<ChromeProps, 'reportError'>) {
   </div>;
 }
 
-export function WindowChrome({ desktop, web, toolbar, appVersion, engineVersion, reportError }: ChromeProps) {
+export function WindowChrome({ health, desktop, web, toolbar, appVersion, engineVersion, reportError }: ChromeProps) {
   // Tauri matches the exact element under the pointer when handling native title-bar gestures.
   const dragRegion = { 'data-tauri-drag-region': desktop ? '' : undefined };
   return <header className="window-chrome" {...dragRegion}>
     <div className="chrome-left" {...dragRegion}>
-      <img className="app-logo" src={logo} alt="" draggable={false} {...dragRegion} />
+      <StatusLogo health={health} {...dragRegion} />
       <div className="app-brand" {...dragRegion}>
         <strong className="app-name" {...dragRegion}>SyncCat</strong>
         {appVersion ? <span className="chrome-version mono" title={`SyncCat ${appVersion}`} {...dragRegion}>{/^\d/.test(appVersion) ? `v${appVersion}` : appVersion}</span> : null}

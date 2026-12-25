@@ -171,11 +171,12 @@ export function Overview({ openBrowser, conflictNotices, search, ws, open, sampl
   const ready = snapshot?.engineState === 'ready';
   const spaces = ready ? snapshot.spaces : null;
   const paused = Boolean(snapshot?.transferPaused);
-  const peers = ready ? snapshot.devices : undefined;
+  const peers = ready && ws.currentObservation && !ws.readError ? snapshot.devices : undefined;
+  const offline = snapshot?.networkState === 'offline';
   const connected = peers?.filter(device => device.connected && !device.paused).length;
   const pauseLabel = paused ? '恢复传输' : '暂停传输';
   const status = engineStatus(snapshot, ws.readError, ws.connected);
-  const issues = spaces?.filter(space => spaceStatus(space).tone === 'error') ?? [];
+  const issues = spaces?.filter(space => spaceStatus(space).tone === 'issue') ?? [];
   const emptyText = spaces ? (ws.web ? '尚无同步空间 · 点击「新建空间」' : '尚无同步空间 · 点击「新建空间」选择本地目录') : !ws.connected
     ? '打开 SyncCat 桌面应用即可读取本机空间' : ws.problem ? '无法读取同步空间' : '等待读取同步空间';
   const pairing = usePairing(snapshot);
@@ -186,16 +187,16 @@ export function Overview({ openBrowser, conflictNotices, search, ws, open, sampl
   function renderCard({ id, title }: typeof overviewLayout[number]['cards'][number]) {
     switch (id) {
       case 'engine':
-        return <Metric title={title} badge={<Badge status={ready && !ws.readError && ws.connected && paused ? { tone: 'warning', label: spaces?.some(space => !space.paused) ? '部分传输暂停' : '传输已暂停' } : { ...status, label: ready && !ws.readError && ws.connected ? '正常' : status.label }} />} detail={`本次引擎运行 ${ready ? engineUptime(snapshot) : '—'}`}>
-          <span className={`indicator tone-${status.tone}`} />{status.label}</Metric>;
+        return <Metric title={title} badge={<Badge status={ws.health} />} detail={`本次引擎运行 ${ready ? engineUptime(snapshot) : '—'}`}>
+          <span className={`indicator tone-${ws.health.tone}`} />{ready && !ws.readError ? `引擎${status.label}` : status.label}</Metric>;
       case 'spaceCount':
         return <Metric title={title} detail={spaces ? <>{spaces.filter(space => space.paused).length} 已暂停 · {issues.length} 异常</> : '等待读取空间配置'}>
           {spaces ? `${spaces.length} 个` : '—'}</Metric>;
       case 'devices':
         return <Metric title={title} detail={peers && snapshot?.onlineDeviceCount != null
-          ? `本机与 ${connected} 台同步已连接的对端` : '等待读取同步连接'}>
+          ? offline ? '本机网络已断开' : `本机与 ${connected} 台同步已连接的对端` : '等待读取同步连接'}>
           <span className="mono">{peers && connected != null && snapshot?.onlineDeviceCount != null
-            ? `${connected + 1} / ${peers.length + 1}` : '—'}</span></Metric>;
+            ? `${offline ? 0 : connected + 1} / ${peers.length + 1}` : '—'}</span></Metric>;
       case 'topology':
         return <Topology title={title} ws={ws} samples={samples} openNetwork={showNetwork} />;
       case 'tasks':

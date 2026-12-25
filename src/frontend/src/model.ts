@@ -177,6 +177,7 @@ export interface Snapshot {
   engineState: 'starting' | 'ready' | 'unavailable';
   deviceId: string;
   deviceName?: string;
+  networkState?: 'online' | 'offline' | 'limited' | 'unknown';
   localInterfaces?: { name: string; addresses: string[] }[];
   dataPorts?: string[];
   engineStartedAt?: string;
@@ -304,7 +305,7 @@ export interface RateLimits {
   maxRecvKbps: number;
 }
 
-export type Tone = 'neutral' | 'good' | 'active' | 'warning' | 'error';
+export type Tone = 'neutral' | 'good' | 'active' | 'warning' | 'error' | 'issue' | 'waiting';
 export interface Status {
   label: string;
   tone: Tone;
@@ -439,6 +440,33 @@ export function engineStatus(snapshot: Snapshot | null, readError: string, deskt
   }
 }
 
+export interface NodeStatus extends Status {
+  accent: 'blue' | 'orange' | 'gray' | 'red' | 'waiting';
+}
+
+export function nodeStatus(snapshot: Snapshot | null, readError: string, connected: boolean, fresh = true): NodeStatus {
+  const engine = engineStatus(snapshot, readError, connected);
+  if (!snapshot || engine.tone !== 'good') {
+    return { ...engine, accent: engine.tone === 'error' ? 'red' : 'gray' };
+  }
+  const unknown: NodeStatus = { label: '状态未知', tone: 'neutral', accent: 'gray' };
+  if (!fresh) return unknown;
+  if (snapshot.networkState === 'offline') return { label: '网络已断开', tone: 'error', accent: 'red' };
+  if (snapshot.networkState === 'limited') return { label: '外网异常', tone: 'warning', accent: 'orange' };
+  const problems = snapshot.spaces.filter(space => !space.paused && spaceStatus(space).tone === 'issue').length;
+  if (problems) return { label: String(problems) + ' 异常', tone: 'issue', accent: 'orange' };
+  if (snapshot.networkState !== 'online' || !snapshot.devices) return unknown;
+  if (snapshot.transferPaused) {
+    return { label: snapshot.spaces.some(space => !space.paused) ? '部分传输暂停' : '传输已暂停', tone: 'warning', accent: 'blue' };
+  }
+  const peers = snapshot.devices.filter(device => !device.paused);
+  if (peers.length && !peers.some(device => device.connected)) {
+    if (peers.some(device => device.connected == null)) return unknown;
+    return { label: '等待连接', tone: 'waiting', accent: 'waiting' };
+  }
+  return { label: '正常', tone: 'good', accent: 'blue' };
+}
+
 export function engineUptime(snapshot: Snapshot | null) {
   if (!snapshot?.engineStartedAt || !snapshot.observedAt) return '待读取';
   return elapsedTime(snapshot.engineStartedAt, snapshot.observedAt);
@@ -464,19 +492,19 @@ const folderStates: Record<string, Status> = {
   'sync-preparing': { label: '准备同步', tone: 'active' },
   cleaning: { label: '整理中', tone: 'active' },
   'clean-waiting': { label: '等待整理', tone: 'warning' },
-  error: { label: '空间异常', tone: 'error' },
+  error: { label: '空间异常', tone: 'issue' },
   unknown: { label: '状态未知', tone: 'neutral' },
 };
 
 export function spaceStatus(space: Space): Status {
-  if (space.issue) return { label: '空间异常', tone: 'error' };
+  if (space.issue) return { label: '空间异常', tone: 'issue' };
   if (space.paused) return { label: '已暂停', tone: 'warning' };
   return folderStates[space.state] ?? { label: space.state || '状态未知', tone: 'neutral' };
 }
 
 export function isQueuedSpace(space: Space) {
   const { tone } = spaceStatus(space);
-  return tone === 'active' || tone === 'warning' || tone === 'error';
+  return tone === 'active' || tone === 'warning' || tone === 'issue' || tone === 'error';
 }
 
 const sizeNumber = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 1 });

@@ -1284,6 +1284,11 @@ async function desktop() {
           .map((path, id) => ({ path, id, at: Date.now(), space: 'A', action: 'applied' })) };
         if (command === 'update_status') return { phase: window.updating ? 'downloading' : 'idle', supported: true };
         if (command === 'autostart_status') return false;
+        if (command === 'tray_status_enabled') return window.trayEnabled ?? true;
+        if (command === 'set_tray_status_enabled') {
+          if (window.traySaveError) throw new Error('无法写入');
+          return window.trayEnabled = args.enabled;
+        }
         if (command === 'private_note') {
           const n = args.note;
           const state = { exists: window.noteText != null, revision: 'rev', readOnly: false };
@@ -1405,6 +1410,22 @@ async function desktop() {
   await button('刷新目录').click();
   await edit('draft');
   await button('系统设置').click();
+  const traySwitch = page.getByRole('switch', { name: '托盘图标显示状态' });
+  await page.locator('input[aria-label="托盘图标显示状态"]:checked').waitFor();
+  await traySwitch.uncheck();
+  await page.waitForFunction(() => window.trayEnabled === false);
+  assert.equal(await page.getByRole('switch', { name: '登录后静默自启' }).isChecked(), false);
+  await browse();
+  await button('系统设置').click();
+  await page.locator('input[aria-label="托盘图标显示状态"]:enabled').waitFor();
+  assert.equal(await traySwitch.isChecked(), false);
+  await page.evaluate(() => { window.traySaveError = true; });
+  await traySwitch.click();
+  await page.getByText('无法保存该设置，请重试').waitFor();
+  assert.equal(await traySwitch.isChecked(), false);
+  await page.evaluate(() => { window.traySaveError = false; });
+  await traySwitch.check();
+  await page.waitForFunction(() => window.trayEnabled === true);
   await page.getByRole('tab', { name: '引擎与运行' }).click();
   await page.getByText('安装更新前', { exact: false }).waitFor();
   assert(await button('检查并更新').isDisabled());

@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { invoke } from '@tauri-apps/api/core';
-import logo from '../assets/synccat-logo.svg';
+import { StatusLogo } from '../StatusLogo';
 import { trafficRates, useTrafficHistory } from '../EngineActivity';
 import { pendingPeers, queueStatus } from '../spaceProgress';
-import { engineStatus, engineUptime, formatBytes, isQueuedSpace, spaceStatus } from '../model';
+import { nodeStatus, engineUptime, formatBytes, isQueuedSpace, spaceStatus } from '../model';
 import type { Snapshot, Space, Status, TailnetStatus } from '../model';
 import { desktop } from '../runtime';
 import { Badge, Icon } from '../ui';
@@ -93,8 +93,9 @@ function TrayMenu() {
   const paused = Boolean(snapshot?.transferPaused);
   const spaces = snapshot?.spaces ?? [];
   const canPause = spaces.some(space => !space.paused);
+  const health = nodeStatus(snapshot, readError, true);
   const status = operation === '重启中' ? { label: operation, tone: 'active' as const }
-    : ready && paused ? { label: canPause ? '部分传输暂停' : '传输已暂停', tone: 'warning' as const } : engineStatus(snapshot, readError, true);
+    : health;
   const byId = new Map(spaces.map(space => [space.id, space]));
   const tasks = ready ? snapshot.queue ?? [] : [];
   const taskSpaces = new Set(tasks.map(task => task.space));
@@ -209,7 +210,7 @@ function TrayMenu() {
   }}>
     <header className="tray-header">
       <button className="tray-brand" aria-label={about ? '返回托盘菜单' : '关于 SyncCat'} aria-pressed={about} onClick={showAbout}>
-        <img src={logo} alt="" />
+        <StatusLogo health={health} />
       </button>
       <div className="tray-heading"><strong>{about ? '关于 SyncCat' : 'SyncCat'}{!about && snapshot ? <small> {snapshot.appVersion}</small> : null}</strong>
         {!about && ready ? <span>服务运行 {engineUptime(snapshot)}</span> : null}</div>

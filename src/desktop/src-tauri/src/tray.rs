@@ -15,7 +15,7 @@ use tauri::{
 
 use crate::{reopen_window, restart_engine, set_transfer_paused, sidecar::Backend, CommandResult};
 
-mod indicator;
+pub(crate) mod indicator;
 
 const LABEL: &str = "tray";
 const WIDTH: f64 = 310.0;

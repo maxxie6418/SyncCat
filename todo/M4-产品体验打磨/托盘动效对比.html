@@ -1,0 +1,314 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SyncCat · 托盘动效对比</title>
+<style>
+/* TP02 main prototype color, typography and surface tokens. */
+:root {
+  color-scheme: light;
+  --bg-canvas: #f3f5f8;
+  --bg-shell: #ffffff;
+  --bg-sidebar: #f8fafc;
+  --bg-card: #ffffff;
+  --bg-subtle: #f1f5f9;
+  --bg-hover: #eef2f6;
+  --border: #e2e8f0;
+  --border-strong: #cbd5e1;
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --text-muted: #64748b;
+  --brand: #2563eb;
+  --brand-soft: #eff6ff;
+  --green: #059669;
+  --green-soft: #ecfdf5;
+  --amber: #d97706;
+  --amber-soft: #fffbeb;
+  --red: #dc2626;
+  --red-soft: #fef2f2;
+  --purple: #7c3aed;
+  --purple-soft: #f5f3ff;
+  --shadow-shell: 0 20px 50px -12px rgba(15, 23, 42, 0.14), 0 0 0 1px rgba(15, 23, 42, 0.06);
+  --shadow-float: 0 12px 32px -4px rgba(15, 23, 42, 0.18), 0 0 0 1px rgba(15, 23, 42, 0.08);
+  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04);
+  --shadow-raised: 0 2px 5px -2px rgb(15 23 42 / 12%), 0 6px 16px -5px rgb(15 23 42 / 16%);
+  --modal-scrim: rgb(15 23 42 / 26%);
+  --radius-lg: 14px;
+  --radius-md: 10px;
+  --radius-sm: 7px;
+  --font-sans: "Inter", "PingFang SC", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Code", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --sidebar-width: 236px;
+  --gutter: 10px;
+  --titlebar-height: 32px;
+  --ease-out: cubic-bezier(.22, 1, .36, 1);
+}
+
+:root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg-canvas: #090d13;
+    --bg-shell: #11161f;
+    --bg-sidebar: #0e131b;
+    --bg-card: #161d28;
+    --bg-subtle: #1c2432;
+    --bg-hover: #212b3b;
+    --border: #242f40;
+    --border-strong: #334155;
+    --text-primary: #f1f5f9;
+    --text-secondary: #cbd5e1;
+    --text-muted: #94a3b8;
+    --brand: #3b82f6;
+    --brand-soft: rgba(59, 130, 246, 0.14);
+    --green: #10b981;
+    --green-soft: rgba(16, 185, 129, 0.14);
+    --amber: #f59e0b;
+    --amber-soft: rgba(245, 158, 11, 0.14);
+    --red: #ef4444;
+    --red-soft: rgba(239, 68, 68, 0.15);
+    --purple: #a78bfa;
+    --purple-soft: rgba(167, 139, 250, 0.15);
+    --shadow-shell: 0 24px 60px -12px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(255, 255, 255, 0.07);
+    --shadow-float: 0 14px 36px -4px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.1);
+    --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.25);
+    --shadow-raised: 0 2px 5px -2px rgb(0 0 0 / 40%), 0 6px 16px -5px rgb(0 0 0 / 48%);
+    --modal-scrim: rgb(3 7 13 / 52%);
+}
+
+:root {
+  --waiting: #a6bcd8;
+  --waiting-text: #506883;
+  --waiting-soft: #edf2f8;
+}
+:root[data-theme="dark"] {
+  --waiting-text: var(--waiting);
+  --waiting-soft: rgb(166 188 216 / 12%);
+}
+
+
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg-canvas);color:var(--text-primary);font:14px/1.6 var(--font-sans)}
+main{max-width:1120px;margin:auto;padding:36px 26px}
+header,.tools,.controls,.group,.samples,footer,.line,button{display:flex;align-items:center}
+header,footer,.controls{justify-content:space-between;gap:12px;flex-wrap:wrap}
+.line{gap:10px;font-weight:650;font-size:18px}.line svg{width:28px;--ink:#2563eb}
+[data-theme=dark] .line path:first-child{stroke:#e2e8f0}
+a{color:var(--brand);font-size:13px;text-decoration:none}a:hover{text-decoration:underline}
+h1{font-size:26px;letter-spacing:-.5px;margin:32px 0 4px}
+p,footer{margin:0;font-size:13px;color:var(--text-muted)}
+.grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:24px 0 14px}
+article,.controls{background:var(--bg-card);border:1px solid var(--border);border-radius:14px;box-shadow:var(--shadow-card)}
+article{text-align:center;overflow:hidden}
+h2{font-size:16px;margin:20px 0 0;display:flex;align-items:center;justify-content:center;gap:8px}
+h2 span{color:var(--brand);font-size:20px;line-height:1;font-weight:500}
+h2 small{background:var(--bg-subtle);color:var(--text-secondary);font-size:11px;padding:1px 7px;border-radius:6px}
+.hero{margin:32px auto 28px;width:124px;display:block;max-width:68%;height:auto}
+.samples{justify-content:space-evenly;border-top:1px solid var(--border);background:var(--bg-sidebar);padding:16px 3px 12px;margin-top:20px}
+figure{margin:0;display:grid;justify-items:center;align-items:center;grid-template-rows:34px 17px;gap:5px}
+figcaption,time{color:var(--text-muted);font:12px var(--font-mono);font-variant-numeric:tabular-nums}
+.controls{padding:18px 20px;gap:22px}
+button{border:0;background:none;color:var(--text-secondary);font:inherit;font-size:13px;cursor:pointer;justify-content:center;border-radius:7px;padding:6px 12px;gap:7px}
+button:hover{background:var(--bg-hover)}
+.group{padding:3px;background:var(--bg-subtle);border:1px solid var(--border);border-radius:10px}
+.group button[aria-pressed=true]{color:var(--text-primary);background:var(--bg-shell);box-shadow:var(--shadow-raised)}
+#play{background:#2563eb;color:white;width:90px;height:36px;font-weight:600}
+input{accent-color:#2563eb;min-width:65px;flex:1;cursor:pointer}
+.tools{flex:1;gap:12px}time{min-width:44px}
+footer{margin-top:14px}footer a{white-space:nowrap}
+@media(max-width:860px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.hero{width:92px;margin:20px auto}.controls{gap:12px}}
+@media(max-width:560px){main{padding:18px 12px}h1{font-size:21px;margin-top:22px}.grid{gap:8px;margin-top:15px}.controls{padding:12px}.controls .group{margin:auto}.hero{width:76px;margin:15px auto}.samples{margin-top:12px;padding:10px 0 6px}h2{font-size:14px;margin-top:12px;gap:5px}p,footer,button{font-size:12px}.tools{gap:6px}button{padding:5px 9px}#play{width:67px}figcaption{font-size:10px}}
+
+main{padding-top:22px}
+h1{margin:0;font-size:21px}
+.intro{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;margin:20px 0 12px}
+.controls{padding:10px 14px;gap:14px}
+.grid{grid-template-columns:repeat(3,minmax(0,1fr));margin:14px 0}
+.hero{width:84px;margin:14px auto 12px}
+.samples{padding:9px 7px 8px;margin-top:12px}
+h2{margin:14px 0 3px}
+h2 span{font-size:13px;font-family:var(--font-mono);font-weight:700}
+h2 small.pick{background:var(--brand-soft);color:var(--brand)}
+article p{padding:0 6px;font-size:12px}
+.grid.both{grid-template-columns:1fr}
+.grid.both article:not(:first-child){display:none}
+.both .hero{width:138px;margin:30px auto}
+.both .samples{justify-content:center;gap:36px}
+.refs{margin-top:22px;border-top:1px solid var(--border);padding-top:16px}
+.refs h3{margin:0 0 10px;font-size:16px}
+.ref{display:grid;grid-template-columns:185px 1fr 1fr;gap:16px;padding:10px 0;color:var(--text-secondary);border-bottom:1px solid var(--border);font-size:13px}
+.ref a{text-decoration:underline;text-underline-offset:3px}
+#direction{font-weight:600}
+@media(max-width:900px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.controls{gap:8px}.tools{flex-basis:160px}.ref{grid-template-columns:1fr;gap:5px}}
+@media(max-width:620px){.controls{padding:9px}.controls .group{margin:0}.tools{order:4;flex-basis:100%}.hero{width:68px}.samples{padding:6px 0}.intro{gap:3px}.both .samples{gap:18px}article{display:flex;flex-direction:column}article p{flex:1}#direction{width:100%;justify-content:space-around}.controls button{font-size:12px;padding:5px 8px}h2{flex-wrap:wrap;font-size:14px;gap:4px}.grid{gap:7px}}
+</style>
+<main>
+<header><div class="line"><svg xmlns="http://www.w3.org/2000/svg" viewBox="9.375 9.375 45.25 45.25" aria-hidden="true"
+     fill="none" stroke-width="5.3" stroke-linecap="round" stroke-linejoin="round"
+     role="img" aria-label="SyncCat">
+  <path stroke="#1E293B"
+        d="M22.8 20.07 L15.6 14.5 Q13 12.5 13.2 15.8 L14 26
+           C14.2 28.5 12.2 31 12.2 35.5 C12.2 44.5 20.8 50.7 30.2 50.7 H35"/>
+  <path stroke="var(--ink)"
+        d="M30.8 21 H39 Q40 21 40.8 20.4 L48.4 14.5 Q51 12.5 50.8 15.8 L50 26
+           C49.8 28.5 51.8 31 51.8 35.5 C51.8 40.7 48.7 45 43.3 48"/>
+</svg> SyncCat</div><div class="group" aria-label="背景"><button data-mode="light" aria-pressed="true">浅色</button><button data-mode="dark" aria-pressed="false">深色</button></div></header>
+<div class="intro"><h1>托盘动效对比</h1><p>单向传输有六种方案，双向传输统一呼吸。每组下方是实际尺寸。</p></div>
+<section class="controls">
+<div class="group" id="direction" aria-label="方向"><button data-dir="up" aria-pressed="true">↑ 上传</button><button data-dir="down" aria-pressed="false">↓ 下载</button><button data-dir="both" aria-pressed="false">⇅ 双向</button></div>
+<button id="play">暂停</button>
+<div class="tools"><input type="range" min="0" max="6000" value="0" step="1" aria-label="查看动画进度"><time>0.00 s</time></div>
+<div class="group" aria-label="播放速度"><button data-speed=".25" aria-pressed="false">0.25×</button><button data-speed=".5" aria-pressed="false">0.5×</button><button data-speed="1" aria-pressed="true">1×</button></div>
+</section>
+<section class="grid" aria-label="动效方案">
+<article><h2><span>A</span>方向箭头 <small class="pick">方向清楚</small></h2><p>中间的箭头轻移，停住也能读出方向。</p></article>
+<article><h2><span>B</span>移动缺口 <small class="pick">只动右笔</small></h2><p>蓝线上留一道移动的空隙，颜色不变。</p></article>
+<article><h2><span>C</span>分段接力</h2><p>右笔分成三段，依次从浅蓝切到深蓝。</p></article>
+<article id="fill"><h2><span>D</span>连续接力 <small class="pick">2 秒一轮</small></h2><p>三段依次加深，交界处渐变，线条不断开。</p></article>
+<article><h2><span>E</span>旋转双弧</h2><p>上传顺时针，下载逆时针，方向需要记忆。</p></article>
+<article id="flow"><h2><span>F</span>灰蓝流光 <small class="pick">已选 · #A6BCD8</small></h2><p>灰蓝色高光沿右笔移动，两端柔和渐隐。</p></article>
+</section>
+<footer><span id="note">上传从下颌移向额头。可暂停或拖动进度条比较。</span><a href="状态图标预览.html">查看全部状态 →</a></footer>
+<section class="refs"><h3>官方资料与设计取舍</h3>
+<p>SyncCat 0.7.21 采用 F，双向传输使用呼吸。以下资料说明各产品如何表达状态，具体运动方式由本页设计。</p>
+<div class="ref"><strong><a href="https://support.microsoft.com/zh-cn/onedrive/what-do-the-onedrive-icons-mean">OneDrive</a> · <a href="https://help.dropbox.com/sync/sync-icons-windows?fallback=true">Dropbox</a></strong><span>用环形箭头表达同步中。符号本身没有区分上传和下载。</span><span>A 改用上下箭头，E 保留环形运动，比较哪种更易识别。</span></div>
+<div class="ref"><strong><a href="https://support.mozilla.org/en-US/kb/where-find-and-manage-downloaded-files-firefox">Firefox</a> · <a href="https://support.apple.com/en-lamr/guide/mac-help/mchlc994344b/mac">iCloud Drive</a></strong><span>Firefox 下载图标逐渐填色，iCloud Drive 用饼图显示进度。</span><span>D 用连续的三段颜色交接表达方向，循环节奏不代表文件完成比例。</span></div>
+<div class="ref"><strong><a href="https://learn.microsoft.com/en-us/windows/apps/design/controls/progress-controls">Windows 进度控件</a></strong><span>已知总量时可显示完成比例，未知时只表示任务进行中。</span><span>B 和 C 仅表达传输活动与方向，不暗示剩余时间。</span></div>
+<div class="ref"><strong><a href="https://learn.microsoft.com/en-us/windows/win32/uxguide/winenv-notification">Windows 通知区域指南</a></strong><span>建议避免持续吸引注意的长动画，短暂状态变化可使用轻微动效。</span><span>本页为便于比较而循环播放。A 也可以只在开始或切换方向时运动一次。</span></div>
+</section>
+</main>
+<script>
+const $=s=>document.querySelector(s),slider=$('input'),play=$('#play');
+const [left,right]=document.querySelectorAll('.line path'), length=right.getTotalLength();
+const outline=new Path2D(right.getAttribute('d')),cheek=new Path2D(left.getAttribute('d'));
+const resolution=224, scale=resolution/45.25;
+function surface(size){
+ const el=document.createElement('canvas'); el.width=el.height=size;
+ const ctx=el.getContext('2d');ctx.setTransform(scale,0,0,scale,-9.375*scale,-9.375*scale);
+ ctx.lineCap=ctx.lineJoin='round';ctx.lineWidth=5.3;return ctx;
+}
+// Project each right-stroke pixel onto the closest point of the original SVG.
+const mask=surface(resolution);mask.stroke(outline);
+const art=mask.getImageData(0,0,resolution,resolution);
+const points=Array.from({length:321},(_,i)=>right.getPointAtLength(i*length/320));
+const pixels=[];
+for(let k=0;k<art.data.length;k+=4){
+ if(!art.data[k+3])continue;
+ const x=(k/4%resolution+.5)/scale+9.375,y=(Math.floor(k/4/resolution)+.5)/scale+9.375;
+ let min=Infinity,nearest=0;
+ for(let j=0;j<points.length;j++){
+  const d=(points[j].x-x)**2+(points[j].y-y)**2;
+  if(d<min){min=d;nearest=j}
+ }
+ pixels.push([k,nearest]);
+}
+const layers=[...document.querySelectorAll('article')].map((card,i)=>{
+ const samples=document.createElement('div');samples.className='samples';card.append(samples);
+ const outputs=[124,16,20,24,32].map((n,j)=>{
+  const canvas=document.createElement('canvas');
+  canvas.width=canvas.height=j?Math.round(n*devicePixelRatio):resolution;
+  if(!j){canvas.className='hero';card.querySelector('p').after(canvas)}
+  else{
+   const figure=document.createElement('figure'),label=document.createElement('figcaption');
+   canvas.style.width=canvas.style.height=n+'px';label.textContent=n+' px';figure.append(canvas,label);samples.append(figure);
+  }
+  const ctx=canvas.getContext('2d');ctx.imageSmoothingQuality='high';return ctx;
+ });
+ return {ctx:surface(resolution),outputs};
+});
+const firstTitle=$('article h2').innerHTML,firstNote=$('article p').textContent;
+let direction='up';
+const curve=x=>x*x*(3-2*x);
+const flowWidth=1.10;
+function light(distance){
+ // Wrap the widened tail across the loop without changing the travel speed.
+ if(distance>1)distance-=1.425;
+ if(distance<-.9)distance+=1.425;
+ const v=Math.abs(distance)/(flowWidth*(distance > 0 ? .105 : .32));
+ return v<1?1-curve(v):0;
+}
+const flowHighlight=[166,188,216],pulseHighlight=[140,190,255];
+const palette=new Uint8ClampedArray(points.length*3);
+const opacity=new Float32Array(321),original=art.data.slice();
+function render(ms){
+ const phase=ms%1500/1500, head=phase*1.425-.105;
+ // Overlap the three beats in time. Only color changes, never the stroke mask.
+ const beat=ms%2000/2000*3;
+ const levels=[.5,1.5,2.5].map(center=>{
+  const distance=Math.abs(beat-center);
+  const wrapped=Math.min(distance,3-distance);
+  return curve(Math.max(0,Math.min(1,(wrapped-.16)/.76)));
+ });
+ const pulse=curve(1-Math.abs(ms%2000/1000-1));
+ const both=direction==='both',up=direction==='up';
+ layers.forEach(({ctx,outputs},mode)=>{
+  if(both&&mode!==0)return;
+  const target=mode===5&&!both?flowHighlight:pulseHighlight;
+  for(let j=0;j<=320;j++){
+   const s=up?1-j/320:j/320;
+   let mix=0,alpha=1;
+   if(both)mix=pulse;
+   else if(mode===1){
+    const dist=Math.abs(s-(phase*1.22-.11));
+    alpha=curve(Math.max(0,Math.min(1,(dist-.057)/.025)));
+   }else if(mode===2){
+    const segment=Math.min(2,Math.floor(s*3));
+    const dist=Math.abs(phase*3-segment-.5);
+    mix=1.08*curve(Math.min(1,Math.min(dist,3-dist)*1.45));
+    if(Math.min(Math.abs(s-1/3),Math.abs(s-2/3))<.024)alpha=0;
+   }else if(mode===3){
+    // Blend across the joins so the stroke stays continuous at tray sizes.
+    const blend=boundary=>curve(Math.min(1,Math.max(0,(s-boundary)/.14+.5)));
+    mix=1.08*(levels[0]+(levels[1]-levels[0])*blend(1/3)+(levels[2]-levels[1])*blend(2/3));
+   }
+   else if(mode===5)mix=light(s-head);
+   palette[3*j]=37+mix*(target[0]-37);
+   palette[3*j+1]=99+mix*(target[1]-99);
+   palette[3*j+2]=235+mix*(target[2]-235);
+   opacity[j]=alpha;
+  }
+  const data=art.data;
+  for(const [k,j] of pixels){data[k]=palette[3*j];data[k+1]=palette[3*j+1];data[k+2]=palette[3*j+2];data[k+3]=original[k+3]*opacity[j]}
+  ctx.putImageData(art,0,0);ctx.strokeStyle=document.documentElement.dataset.theme==='dark'?'#ebebeb':'#1e293b';ctx.stroke(cheek);
+  if(!both&&(mode===0||mode===4)){
+   ctx.save();ctx.strokeStyle='#2563eb';ctx.lineWidth=3.9;
+   ctx.translate(32,35);
+   if(mode===0){
+    if(!up)ctx.rotate(Math.PI);
+    const move=phase<.58?curve(phase/.58):1-curve((phase-.58)/.42);
+    ctx.translate(0,2.7-5.4*move);
+    ctx.globalAlpha=.52+.48*(phase<.58?1:1-Math.sin(Math.PI*(phase-.58)/.42)**2);
+    ctx.beginPath();ctx.moveTo(0,6);ctx.lineTo(0,-6);ctx.moveTo(-5,-1);ctx.lineTo(0,-6);ctx.lineTo(5,-1);ctx.stroke();
+   }else{
+    ctx.rotate((up?1:-1)*phase*Math.PI*2);
+    for(let i=0;i<2;i++){ctx.beginPath();ctx.arc(0,0,6.6,0,2.05);ctx.stroke();ctx.rotate(Math.PI)}
+   }
+   ctx.restore();
+  }
+  for(const out of outputs){const n=out.canvas.width;out.clearRect(0,0,n,n);out.drawImage(ctx.canvas,0,0,n,n)}
+ });
+ slider.value=ms;$('time').textContent=(ms/1000).toFixed(2)+' s';
+}
+let t=800,speed=1,playing=false,prev=0,frame;
+function tick(now){
+ if(prev)t=(t+(now-prev)*speed)%6000;
+ prev=now;render(t);frame=requestAnimationFrame(tick);
+}
+function run(on){
+ cancelAnimationFrame(frame);playing=on;prev=0;play.textContent=on?'Ⅱ 暂停':'▶ 播放';
+ if(on)frame=requestAnimationFrame(tick);
+}
+play.onclick=()=>run(!playing);
+slider.oninput=()=>{run(false);t=Number(slider.value);render(t)};
+for(const b of document.querySelectorAll('.group button'))b.onclick=()=>{
+ for(const other of b.parentNode.children)other.setAttribute('aria-pressed',other===b);
+ if(b.dataset.mode){document.documentElement.dataset.theme=b.dataset.mode;render(t)}else if(b.dataset.dir){
+  direction=b.dataset.dir;
+  const both=direction==='both';
+  $('.grid').classList.toggle('both',both);
+  $('article h2').innerHTML=both?'双向传输 · 呼吸':firstTitle;
+  $('article p').textContent=both?'沿用当前效果，右笔渐亮、渐暗各 1 秒。':firstNote;
+  $('#note').textContent=both?'同时上传和下载时统一使用呼吸。':direction==='up'?'上传从下颌移向额头。可暂停或拖动进度条比较。':'下载从额头移向下颌。可暂停或拖动进度条比较。';
+  render(t);
+ }else speed=Number(b.dataset.speed);
+};
+document.addEventListener('visibilitychange',()=>{prev=0});
+render(t);run(!matchMedia('(prefers-reduced-motion: reduce)').matches);
+</script></html>

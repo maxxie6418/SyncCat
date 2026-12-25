@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SyncCat · 状态图标预览</title>
+<style>
+/* TP02 main prototype color, typography and surface tokens. */
+:root {
+  color-scheme: light;
+  --bg-canvas: #f3f5f8;
+  --bg-shell: #ffffff;
+  --bg-sidebar: #f8fafc;
+  --bg-card: #ffffff;
+  --bg-subtle: #f1f5f9;
+  --bg-hover: #eef2f6;
+  --border: #e2e8f0;
+  --border-strong: #cbd5e1;
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --text-muted: #64748b;
+  --brand: #2563eb;
+  --brand-soft: #eff6ff;
+  --green: #059669;
+  --green-soft: #ecfdf5;
+  --amber: #d97706;
+  --amber-soft: #fffbeb;
+  --red: #dc2626;
+  --red-soft: #fef2f2;
+  --purple: #7c3aed;
+  --purple-soft: #f5f3ff;
+  --shadow-shell: 0 20px 50px -12px rgba(15, 23, 42, 0.14), 0 0 0 1px rgba(15, 23, 42, 0.06);
+  --shadow-float: 0 12px 32px -4px rgba(15, 23, 42, 0.18), 0 0 0 1px rgba(15, 23, 42, 0.08);
+  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04);
+  --shadow-raised: 0 2px 5px -2px rgb(15 23 42 / 12%), 0 6px 16px -5px rgb(15 23 42 / 16%);
+  --modal-scrim: rgb(15 23 42 / 26%);
+  --radius-lg: 14px;
+  --radius-md: 10px;
+  --radius-sm: 7px;
+  --font-sans: "Inter", "PingFang SC", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Code", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --sidebar-width: 236px;
+  --gutter: 10px;
+  --titlebar-height: 32px;
+  --ease-out: cubic-bezier(.22, 1, .36, 1);
+}
+
+:root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg-canvas: #090d13;
+    --bg-shell: #11161f;
+    --bg-sidebar: #0e131b;
+    --bg-card: #161d28;
+    --bg-subtle: #1c2432;
+    --bg-hover: #212b3b;
+    --border: #242f40;
+    --border-strong: #334155;
+    --text-primary: #f1f5f9;
+    --text-secondary: #cbd5e1;
+    --text-muted: #94a3b8;
+    --brand: #3b82f6;
+    --brand-soft: rgba(59, 130, 246, 0.14);
+    --green: #10b981;
+    --green-soft: rgba(16, 185, 129, 0.14);
+    --amber: #f59e0b;
+    --amber-soft: rgba(245, 158, 11, 0.14);
+    --red: #ef4444;
+    --red-soft: rgba(239, 68, 68, 0.15);
+    --purple: #a78bfa;
+    --purple-soft: rgba(167, 139, 250, 0.15);
+    --shadow-shell: 0 24px 60px -12px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(255, 255, 255, 0.07);
+    --shadow-float: 0 14px 36px -4px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.1);
+    --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.25);
+    --shadow-raised: 0 2px 5px -2px rgb(0 0 0 / 40%), 0 6px 16px -5px rgb(0 0 0 / 48%);
+    --modal-scrim: rgb(3 7 13 / 52%);
+}
+
+:root {
+  --waiting: #a6bcd8;
+  --waiting-text: #506883;
+  --waiting-soft: #edf2f8;
+}
+:root[data-theme="dark"] {
+  --waiting-text: var(--waiting);
+  --waiting-soft: rgb(166 188 216 / 12%);
+}
+
+*{box-sizing:border-box}body{margin:0;background:var(--bg-canvas);color:var(--text-primary);font:14px/1.5 var(--font-sans)}
+main{max-width:1096px;margin:auto;padding:36px 28px}header,.brand,nav,.sample,.row,.badge,.panel,footer,label{display:flex;align-items:center}
+header,footer,.panel{justify-content:space-between;gap:14px;flex-wrap:wrap}
+.brand{gap:9px;font-size:19px;font-weight:700}.brand svg{width:44px;margin:-6px;--ink:#2563eb}
+.brand span{border-left:1px solid var(--border-strong);margin-left:6px;padding-left:15px;font-weight:500;font-size:16px}
+button{font:inherit;color:inherit;cursor:pointer;border:1px solid transparent;background:none;border-radius:7px}
+nav{border:1px solid var(--border);border-radius:10px;padding:3px;background:var(--bg-subtle)}
+nav button{padding:5px 17px;font-size:13px;color:var(--text-secondary)}
+nav [aria-pressed=true]{background:var(--bg-shell);box-shadow:var(--shadow-raised);color:var(--text-primary)}
+h1{font-size:26px;margin:30px 0 4px;letter-spacing:-.5px}p,footer{margin:0;color:var(--text-muted);font-size:13px}
+#cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:20px 0}
+.card,.panel{border:1px solid var(--border);background:var(--bg-card);border-radius:14px;box-shadow:var(--shadow-card)}
+.card{position:relative;display:flex;flex-direction:column;align-items:center;padding:14px 8px 20px}
+.card:hover{border-color:var(--border-strong);box-shadow:var(--shadow-raised)}
+.card[aria-pressed=true]{border-color:var(--brand);box-shadow:inset 0 0 0 1px var(--brand)}
+.card[aria-pressed=true]:after{content:'✓';position:absolute;right:12px;top:12px;background:var(--brand);color:white;width:18px;line-height:18px;border-radius:50%;font-size:12px}
+svg{display:block}.card svg{width:106px}.card b{font-size:16px;font-weight:600}
+.card small{color:var(--text-secondary);margin-top:3px;font-size:12px}
+code{display:flex;align-items:center;gap:7px;font:12px var(--font-mono);margin-top:15px;color:var(--text-muted)}
+code:before{content:'';width:10px;height:10px;background:var(--ink);border-radius:50%}
+[data-theme=dark] .app path:first-child{stroke:#ebebeb}
+.panel{padding:20px 24px}.sample{gap:16px;flex-wrap:wrap}.row{gap:6px}.row svg{width:26px}
+.caption{font-size:12px;color:var(--text-muted)}.badge{padding:3px 10px;border-radius:20px;font-size:12px;font-weight:600;color:var(--tone);background:var(--soft)}
+.tray{display:flex;align-items:center;gap:20px;background:#eef2f7;border-radius:8px;padding:10px 18px}
+.tray svg{width:var(--size)}.tray span{font:11px var(--font-mono);color:#52647c}
+@keyframes sync{0%,100%{stroke:#2563eb}50%{stroke:#8cbeff}}
+.moving .tray path:last-child{animation:sync 2s cubic-bezier(.333333,0,.666667,1) infinite}
+footer{margin:14px 2px}label{gap:5px;cursor:pointer}input{accent-color:var(--brand)}
+@media(max-width:850px){#cards{grid-template-columns:repeat(2,minmax(0,1fr))}main{padding:22px 16px}.panel{padding:16px}}
+@media(max-width:520px){#cards{gap:8px}.card svg{width:84px}.card b{font-size:14px}.card small{font-size:11px}.sample{gap:9px}.tray{gap:12px}.panel{padding:12px}.brand{font-size:16px}.brand span{font-size:14px}h1{font-size:22px}nav button{padding:4px 10px}}
+#enabled{appearance:none;display:block;width:32px;height:18px;border:1px solid var(--border-strong);background:var(--bg-subtle);border-radius:12px;padding:2px;cursor:pointer}
+#enabled:after{content:'';display:block;width:12px;height:12px;border-radius:50%;background:var(--text-muted)}
+#enabled:checked{background:var(--brand);border-color:var(--brand)}
+#enabled:checked:after{transform:translateX(14px);background:white}
+</style>
+<main>
+<header><div class="brand"><svg class="app" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" aria-hidden="true"
+     fill="none" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"
+     role="img" aria-label="SyncCat">
+  <path stroke="#1E293B"
+        d="M24 21 L15.6 14.5 Q13 12.5 13.2 15.8 L14 26
+           C14.2 28.5 12.2 31 12.2 35.5 C12.2 44.5 20.8 50.7 30.2 50.7 H35.5"/>
+  <path stroke="var(--ink)"
+        d="M30.8 21 H39 Q40 21 40.8 20.4 L48.4 14.5 Q51 12.5 50.8 15.8 L50 26
+           C49.8 28.5 51.8 31 51.8 35.5 C51.8 40.7 48.7 45 43.3 48"/>
+</svg> SyncCat <span>状态预览</span></div>
+<nav aria-label="外观"><button aria-pressed="true" data-mode="light">浅色</button><button aria-pressed="false" data-mode="dark">深色</button></nav></header>
+<h1>看右侧线条，辨别同步状态</h1>
+<p>点击任一状态，在下方对照窗口标题栏和 Windows 托盘中的图标。 <a style="color:var(--brand)" href="托盘动效对比.html">对比六种传输动效 →</a></p>
+<section id="cards" aria-label="状态对照"></section>
+<section class="panel" aria-live="polite">
+<div class="sample"><span class="caption">标题栏 · 26 px</span><div class="row"><svg class="app" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" aria-hidden="true"
+     fill="none" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"
+     role="img" aria-label="SyncCat">
+  <path stroke="#1E293B"
+        d="M24 21 L15.6 14.5 Q13 12.5 13.2 15.8 L14 26
+           C14.2 28.5 12.2 31 12.2 35.5 C12.2 44.5 20.8 50.7 30.2 50.7 H35.5"/>
+  <path stroke="var(--ink)"
+        d="M30.8 21 H39 Q40 21 40.8 20.4 L48.4 14.5 Q51 12.5 50.8 15.8 L50 26
+           C49.8 28.5 51.8 31 51.8 35.5 C51.8 40.7 48.7 45 43.3 48"/>
+</svg><strong>SyncCat</strong></div><span class="badge"></span></div>
+<div class="sample"><span class="caption">系统托盘</span><div class="tray"></div></div>
+</section>
+<footer><span id="detail"></span><label><input id="enabled" type="checkbox" role="switch" checked>托盘图标显示状态</label></footer>
+</main>
+<template id="mark"><svg class="app" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" aria-hidden="true"
+     fill="none" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"
+     role="img" aria-label="SyncCat">
+  <path stroke="#1E293B"
+        d="M24 21 L15.6 14.5 Q13 12.5 13.2 15.8 L14 26
+           C14.2 28.5 12.2 31 12.2 35.5 C12.2 44.5 20.8 50.7 30.2 50.7 H35.5"/>
+  <path stroke="var(--ink)"
+        d="M30.8 21 H39 Q40 21 40.8 20.4 L48.4 14.5 Q51 12.5 50.8 15.8 L50 26
+           C49.8 28.5 51.8 31 51.8 35.5 C51.8 40.7 48.7 45 43.3 48"/>
+</svg></template><template id="compact"><svg xmlns="http://www.w3.org/2000/svg" viewBox="9.375 9.375 45.25 45.25" aria-hidden="true"
+     fill="none" stroke-width="5.3" stroke-linecap="round" stroke-linejoin="round"
+     role="img" aria-label="SyncCat">
+  <path stroke="#1E293B"
+        d="M22.8 20.07 L15.6 14.5 Q13 12.5 13.2 15.8 L14 26
+           C14.2 28.5 12.2 31 12.2 35.5 C12.2 44.5 20.8 50.7 30.2 50.7 H35"/>
+  <path stroke="var(--ink)"
+        d="M30.8 21 H39 Q40 21 40.8 20.4 L48.4 14.5 Q51 12.5 50.8 15.8 L50 26
+           C49.8 28.5 51.8 31 51.8 35.5 C51.8 40.7 48.7 45 43.3 48"/>
+</svg></template>
+<script>
+const states=[
+ ['正常运行','同步引擎就绪','#2563EB','正常','green','本机已联网，当前没有传输任务。'],
+ ['双向同步','托盘右笔渐亮渐暗','#2563EB','同步中','brand','托盘右笔用 1 秒渐亮至浅蓝，再用 1 秒回到原色。'],
+ ['对端全部离线','浅灰蓝 · 等待连接','#A6BCD8','等待连接','waiting','本机网络可用，所有未暂停的对端均未连接。'],
+ ['状态未知','灰色 · 暂无可靠数据','#94A3B8','状态未知','neutral','网络状态无法确认，或上一次读取的数据已经过期。'],
+ ['本机断网','红色 · 网络已断开','#DC2626','网络已断开','red','本机已断网，即使同步引擎仍在运行也会显示红色。'],
+ ['引擎异常','红色 · 引擎不可用','#DC2626','引擎不可用','red','同步引擎不可用，暂时无法传输文件。'],
+ ['外网异常','暖橙色 · 外网受限','#F27818','外网异常','amber','互联网访问受限，局域网内的设备仍可同步。'],
+ ['传输内容异常','暖橙色 · 空间报错','#F27818','1 异常','amber','示例中有一个同步空间报告文件读取错误。']
+];
+const $=s=>document.querySelector(s),panel=$('.panel'),toggle=$('input');
+let selected=1;
+for(const [index,[name,note,color]] of states.entries()){
+ const button=document.createElement('button');button.className='card';button.style.setProperty('--ink',color);
+ button.innerHTML=$('#mark').innerHTML+'<b>'+name+'</b><small>'+note+'</small><code>'+color+'</code>';
+ button.onclick=()=>select(index);$('#cards').append(button);
+}
+for(const n of [16,20,24,32]){
+ const svg=$('#compact').content.firstElementChild.cloneNode(true);svg.style.setProperty('--size',n+'px');
+ const size=document.createElement('span');size.textContent=n;$('.tray').append(svg,size);
+}
+function select(i){
+ selected=i;const [name,,ink,badge,tone,description]=states[i];
+ document.querySelectorAll('.card').forEach((b,j)=>b.setAttribute('aria-pressed',i===j));
+ panel.style.setProperty('--ink',ink);
+ panel.style.setProperty('--tone',tone==='neutral'?'var(--text-secondary)':tone==='waiting'?'var(--waiting-text)':'var(--'+tone+')');
+ panel.style.setProperty('--soft',tone==='neutral'?'var(--bg-subtle)':'var(--'+tone+'-soft)');
+ $('.badge').textContent=badge;$('#detail').textContent=description;
+ $('.tray').style.setProperty('--ink',toggle.checked?ink:'#2563EB');
+ panel.classList.toggle('moving',i===1&&toggle.checked&&!matchMedia('(prefers-reduced-motion: reduce)').matches);
+ $('.tray').title=toggle.checked?name:'SyncCat';
+ if(!toggle.checked)$('#detail').textContent='托盘图标固定为蓝色，窗口内仍显示当前状态。';
+}
+for(const b of document.querySelectorAll('nav button'))b.onclick=()=>{
+ document.documentElement.dataset.theme=b.dataset.mode;
+ for(const el of document.querySelectorAll('nav button'))el.setAttribute('aria-pressed',el===b);
+};
+toggle.onchange=()=>select(selected);select(selected);
+</script></html>

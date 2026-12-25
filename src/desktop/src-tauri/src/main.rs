@@ -629,6 +629,8 @@ fn main() {
             tray::tray_state,
             tray::tray_action,
             tray::take_tray_destination,
+            tray::indicator::tray_status_enabled,
+            tray::indicator::set_tray_status_enabled,
             autostart_status,
             set_autostart,
             uninstall_directories,
@@ -648,6 +650,7 @@ fn main() {
             };
             app.manage(update::Updater::new(&bin_dir, &data_dir));
             app.manage(ExportPicker::default());
+            app.manage(tray::indicator::Preference::load(&data_dir));
             app.manage(Backend::new(bin_dir, data_dir));
             if let Some(urls) = app.deep_link().get_current()? {
                 open_invite_links(app.handle(), urls);

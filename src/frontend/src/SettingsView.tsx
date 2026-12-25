@@ -31,36 +31,38 @@ function retentionText(limit?: RetentionLimit) {
   return `${limit.days} 天${limit.bytes > 0 ? ` · ${limit.bytes / (1024 * 1024)} MiB` : ''}`;
 }
 
-function AutostartSetting() {
+function DesktopSwitch({ name, description, read, write }: {
+  name: string; description: string; read: string; write: string;
+}) {
   const [enabled, setEnabled] = useState<boolean | null>();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
 
   useEffect(() => {
     let current = true;
-    void invoke<boolean | null>('autostart_status').then(value => {
+    void invoke<boolean | null>(read).then(value => {
       if (current) setEnabled(value);
     }, () => {
-      if (current) setError('无法读取自启动设置');
+      if (current) setError('无法读取该设置');
     });
     return () => { current = false; };
-  }, []);
+  }, [read]);
 
   async function toggle(value: boolean) {
     setPending(true);
     setError('');
     try {
-      setEnabled(await invoke<boolean | null>('set_autostart', { enabled: value }));
+      setEnabled(await invoke<boolean | null>(write, { enabled: value }));
     } catch {
-      setError('无法修改自启动设置，请重试');
+      setError('无法保存该设置，请重试');
     } finally {
       setPending(false);
     }
   }
 
   if (enabled === null) return null;
-  return <Setting name="登录后静默自启" description={error || '登录 Windows 后从托盘启动。'}>
-    <input type="checkbox" role="switch" className="setting-switch" aria-label="登录后静默自启"
+  return <Setting name={name} description={error || description}>
+    <input type="checkbox" role="switch" className="setting-switch" aria-label={name}
       checked={enabled ?? false} disabled={enabled === undefined || pending}
       onChange={event => void toggle(event.currentTarget.checked)} />
   </Setting>;
@@ -134,7 +136,10 @@ export function SettingsView({ ws, theme, setTheme, openDiagnostics, showGuide, 
           </select></Setting>
         </Card>
         {desktop && <Card title="启动与托盘">
-          <AutostartSetting />
+          <DesktopSwitch name="登录后静默自启" description="登录 Windows 后从托盘启动。"
+            read="autostart_status" write="set_autostart" />
+          <DesktopSwitch name="托盘图标显示状态" description="上传流光向上，下载向下，双向时呼吸。关闭后固定为蓝色。"
+            read="tray_status_enabled" write="set_tray_status_enabled" />
           <Setting name="关窗后继续同步" description="关闭窗口后后台继续同步，从托盘打开时重建窗口。" />
           <Setting name="首次使用"><button className="btn" type="button" onClick={showGuide}>打开引导</button></Setting>
         </Card>}

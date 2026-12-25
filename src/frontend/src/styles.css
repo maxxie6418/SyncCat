@@ -97,7 +97,9 @@ h2 { font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
 .tone-neutral { --tone: var(--text-secondary); --soft: var(--bg-subtle); }
 .tone-good { --tone: var(--green); --soft: var(--green-soft); }
 .tone-active { --tone: var(--brand); --soft: var(--brand-soft); }
-.tone-warning { --tone: var(--amber); --soft: var(--amber-soft); }
+.tone-waiting { --tone: var(--waiting-text); --soft: var(--waiting-soft); }
+.indicator.tone-waiting { --tone: var(--waiting); }
+.tone-issue, .tone-warning { --tone: var(--amber); --soft: var(--amber-soft); }
 .tone-error { --tone: var(--red); --soft: var(--red-soft); }
 .badge { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; color: var(--tone); background: var(--soft); font-size: 11px; font-weight: 600; white-space: nowrap; }
 .badge i { display: none; }

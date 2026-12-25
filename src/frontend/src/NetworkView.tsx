@@ -170,7 +170,7 @@ export function NetworkView({ ws, samples, openExit, exitRecords, initialTopolog
     id: item.id,
     cells: [<button className="text-btn" type="button" title="查看此设备的链路明细"
         onClick={() => { setSelected(item.id); setRecord('links'); }}>{peerName(item)}</button>,
-      <Badge status={sync} />, paths, route, activity,
+      <Badge status={sync} />, item.path === 'relay' && item.address ? <span title={item.address}>{paths} · {item.address}</span> : paths, route, activity,
       <span className="mono">{speed ? `↓ ${formatBytes(speed.incoming)}/s · ↑ ${formatBytes(speed.outgoing)}/s` : '未知'}</span>,
       presence?.label ?? (item.tailnetBound === false ? '未绑定' : '未知'), displayTime(pathAt) || '未知', displayTime(trafficAt) || '未知',
       '未知', item.id === peerId ? (tailnetAddress.value ?? '未知') : '未知',

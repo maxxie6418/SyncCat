@@ -7,8 +7,8 @@ import { Badge } from './ui';
 
 export type NodeAnchor = { id: string; button: HTMLButtonElement; pinned: boolean };
 
-export function TopologyDetails({ anchor, id, snapshot, samples, peer, current, close, copy }: {
-  anchor: NodeAnchor; id: string; snapshot: Snapshot; samples: TrafficSample[];
+export function TopologyDetails({ health, anchor, id, snapshot, samples, peer, current, close, copy }: {
+  health: Status; anchor: NodeAnchor; id: string; snapshot: Snapshot; samples: TrafficSample[];
   peer?: { device: Device; evidence: ReturnType<typeof deviceEvidence> };
   current: boolean; close: () => void; copy?: () => void;
 }) {
@@ -17,7 +17,7 @@ export function TopologyDetails({ anchor, id, snapshot, samples, peer, current, 
   const device = peer?.device;
   const name = device ? device.name || device.id.split('-')[0] : snapshot.deviceName || '本机节点';
   const status: Status = !current ? { tone: 'neutral', label: '状态未知' }
-    : peer ? peer.evidence.sync : { tone: 'good', label: '在线' };
+    : peer ? peer.evidence.sync : health.tone === 'good' ? { tone: 'good', label: '在线' } : health;
   const traffic = current && freshTraffic(snapshot) ? snapshot.traffic : undefined;
   const totals = traffic && (peer ? peer.evidence.totals : { incoming: traffic.inBytesTotal, outgoing: traffic.outBytesTotal });
   const rates = totals ? trafficRates(snapshot, samples, device?.id) : [];

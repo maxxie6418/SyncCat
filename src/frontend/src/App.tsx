@@ -215,7 +215,7 @@ export function App({ web = false, toolbar, sessionAction, initialInvite }: { we
     {searching ? <GlobalSearch ws={data} close={() => setSearching(false)} openPage={navigate} openSpace={showSpaces}
       openDevice={deviceDetails => showDevices({ deviceDetails })}
       openActivity={(activitySpace, activityPath) => { setDestination({ activitySpace, activityPath }); setPage('activity'); }} /> : null}
-    <WindowChrome desktop={desktopConnected} web={web} appVersion={snapshot?.appVersion} engineVersion={snapshot?.expectedEngineVersion} reportError={data.reportError} toolbar={toolbar} />
+    <WindowChrome health={data.health} desktop={desktopConnected} web={web} appVersion={snapshot?.appVersion} engineVersion={snapshot?.expectedEngineVersion} reportError={data.reportError} toolbar={toolbar} />
     <div className="app-body">
       <Sidebar conflicts={conflictNotices.value} ws={data} page={page} navigate={navigate} />
       <FileDrafts web={web} snapshot={snapshot} reportError={data.reportError}>

@@ -350,7 +350,7 @@ func TestNativePeerLifecycle(t *testing.T) {
 			t.Log("peer reported blocks", item.RemoteBlocks)
 		}
 	}
-	if send, receive := sendingIcon.sample(ctx, a.engineAPI, a.CaptureObservation()), receivingIcon.sample(ctx, b.engineAPI, b.CaptureObservation()); send != "active" || receive != "active" {
+	if send, receive := sendingIcon.sample(ctx, a.engineAPI, a.CaptureObservation()), receivingIcon.sample(ctx, b.engineAPI, b.CaptureObservation()); send != "upload" || receive != "download" {
 		t.Fatalf("tray indicators during file transfer: sender %s, receiver %s", send, receive)
 	}
 	hidden, err := b.ActivityQueue(ctx, func(_ context.Context, space Space) (bool, error) { return space.ID != shared, nil })

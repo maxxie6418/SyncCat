@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { deviceEvidence, linkCounters, scopedTransfers } from '../src/model.ts';
+import { nodeStatus, deviceEvidence, linkCounters, scopedTransfers } from '../src/model.ts';
 
 const at = Date.parse('2026-12-12T04:00:00Z');
 const time = offset => new Date(at + offset).toISOString();
@@ -77,4 +77,26 @@ test('a selected peer only includes attributable queue items, never local applic
   const applied = [{ path: 'applied' }];
   assert.deepEqual(scopedTransfers(queued, applied, 'A'), { items: [queued[0]], recent: [], localCount: 2 });
   assert.deepEqual(scopedTransfers(queued, applied), { items: queued, recent: applied, localCount: 2 });
+});
+
+test('node health separates local connectivity, engine readiness and peers', () => {
+  const ready = { ...snapshot, spaces: [], networkState: 'online', devices: [device] };
+  for (const [patch, label, accent] of [
+    [{}, '正常', 'blue'],
+    [{ networkState: 'offline', transferPaused: true }, '网络已断开', 'red'],
+    [{ networkState: 'limited' }, '外网异常', 'orange'],
+    [{ networkState: undefined }, '状态未知', 'gray'],
+    [{ devices: [{ connected: false }] }, '等待连接', 'waiting'],
+    [{ devices: [{ paused: true, connected: false }] }, '正常', 'blue'],
+    [{ devices: [{}] }, '状态未知', 'gray'],
+    [{ spaces: [{ issue: '读取失败' }], devices: [{ connected: false }] }, '1 异常', 'orange'],
+    [{ devices: [] }, '正常', 'blue'],
+    [{ engineState: 'unavailable' }, '引擎不可用', 'red'],
+  ]) {
+    const status = nodeStatus({ ...ready, ...patch }, '', true);
+    assert.equal(status.label, label);
+    assert.equal(status.accent, accent);
+  }
+  assert.equal(nodeStatus(ready, '', true, false).label, '状态未知');
+  assert.equal(nodeStatus(ready, 'timeout', true).label, '后台不可用');
 });

@@ -8,9 +8,10 @@ type Link struct {
 }
 
 type Reading struct {
-	Engine time.Time
-	Links  []Link
-	Totals map[string]Counters
+	Waiting bool // At least one unpaused peer, none connected.
+	Engine  time.Time
+	Links   []Link
+	Totals  map[string]Counters
 }
 
 type Counters struct{ In, Out int64 }

@@ -11,8 +11,7 @@ button:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
 .tray-brand, .tray-dismiss, .tray-directory { display: grid; place-items: center; padding: 0; border: 0; border-radius: var(--radius-sm); background: transparent; }
 .tray-brand:hover, .tray-dismiss:hover, .tray-directory:hover { background: var(--bg-hover); }
 .tray-brand { width: 32px; height: 32px; flex: none; }
-.tray-brand img { width: 28px; height: 28px; }
-:root[data-theme='dark'] .tray-brand img { filter: brightness(0) invert(.92); }
+.tray-brand .app-logo { width: 28px; height: 28px; }
 .tray-dismiss { width: 22px; height: 22px; color: var(--text-secondary); font-size: 19px; }
 .tray-heading { flex: 1; min-width: 0; }
 .tray-heading strong { display: block; font-size: 14px; }
@@ -22,7 +21,9 @@ button:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
 .badge i { width: 5px; height: 5px; background: currentColor; border-radius: 100%; }
 .badge.tone-good { background: var(--green-soft); color: var(--green); }
 .badge.tone-active { background: var(--brand-soft); color: var(--brand); }
-.badge.tone-warning { background: var(--amber-soft); color: var(--amber); }
+.badge.tone-waiting { color: var(--waiting-text); background: var(--waiting-soft); }
+.badge.tone-waiting i { background: var(--waiting); }
+.badge.tone-issue, .badge.tone-warning { background: var(--amber-soft); color: var(--amber); }
 .badge.tone-error { background: var(--red-soft); color: var(--red); }
 .tray-queue-tabs { display: flex; gap: 4px; padding: 6px 10px 4px; border-bottom: 1px solid var(--border); }
 .tray-queue-tabs button { padding: 4px 8px; border: 1px solid transparent; border-radius: var(--radius-sm); background: transparent; min-height: 26px; color: var(--text-secondary); }

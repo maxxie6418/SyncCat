@@ -31,6 +31,12 @@ func WatchTray(ctx context.Context, m *Manager, local func(context.Context, func
 		poll, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
 		state := monitor.sample(poll, api, source)
 		cancel()
+		if state != "error" {
+			_, network := localNetwork(nil)
+			if network != "online" && !(network == "unknown" && state == "issue") {
+				state = network
+			}
+		}
 		select {
 		case updates <- state:
 		case <-ctx.Done():
@@ -53,11 +59,14 @@ func (t *trayMonitor) sample(ctx context.Context, api engineAPI, source observe.
 	reading, err := source.Read(ctx)
 	if err != nil {
 		t.failures++
-		if t.failures >= 3 || t.issue {
+		if t.failures >= 3 {
 			t.previous = observe.Reading{}
 			return "error"
 		}
-		return "idle"
+		if t.issue {
+			return "issue"
+		}
+		return "unknown"
 	}
 	if reading.Engine != t.previous.Engine || time.Since(t.checked) >= 8*time.Second {
 		var folders []Space
@@ -92,7 +101,10 @@ func (t *trayMonitor) update(current observe.Reading) string {
 	t.previous = current
 	t.failures = 0
 	if t.issue {
-		return "error"
+		return "issue"
+	}
+	if current.Waiting {
+		return "waiting"
 	}
 	if t.paused || before.Engine != current.Engine {
 		return "idle"
@@ -103,15 +115,30 @@ func (t *trayMonitor) update(current observe.Reading) string {
 	for _, link := range before.Links {
 		connected[link.Device] = true
 	}
+	var upload, download bool
 	for _, link := range current.Links {
 		if !connected[link.Device] {
 			continue
 		}
 		old, ok := before.Totals[link.Device]
 		now := current.Totals[link.Device]
-		if ok && (now.In-old.In >= 1024 || now.Out-old.Out >= 1024) {
-			return "active"
+		if !ok || now.In < old.In || now.Out < old.Out {
+			continue
 		}
+		// A one-way transfer also carries block requests in reverse. Suppress
+		// small reverse traffic per peer, never across unrelated devices.
+		in, out := now.In-old.In, now.Out-old.Out
+		upload = upload || (out >= 1024 && out >= in/100)
+		download = download || (in >= 1024 && in >= out/100)
 	}
-	return "idle"
+	switch {
+	case upload && download:
+		return "active"
+	case upload:
+		return "upload"
+	case download:
+		return "download"
+	default:
+		return "idle"
+	}
 }

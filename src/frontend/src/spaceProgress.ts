@@ -62,7 +62,7 @@ export function filePeerStatus(space: Space, target: string, device: Device | un
   const peer = space.peers?.find(item => item.deviceId === target);
   if (!peer) return unknown('目标已移出分享列表');
   if (!observedAt) return unknown('等待最新观测');
-  if (space.issue || space.state === 'error') return { label: '空间异常', tone: 'error' };
+  if (space.issue || space.state === 'error') return { label: '空间异常', tone: 'issue' };
   if (space.paused) return waiting('本机空间已暂停');
   if (space.type === 'receiveonly') return unknown('只接收，不发送本机修改');
   if (device?.id !== target) return unknown('设备状态未知');
@@ -87,7 +87,7 @@ export function syncCheck(space: Space, target: string, devices: Device[] | null
   const unknown = (reason: string): Status & { reason: string } => ({ label: '证据不足', tone: 'neutral', reason });
   const waiting = (reason: string): Status & { reason: string } => ({ label: '仍在等待', tone: 'warning', reason });
   if (!peer) return unknown('目标设备已不在此空间的分享列表中。');
-  if (space.issue || space.state === 'error') return { label: '空间异常', tone: 'error', reason: space.issue || '请检查空间目录和引擎状态。' };
+  if (space.issue || space.state === 'error') return { label: '空间异常', tone: 'issue', reason: space.issue || '请检查空间目录和引擎状态。' };
   if (space.paused) return waiting('本机空间已暂停，请恢复后再检测。');
   if (device?.paused) return waiting('已暂停与目标设备同步，请在设备管理中恢复。');
   if (device?.connected !== true) return unknown(device?.connected === false

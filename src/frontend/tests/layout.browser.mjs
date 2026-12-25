@@ -11,6 +11,7 @@ const spaces = ['设计资料', '工作文档', '照片', '笔记'].map((label, 
 const stamp = new Date().toISOString();
 spaces[0].peers = [{ deviceId: 'peer', state: 'valid', observedAt: stamp, completion: 64.2, needItems: 408, needDeletes: 0 }];
 const snapshot = {
+  networkState: 'online',
   localInterfaces: [
     { name: 'eth0', addresses: ['192.168.0.2', '192.168.0.3', '2001:db8::1', '2001:db8::2'] },
     { name: 'eth1', addresses: Array.from({ length: 12 }, (_, i) => 'fd00::' + (i + 1)) },
@@ -73,6 +74,38 @@ try {
   }
   await page.goto(origin + '/web.html');
   await page.locator('.overview-table tbody tr').first().waitFor();
+  const logo = page.locator('.app-logo');
+  for (const [state, label, stroke] of [
+    ['online', '正常', 'rgb(37, 99, 235)'],
+    ['offline', '网络已断开', 'rgb(220, 38, 38)'],
+    ['engine', '引擎不可用', 'rgb(220, 38, 38)'],
+    ['issue', '1 异常', 'rgb(242, 120, 24)'],
+    ['waiting', '等待连接', 'rgb(166, 188, 216)'],
+    ['limited', '外网异常', 'rgb(242, 120, 24)'],
+    ['unknown', '状态未知', 'rgb(148, 163, 184)'],
+    ['online', '正常', 'rgb(37, 99, 235)'],
+  ]) {
+    snapshot.networkState = ['engine', 'issue', 'waiting'].includes(state) ? 'online' : state;
+    snapshot.engineState = state === 'engine' ? 'unavailable' : 'ready';
+    snapshot.devices[0].connected = state !== 'waiting';
+    spaces[0].issue = state === 'issue' ? '读取失败' : undefined;
+    if (state !== 'online') await button('刷新').first().click();
+    await page.locator('.metric .badge').filter({ hasText: label }).first().waitFor({ timeout: 10000 });
+    assert.equal(await logo.getAttribute('title'), label);
+    assert.equal(await logo.locator('path').last().evaluate(el => getComputedStyle(el).stroke), stroke);
+    assert.ok((await page.locator('.nav-item[aria-current]').innerText()).includes(label));
+    if (state === 'offline') assert.ok((await page.locator('.metric').allInnerTexts()).some(text => text.includes('0 / 2')));
+    if (state === 'offline' || state === 'waiting') {
+      const theme = await page.evaluate(() => document.documentElement.dataset.theme);
+      await page.evaluate(() => { document.documentElement.dataset.theme = 'dark'; });
+      assert.deepEqual(await logo.locator('path').evaluateAll(paths => paths.map(el => getComputedStyle(el).stroke)),
+        ['rgb(235, 235, 235)', stroke]);
+      await page.evaluate(value => {
+        if (value) document.documentElement.dataset.theme = value;
+        else delete document.documentElement.dataset.theme;
+      }, theme);
+    }
+  }
   const sending = page.locator('.task-row').filter({ hasText: '对端待同步' });
   await sending.waitFor();
   assert.match(await sending.innerText(), /对端 · 64.2% · 408 项待同步/);

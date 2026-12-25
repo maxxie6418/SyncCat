@@ -18,11 +18,12 @@ type dataListener struct {
 	LANAddresses []string
 }
 
-func localInterfaces() []networkInterface {
+func localInterfaces() ([]networkInterface, bool) {
 	devices, err := net.Interfaces()
 	if err != nil {
-		return nil
+		return nil, false
 	}
+	complete := true
 	var result []networkInterface
 	for _, device := range devices {
 		if device.Flags&net.FlagUp == 0 || device.Flags&net.FlagLoopback != 0 {
@@ -30,6 +31,7 @@ func localInterfaces() []networkInterface {
 		}
 		addresses, err := device.Addrs()
 		if err != nil {
+			complete = false
 			continue
 		}
 		entry := networkInterface{Name: device.Name}
@@ -44,7 +46,7 @@ func localInterfaces() []networkInterface {
 			result = append(result, entry)
 		}
 	}
-	return result
+	return result, complete
 }
 
 func listeningDataPorts(listeners map[string]dataListener) []string {

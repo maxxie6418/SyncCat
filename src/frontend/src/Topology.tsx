@@ -94,7 +94,7 @@ export function Topology({ ws, samples, title, selected, onSelect, openNetwork, 
           </svg> : null}
           <div className="topo-local">
             <button type="button" className="topo-node is-local" {...interactions(localId)}>
-              <strong><i className="indicator tone-good" /><span>{snapshot.deviceName || '本机节点'}</span></strong>
+              <strong><i className={`indicator tone-${ws.health.tone}`} /><span>{snapshot.deviceName || '本机节点'}</span></strong>
               <span className="mono">{localId.split('-')[0]} · 本机</span>
             </button>
           </div>
@@ -119,7 +119,7 @@ export function Topology({ ws, samples, title, selected, onSelect, openNetwork, 
       <span className="tone-good"><i />原生 TCP/QUIC</span><span className="tone-active"><i />Tailnet</span>
       <span className="tone-warning"><i />Syncthing 中继</span><span className="tone-neutral"><i />多路径 / 未连接 / 未知</span>
     </div>
-    {visible && <TopologyDetails anchor={anchor} id={tipId} snapshot={snapshot} samples={samples} peer={peer}
+    {visible && <TopologyDetails health={ws.health} anchor={anchor} id={tipId} snapshot={snapshot} samples={samples} peer={peer}
       current={Boolean(ws.currentObservation && ws.connected && !ws.readError)} close={close}
       copy={!peer && preview ? ws.copyDeviceId : undefined} />}
     {children}

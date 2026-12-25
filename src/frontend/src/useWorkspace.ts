@@ -1,5 +1,6 @@
 import { preference } from './nativePreferences';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { nodeStatus } from './model';
 import type { Snapshot, Space, SpaceStorage, SyncMode } from './model';
 import { desktop, desktopConnected } from './runtime';
 import type { PeerRequest } from './runtime';
@@ -199,6 +200,7 @@ export function useWorkspace(web = false) {
   }
 
   return {
+    health: nodeStatus(snapshot, readError, connected, currentObservation),
     snapshot, currentObservation, readError, problem, notices: notices.slice(-capacity), pending, refresh, desktopConnected, connected, web, commands, copyValue,
     copyDeviceId: () => copyValue(snapshot?.deviceId ?? '', '本机 Device ID'), reportError,
     add: (directory?: string, storage?: SpaceStorage, label?: string) => run(web ? '正在新建空间' : '选择本地目录',

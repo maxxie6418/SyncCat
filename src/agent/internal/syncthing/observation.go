@@ -37,15 +37,21 @@ func (m *Manager) CaptureObservation() observe.Source {
 			return observe.Reading{}, err
 		}
 		reading := observe.Reading{Engine: started, Totals: make(map[string]observe.Counters, len(current.Connections))}
+		hasPeer, connected := false, false
 		for peer, connection := range current.Connections {
 			if peer == device {
 				continue
+			}
+			if !connection.Paused {
+				hasPeer = true
+				connected = connected || connection.Connected
 			}
 			reading.Totals[peer] = observe.Counters{In: connection.InBytes, Out: connection.OutBytes}
 			if connection.Connected {
 				reading.Links = append(reading.Links, observationLinks(peer, connection, bridge)...)
 			}
 		}
+		reading.Waiting = hasPeer && !connected
 		return reading, nil
 	}}
 }

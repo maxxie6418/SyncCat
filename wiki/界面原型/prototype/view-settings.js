@@ -59,6 +59,7 @@
     if (!desktop) return appearance;
     return appearance + settingsCard('启动与托盘',
       switchRow('登录后静默自启', 'autostart', '登录系统后从托盘启动。', preferences.autostart) +
+      switchRow('托盘图标显示状态', 'trayStatus', '上传流光向上，下载向下，双向时呼吸。关闭后固定为蓝色。', preferences.trayStatus) +
       `<div class="setting-row">${settingInfo('关窗后继续同步', '释放 WebView，后台继续运行。从托盘打开时重建窗口。')}</div>`);
   }
 
@@ -109,7 +110,7 @@
     relay: { title: '同步中继', public: '官方公共中继', mixed: '公共与私有混用', private: '仅私有中继（本机监听）', off: '禁用中继' }
   };
   const defaults = () => ({
-    concurrency: 0, remoteProgress: true, watchNotices: false, watchSystem: false,
+    concurrency: 0, remoteProgress: true, watchNotices: false, watchSystem: false, trayStatus: true,
     discovery: { mode: 'public', servers: [] }, relay: { mode: 'public', servers: [] },
     checked: '14:26:18'
   });
@@ -416,7 +417,7 @@
         return;
       }
       preferences[platform][key] = field.type === 'checkbox' ? field.checked : field.value;
-      if (['remoteProgress', 'watchNotices', 'watchSystem'].includes(key)) {
+      if (['remoteProgress', 'watchNotices', 'watchSystem', 'trayStatus'].includes(key)) {
         global.dispatchEvent(new CustomEvent('sync-cat-preview-preference', { detail: { platform, key, enabled: field.checked } }));
       }
       if (key === 'route') {

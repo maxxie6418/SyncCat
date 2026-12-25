@@ -204,7 +204,7 @@ function Details({ space, ws, change, openBrowser, openActivity, showConflict, o
           disabled={disabled} onClick={() => space.paused ? void ws.togglePause(space) : change({ kind: 'pause', space })}><Icon name={space.paused ? 'play' : 'pause'} /></button>
       </div>
     </header>
-    {(space.issue || status.tone === 'error' || space.state === 'unknown' && !space.paused) && <p className="sp-inline-issue" role="status">{space.issue || (status.tone === 'error' ? '引擎报告空间异常，未返回详细原因。' : '尚未取得此空间的引擎状态。')}</p>}
+    {(space.issue || status.tone === 'issue' || space.state === 'unknown' && !space.paused) && <p className="sp-inline-issue" role="status">{space.issue || (status.tone === 'issue' ? '引擎报告空间异常，未返回详细原因。' : '尚未取得此空间的引擎状态。')}</p>}
     {space.scan && <small role="status">{scanProgress(space)}</small>}
     {space.watchFailed && <div className="sp-inline-issue">监听异常。{space.rescanIntervalS ? '定期扫描已启用。' : '请检查扫描设置。'}
       <button className="text-btn" disabled={disabled || space.paused} onClick={() => void ws.scan(space.id)}>手动扫描</button></div>}

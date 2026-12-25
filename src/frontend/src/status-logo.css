@@ -1,0 +1,7 @@
+.app-logo { display: block; color: #1e293b; --logo-accent: #2563eb; }
+.app-logo svg { display: block; width: 100%; height: 100%; pointer-events: none; }
+:root[data-theme="dark"] .app-logo { color: #ebebeb; }
+.app-logo[data-accent="orange"] { --logo-accent: #f27818; }
+.app-logo[data-accent="gray"] { --logo-accent: #94a3b8; }
+.app-logo[data-accent="red"] { --logo-accent: #dc2626; }
+.app-logo[data-accent="waiting"] { --logo-accent: var(--waiting); }

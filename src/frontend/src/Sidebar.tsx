@@ -2,7 +2,7 @@ import { Fragment, useEffect, useRef, useState } from 'react';
 import type { Conflicts } from './useConflicts';
 import { navigation } from './layout';
 import type { Page } from './layout';
-import { engineStatus, spaceStatus } from './model';
+import { spaceStatus } from './model';
 import { Badge, Icon } from './ui';
 import type { Workspace } from './useWorkspace';
 
@@ -16,7 +16,7 @@ function syncLabel(snapshot: Snapshot) {
   if (transferPaused) return '已暂停';
   if (!spaces.length) return '暂无空间';
   const states = spaces.map(spaceStatus);
-  if (states.some(state => state.tone === 'error')) return '空间异常';
+  if (states.some(state => state.tone === 'issue')) return '空间异常';
   if (spaces.every(space => space.paused)) return '已暂停';
   if (spaces.some(space => space.paused)) return '部分暂停';
   if (spaces.some(space => space.state === 'syncing')) return '同步中';
@@ -28,10 +28,8 @@ export function Sidebar({ ws, page, navigate, conflicts }: { conflicts?: Conflic
   const count = conflicts?.items.length;
   const items = navigation.filter(item => ws.web || !('webOnly' in item));
   const currentTitle = items.find(item => item.id === page)?.title;
-  const status = engineStatus(snapshot, ws.readError, ws.connected);
+  const status = ws.health;
   const ready = snapshot?.engineState === 'ready';
-  const problems = ready ? snapshot.spaces.filter(space => spaceStatus(space).tone === 'error').length : 0;
-  const navStatus = problems ? { tone: 'error' as const, label: `${problems} 异常` } : { ...status, label: ready ? '正常' : status.label };
   const [menuOpen, setMenuOpen] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const sidebar = useRef<HTMLElement>(null);
@@ -40,7 +38,7 @@ export function Sidebar({ ws, page, navigate, conflicts }: { conflicts?: Conflic
   const panel = useRef<HTMLElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
   const online = ready && ws.connected && !ws.readError;
-  const badge = { ...status, label: online ? '在线' : status.label };
+  const badge = { ...status, label: status.tone === 'good' ? '在线' : status.label };
   const network = ws.web ? webNetwork : desktop;
   const tailnet = useResourceQuery(online ? network.tailnetStatus : null, 15000);
   const address = online && tailnet.value?.state === 'connected' ? tailnet.value.address : undefined;
@@ -137,7 +135,7 @@ export function Sidebar({ ws, page, navigate, conflicts }: { conflicts?: Conflic
         {item.id === 'recovery' && count ? <span aria-hidden="true" title="近期活动中确认仍待处理的冲突">
           <Badge status={{ tone: 'warning', label: String(count) + (conflicts?.partial ? '+' : '') }} />
         </span> : null}
-        {item.id === 'overview' ? <Badge status={navStatus} /> : null}
+        {item.id === 'overview' ? <Badge status={status} /> : null}
       </button>
     </Fragment>)}</div></nav>
     <button type="button" className="identity" ref={trigger} aria-label="本机身份详情" aria-haspopup="dialog"
