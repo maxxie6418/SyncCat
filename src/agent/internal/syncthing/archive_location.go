@@ -85,7 +85,10 @@ func (m *Manager) archiveBase(value string) (string, error) {
 		}
 	}
 	actual, err := filepath.EvalSymlinks(dir)
-	if err != nil || actual != dir {
+	// Windows may normalize case in EvalSymlinks. Keep the configured
+	// spelling for the policy round trip, but reject a change of location.
+	rel, relErr := filepath.Rel(actual, dir)
+	if err != nil || relErr != nil || rel != "." || overlap(actual, m.root) {
 		return "", errArchiveRoot
 	}
 	return dir, nil

@@ -188,6 +188,10 @@ func TestRevertLink(t *testing.T) {
 			t.Fatal(e)
 		}
 	}
+	m := Manager{root: canonicalTempDir(t)}
+	if _, err := m.archiveBase(filepath.Join(dir, "link")); err == nil {
+		t.Fatal("linked archive accepted")
+	}
 	if _, e = revertDiskState(src, "link", false); e == nil {
 		t.Fatal("link allowed")
 	}

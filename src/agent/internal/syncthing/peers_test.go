@@ -37,7 +37,7 @@ func TestNativePeerLifecycle(t *testing.T) {
 	t.Setenv("ALL_PROXY", "")
 	t.Setenv("all_proxy", "")
 	ctx := context.Background()
-	root := t.TempDir()
+	root := canonicalTempDir(t)
 	newPeer := func(name string) (*Manager, string) {
 		t.Helper()
 		manager, err := New(binary, filepath.Join(root, name), "test", os.Getenv("SYNCCAT_TEST_ENGINE_VERSION"))
