@@ -15,6 +15,7 @@ import { SpacePath } from './SpacePath';
 import { SpaceStorageSelect } from './SpaceStorageSelect';
 import { SyncModeSettings } from './SyncModeSettings';
 import { desktop } from './runtime';
+import { SpaceBackupPlans } from './web/BackupPage';
 import type { VersionSettings } from './runtime';
 import { api } from './web/requests';
 import { consoleURL, ResultNotice, useResourceQuery, VerifyDialog } from './web/consoleState';
@@ -144,6 +145,8 @@ function RetentionSettings({ space, web, dismiss }: { space: Space; web: boolean
   const [count, setCount] = useState<string>();
   const [days, setDays] = useState<string>();
   const [choice, setChoice] = useState<string>();
+  const [archive, setArchive] = useState<string>();
+  const location = archive ?? current.value?.archive ?? '';
   const strategy = choice ?? current.value?.strategy ?? 'off';
   const simple = strategy === 'simple';
   const maxCount = simple ? count ?? String(current.value?.count || 5) : '0';
@@ -151,7 +154,7 @@ function RetentionSettings({ space, web, dismiss }: { space: Space; web: boolean
   const names: Record<string, string> = { off: '关闭', simple: '简单保留', staggered: '阶梯保留', trashcan: '回收站', external: '外部归档（只读）', custom: '自定义（只读）' };
   return <VerifyDialog size="medium" disabled={!current.value?.editable} title="同步版本保留" verify={web} close={dismiss} run={async () => {
     if (!current.value?.editable || maxCount === '' || maxDays === '') throw new Error('请先核对现有策略。');
-    const settings = { count: Number(maxCount), days: Number(maxDays), strategy, previous: current.value.previous };
+    const settings = { count: Number(maxCount), days: Number(maxDays), strategy, previous: current.value.previous, archive };
     if (web) await api<VersionSettings>(url, settings);
     else await desktop.spaceVersionSettings(space.id, settings);
   }}>
@@ -163,7 +166,17 @@ function RetentionSettings({ space, web, dismiss }: { space: Space; web: boolean
       value={maxCount} disabled={!current.value?.editable} onChange={event => setCount(event.target.value)} /></label>}
     {['simple', 'trashcan', 'staggered'].includes(strategy) && <label className="app-modal-field">版本保留天数<input type="number" min={strategy === 'staggered' ? 1 : 0} max={36500} step={1} required
       value={maxDays} disabled={!current.value?.editable} onChange={event => setDays(event.target.value)} /></label>}
-    <small>{strategy === 'trashcan' ? '同一路径只留最近一份，0 天表示不按时间清理。' : strategy === 'staggered' ? '近期版本密集保留，旧版本按时间间隔逐步清理。'
+    {current.value?.editable && <>
+      <label className="app-modal-field">归档位置{web
+        ? <select value={location} onChange={event => setArchive(event.target.value)}>
+          <option value="">原位置（空间内同步版本、应用数据内操作归档）</option>
+          <option value="default">默认存储 · 独立目录</option>
+          {(current.value.hasNAS || location === 'nas') && <option value="nas">NAS 存储 · 独立目录</option>}
+        </select>
+        : <input value={location} placeholder="已有目录的绝对路径，留空使用原位置" onChange={event => setArchive(event.target.value)} />}</label>
+      <small>独立目录按空间自动创建。旧归档不会搬迁，切回原位置可查看。目标盘离线或空间不足可能中断归档。保留期限仅适用于同步版本。</small>
+    </>}
+    <small>{strategy === 'trashcan'  ? '同一路径只留最近一份，0 天表示不按时间清理。' : strategy === 'staggered' ? '近期版本密集保留，旧版本按时间间隔逐步清理。'
       : strategy === 'simple' ? '0 天表示仅按数量保留。' : strategy === 'external' ? '外部程序独立管理归档，需通过该程序恢复。' : ''}
       切换策略或缩短期限可能清理旧版，改回设置无法找回已清理的文件。冷备计划独立运行。</small>
     {current.value && !current.value.editable && <p role="status" className="muted">当前策略或权限仅允许查看。</p>}
@@ -242,7 +255,8 @@ function Details({ space, ws, change, openBrowser, openActivity, showConflict, o
           <button className="btn" disabled={disabled} onClick={() => change({ kind: 'resources', space })}>编辑资源策略</button></div>
         <div><div><strong>忽略规则</strong><small>.stignore</small></div>
           <button className="btn" disabled={disabled} onClick={() => change({ kind: 'ignore', space })}>编辑忽略规则</button></div>
-        <div><div><strong>同步版本保留</strong><small>设置引擎归档的数量和保留天数</small></div>
+        <div><div><strong>版本与备份</strong><small>设置同步版本、归档位置{ws.web && '与冷备计划'}</small></div>
+          {ws.web && <SpaceBackupPlans key={space.id} ws={ws} space={space.id} disabled={disabled} />}
           <button className="btn" disabled={disabled} onClick={() => change({ kind: 'versions', space })}>编辑保留策略</button></div>
         <div><div><strong>解除同步</strong><small>移除本机空间配置并保留本地文件。</small></div>
           <button className="btn danger" disabled={disabled} onClick={() => change({ kind: 'remove', space })}>解除同步</button></div>

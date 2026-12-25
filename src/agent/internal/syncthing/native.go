@@ -13,12 +13,14 @@ import (
 )
 
 type NativeRequest struct {
-	Kind   string        `json:"kind"`
-	Space  string        `json:"space"`
-	Device string        `json:"device"`
-	Path   string        `json:"path"`
-	Page   int           `json:"page"`
-	Change *PolicyChange `json:"change"`
+	Revert  *RevertRequest  `json:"revert,omitempty"`
+	Network *NetworkRequest `json:"network,omitempty"`
+	Kind    string          `json:"kind"`
+	Space   string          `json:"space"`
+	Device  string          `json:"device"`
+	Path    string          `json:"path"`
+	Page    int             `json:"page"`
+	Change  *PolicyChange   `json:"change"`
 }
 type PolicyChange struct {
 	Key      string `json:"key"`
@@ -26,7 +28,9 @@ type PolicyChange struct {
 	Value    string `json:"value"`
 }
 
-func (q NativeRequest) Write() bool { return q.Kind == "priority" || q.Change != nil }
+func (q NativeRequest) Write() bool {
+	return q.Revert != nil || q.Network != nil || q.Kind == "priority" || q.Change != nil
+}
 
 type nativeItem struct {
 	Path      string `json:"path"`
@@ -61,6 +65,12 @@ func (m *Manager) Native(ctx context.Context, q *NativeRequest) (any, error) {
 	if q == nil || q.Page < 0 || q.Page > 10000 {
 		return nil, errNative
 	}
+	if q.Network != nil && (q.Kind != "network" || q.Space != "" || q.Device != "" || q.Change != nil) {
+		return nil, errNative
+	}
+	if q.Revert != nil && q.Kind != "revert" {
+		return nil, errNative
+	}
 	if q.Kind == "peer" {
 		id, e := m.DeviceID(q.Device)
 		if e != nil || id != q.Device || q.Space != "" {
@@ -69,7 +79,10 @@ func (m *Manager) Native(ctx context.Context, q *NativeRequest) (any, error) {
 		return m.peerInfo(ctx, id, q.Change)
 	}
 	if q.Kind == "network" && q.Change == nil {
-		return m.networkInfo(ctx)
+		if err := m.prepareNetwork(ctx); err != nil {
+			return nil, err
+		}
+		return m.discoveryRelay(ctx, q.Network)
 	}
 	if q.Space == "" || q.Kind != "policy" && q.Change != nil {
 		return nil, errNative
@@ -86,6 +99,9 @@ func (m *Manager) Native(ctx context.Context, q *NativeRequest) (any, error) {
 	}
 	if space.Paused {
 		return nil, errors.New("请先恢复同步空间。")
+	}
+	if q.Kind == "revert" {
+		return m.revert(ctx, space, q.Revert)
 	}
 	if q.Kind == "priority" {
 		if !visibleName(q.Path) || space.Mode == "sendonly" {
@@ -224,26 +240,4 @@ func (api engineAPI) folderStats(ctx context.Context, id string) (any, error) {
 		out["deleted"] = s.LastFile.Deleted
 	}
 	return out, nil
-}
-
-func (m *Manager) networkInfo(ctx context.Context) (any, error) {
-	var cfg struct {
-		GlobalAnnounceEnabled, LocalAnnounceEnabled, RelaysEnabled bool
-		GlobalAnnounceServers, ListenAddresses                     []string
-	}
-	if err := m.rest(ctx, "GET", "config/options", nil, &cfg); err != nil {
-		return nil, err
-	}
-	custom, relays := 0, 0
-	for _, item := range cfg.GlobalAnnounceServers {
-		if !strings.HasPrefix(item, "default") {
-			custom++
-		}
-	}
-	for _, item := range cfg.ListenAddresses {
-		if strings.HasPrefix(item, "relay://") || strings.HasPrefix(item, "dynamic+https://") {
-			relays++
-		}
-	}
-	return map[string]any{"discovery": cfg.GlobalAnnounceEnabled, "local": cfg.LocalAnnounceEnabled, "relay": cfg.RelaysEnabled, "custom": custom, "relayEntries": relays}, nil
 }

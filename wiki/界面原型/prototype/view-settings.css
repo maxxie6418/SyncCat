@@ -119,3 +119,17 @@
   outline: 2px solid var(--brand);
   outline-offset: 2px;
 }
+
+.settings-replica { flex-wrap: wrap; }
+.preview-field[data-addresses][hidden] { display: none; }
+.preview-field[data-addresses] textarea {
+  width: 100%;
+  min-height: 78px;
+  padding: 8px;
+  resize: vertical;
+  color: inherit;
+  font: inherit;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}

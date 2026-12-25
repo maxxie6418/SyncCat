@@ -42,6 +42,47 @@ async function fixture(dist, api) {
   return { page, button, browse, select, editor, edit };
 }
 
+async function networkServices() {
+  const writes = [];
+  const base = { mode: 'public', revision: 'ready', servers: [], healthy: 0, failed: 1 };
+  const config = { relay: base, discovery: base, local: true, checked: Date.now() };
+  const { page, button } = await fixture(webDir, (route, url) => {
+    const path = url.pathname;
+    const answer = json => route.fulfill({ json });
+    if (path.startsWith('/api/auth/')) return answer({ signedIn: true });
+    if (path.endsWith('/workspace')) return answer(snapshot);
+    if (path.endsWith('/native/query')) return answer(config);
+    if (path.endsWith('/native/apply')) {
+      const body = route.request().postDataJSON().network;
+      writes.push(body);
+      config[body.service] = body.mode === 'undo' ? base : { ...base, ...body, canUndo: true };
+      return answer(config);
+    }
+    return answer({ items: [], records: [], total: 0 });
+  });
+  await page.goto(origin + '/web.html');
+  await button('系统设置').click();
+  await page.getByRole('tab', { name: '引擎与运行' }).click();
+  const dialog = page.locator('dialog[open]').last();
+  for (const [name, service, mode, input] of [
+    ['同步中继', 'relay', 'private', 'relay://relay.example.invalid:22067/?id=ITZRNXE-YNROGBZ-HXTH5P7-VK5NYE5-QHRQGE2-7JQ6VNJ-KZUEDIU-5PPR5AM'],
+    ['同步中继', 'relay', 'undo', ''],
+    ['全局发现', 'discovery', 'mixed', 'https://disco.example.invalid/'],
+  ]) {
+    await button('配置' + name).click();
+    await dialog.locator('select').selectOption(mode);
+    if (input) {
+      assert(await dialog.getByRole('button', { name: '确认' }).isDisabled());
+      await dialog.locator('textarea').fill(input);
+    }
+    await dialog.locator('[name=password]').fill('fixture');
+    await dialog.getByRole('button', { name: '确认' }).click();
+    await dialog.waitFor({ state: 'hidden' });
+    assert.deepEqual(writes.at(-1), { service, revision: 'ready', mode, servers: input ? [input] : [] });
+  }
+  await page.close();
+}
+
 async function nativeTools() {
   const writes = [], queries = [];
   const space = { ...snapshot.spaces[0], type: 'receiveonly', errorCount: 1, watchFailed: true, rescanIntervalS: 3600 };
@@ -54,11 +95,15 @@ async function nativeTools() {
     if (path.endsWith('/files/access')) return answer({ mode: 'read' });
     if (path.endsWith('/native/query')) {
       queries.push(body.kind);
+      if (body.kind === 'revert') return answer({ items: [{ path: 'new.txt', action: '删除' }], revision: 'rev', bytes: 5 });
       if (body.kind === 'policy') return answer({ values: { order: 'random', minDiskFree: '1%', blockPullOrder: 'standard', copyRangeMethod: 'standard' } });
       if (body.kind === 'browse') return answer({ items: body.path ? [{ path: 'index/preview.jpg', size: 42 }] : [{ path: 'index', directory: true }] });
       return answer({ items: [{ path: body.kind + '.txt' }] });
     }
-    if (path.endsWith('/native/apply')) { writes.push(body); return answer({}); }
+    if (path.endsWith('/native/apply')) {
+      writes.push(body);
+      return answer(body.kind === 'revert' ? { backup: 'revert-backups/sample', verified: true } : {});
+    }
     if (path.endsWith('/space/version-settings')) {
       if (body) writes.push(body);
       return answer({ strategy: 'off', count: 0, days: 0, previous: 'revision', editable: true });
@@ -83,6 +128,21 @@ async function nativeTools() {
   await dialog.getByRole('button', { name: '关闭', exact: true }).click();
   await button('检查本地改动').click();
   await dialog.getByText('changes.txt').waitFor();
+  await button('预览整空间撤销').click();
+  const backup = dialog.getByLabel(/撤销前备份/);
+  await backup.waitFor();
+  assert(await backup.isChecked());
+  await backup.uncheck();
+  assert(await button('继续确认').isDisabled());
+  await dialog.getByLabel(/我了解可能永久/).check();
+  assert(await button('继续确认').isEnabled());
+  await backup.check();
+  await button('继续确认').click();
+  await dialog.getByLabel(/输入空间名称/).fill('A');
+  await confirm();
+  await dialog.getByText(/已核验，本地/).waitFor();
+  await dialog.getByText('revert-backups/sample/files').waitFor();
+  assert.deepEqual(writes.pop().revert, { revision: 'rev', confirm: 'A', skipBackup: false, acceptLoss: false });
   await dialog.getByRole('button', { name: '关闭', exact: true }).click();
   await button('编辑策略').click();
   await dialog.getByRole('combobox', { name: '下载顺序', exact: true }).selectOption('smallestFirst');
@@ -96,6 +156,7 @@ async function nativeTools() {
   assert.equal(writes[1].strategy, 'staggered');
   await button('内容浏览').click();
   assert(!queries.includes('browse'));
+  assert.equal(await button('加密笔记').count(), 0);
   await button('全局索引').click();
   await dialog.getByText('index/').click();
   await dialog.getByText('index/preview.jpg').waitFor();
@@ -1222,6 +1283,20 @@ async function desktop() {
         if (command === 'activity_query') return { items: ['.git/HEAD', 'vault/.obsidian/config.json', 'vault/.env', 'sample.txt']
           .map((path, id) => ({ path, id, at: Date.now(), space: 'A', action: 'applied' })) };
         if (command === 'update_status') return { phase: window.updating ? 'downloading' : 'idle', supported: true };
+        if (command === 'autostart_status') return false;
+        if (command === 'private_note') {
+          const n = args.note;
+          const state = { exists: window.noteText != null, revision: 'rev', readOnly: false };
+          if (n.op === 'create') window.noteText = '';
+          if (n.op === 'save' && window.noteConflict) throw new Error('远端已修改，未保存');
+          if (n.op === 'save') window.noteText = n.text;
+          if (n.op === 'clear') delete window.noteText;
+          if (n.op === 'unlock' && n.password !== '123456') return { ...state, wrong: 5, wait: 300000 };
+          if (n.op === 'lock' || n.op === 'lock_all') window.noteLocked = true;
+          if (n.op === 'create' || n.op === 'unlock') window.noteLocked = false;
+          if (n.op === 'focus' || n.op === 'blur') window.noteFocus = n.op;
+          return { ...state, token: n.op === 'status' && (!state.exists || window.noteLocked) ? undefined : 'session', text: window.noteText };
+        }
         if (command === 'uninstall_directories') return ['app-data', 'cache'];
         if (command === 'export_local_file') {
           if (window.exportError) throw new Error('测试磁盘已满');
@@ -1253,6 +1328,62 @@ async function desktop() {
   }
   await button('sample.txt').waitFor();
   assert.equal(await page.locator('.activity-table-heading > span').count(), 5);
+  await browse();
+  await button('加密笔记').click();
+  await page.getByLabel('设置笔记密码').fill('123456');
+  await page.getByLabel('再次输入密码').fill('123456');
+  await button('创建笔记').click();
+  await page.getByLabel('笔记正文').fill('test-only');
+  await page.waitForFunction(() => window.noteText === 'test-only');
+  assert.equal(await button('立即锁定').count(),0);
+  await page.waitForFunction(() => window.noteFocus === 'focus');
+  await page.locator('.private-pane footer').getByRole('button',{name:'返回目录'}).click();
+  await page.waitForFunction(() => window.noteFocus === 'blur');
+  assert.equal(await page.getByLabel('笔记正文').count(), 0);
+  await button('加密笔记').click();
+  const body = page.getByLabel('笔记正文');
+  await body.waitFor();
+  assert.equal(await body.evaluate(e => e.value ?? e.innerText.trim()), 'test-only');
+  await page.evaluate(() => { window.noteConflict = true; });
+  await body.fill('keep-unsaved');
+  const rejected = page.waitForEvent('dialog').then(dialog => dialog.dismiss());
+  await page.locator('.folder-name').first().click();
+  await rejected;
+  assert.equal(await body.textContent(), 'keep-unsaved');
+  await page.evaluate(() => { window.noteConflict = false; });
+  await body.fill('saved-on-hide');
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+    delete document.hidden;
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await page.waitForFunction(() => window.noteText === 'saved-on-hide');
+  assert.equal(await body.count(), 1);
+  assert.equal(await page.evaluate(() => !!window.noteLocked),false);
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event('blur'));
+    const now = Date.now();
+    Date.now = () => now + 301000;
+  });
+  await page.waitForFunction(() => window.noteLocked);
+  await body.waitFor({state:'detached'});
+  await page.getByLabel('笔记密码', {exact:true}).fill('123456');
+  await button('解锁').click();
+  await body.waitFor();
+  await page.locator('.folder-name').first().click();
+  await page.evaluate(() => {window.noteLocked = true;});
+  await button('加密笔记').click();
+  await page.getByLabel('笔记密码', {exact:true}).fill('000000');
+  await button('解锁').click();
+  await page.getByText(/尝试次数过多/).waitFor();
+  assert(await button('解锁').isDisabled());
+  await button('忘记密码，清除笔记').click();
+  await page.getByLabel(/输入空间名称/).fill(snapshot.spaces[0].label);
+  await button('确认清除').click();
+  await page.waitForFunction(() => window.noteText == null);
+  // Reset observation freshness after simulating a hidden window.
+  await page.reload();
   await browse();
   await page.evaluate(() => { window.updating = true; });
   await select();
@@ -1310,6 +1441,7 @@ async function desktop() {
 }
 
 try {
+  await networkServices();
   await nativeTools();
   await resourceSettings();
   await connectionAndHistory();

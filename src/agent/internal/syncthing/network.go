@@ -205,14 +205,32 @@ func (m *Manager) prepareNetwork(ctx context.Context) error {
 		return nil
 	}
 	if m.nativePort != 0 {
+		// Docker owns its published direct ports. Discovery and relay choices
+		// belong to the engine after the one-time local-only profile migration.
 		port := strconv.Itoa(int(m.nativePort))
-		addresses := []string{"tcp://:" + port, "quic://:" + port, publicRelayPool}
-		if !slices.Equal(options.ListenAddresses, addresses) || options.LocalAnnounceEnabled ||
-			!options.GlobalAnnounceEnabled || !options.RelaysEnabled || options.NATEnabled {
-			patch := map[string]any{
-				"listenAddresses": addresses, "localAnnounceEnabled": false,
-				"globalAnnounceEnabled": true, "relaysEnabled": true, "natEnabled": false,
+		addresses := []string{"tcp://:" + port, "quic://:" + port}
+		patch := map[string]any{}
+		if pristineNetwork(options.ListenAddresses, options.LocalAnnounceEnabled, options.GlobalAnnounceEnabled, options.RelaysEnabled, options.NATEnabled) {
+			addresses = append(addresses, publicRelayPool)
+			patch["globalAnnounceEnabled"] = true
+			patch["relaysEnabled"] = true
+		} else {
+			for _, address := range options.ListenAddresses {
+				if isRelayListener(address) {
+					addresses = append(addresses, address)
+				}
 			}
+		}
+		if !slices.Equal(options.ListenAddresses, addresses) {
+			patch["listenAddresses"] = addresses
+		}
+		if options.LocalAnnounceEnabled {
+			patch["localAnnounceEnabled"] = false
+		}
+		if options.NATEnabled {
+			patch["natEnabled"] = false
+		}
+		if len(patch) > 0 {
 			if err := m.rest(ctx, "PATCH", "config/options", patch, nil); err != nil {
 				return err
 			}
@@ -221,8 +239,7 @@ func (m *Manager) prepareNetwork(ctx context.Context) error {
 		return nil
 	}
 	// Only migrate the exact listening and discovery defaults used by M0.
-	if len(options.ListenAddresses) == 1 && options.ListenAddresses[0] == "tcp://127.0.0.1:0" &&
-		!options.LocalAnnounceEnabled && !options.GlobalAnnounceEnabled && !options.RelaysEnabled && !options.NATEnabled {
+	if pristineNetwork(options.ListenAddresses, options.LocalAnnounceEnabled, options.GlobalAnnounceEnabled, options.RelaysEnabled, options.NATEnabled) {
 		port, err := nativeSyncPort()
 		if err != nil {
 			return err

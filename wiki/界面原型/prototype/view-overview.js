@@ -272,9 +272,10 @@
       }
 
       host.querySelector('[data-overview-space-count]').textContent =
-        '3 已同步 · 1 ' + (onHold ? holdLabel : '同步中');
+        '3 已同步 · 1 ' + (onHold ? holdLabel : '扫描中');
       host.querySelector('[data-overview-space-progress]').innerHTML =
-        ui.statusBadge((onHold ? holdLabel : '同步中') + ' 94%', onHold ? 'amber' : 'blue');
+        ui.statusBadge(onHold ? holdLabel : '扫描中', onHold ? 'amber' : 'blue') +
+        (onHold ? '' : '<small class="kpi-sub"> 已扫描 84 / 100 MB · 8 MB/s</small>');
       host.querySelector('[data-overview-queue-count]').textContent = restarting
         ? `${running + pending} 等待服务`
         : `${running} ${paused ? '已暂停' : '执行'} · ${pending} 待执行`;

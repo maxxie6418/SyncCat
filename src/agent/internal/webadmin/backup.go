@@ -68,6 +68,7 @@ type snapshotCheck struct {
 }
 
 type Backups struct {
+	fileCheck             sync.Mutex
 	verified              map[string]snapshotCheck // Last per plan, for this server session only.
 	mu                    sync.Mutex
 	console               *Console

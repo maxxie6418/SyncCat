@@ -1,0 +1,28 @@
+.note-writing { display:flex; flex-direction:column; flex:1; min-height:0; gap:9px; padding:12px 16px; }
+.pn-bar { display:flex; align-items:center; gap:3px; flex-wrap:wrap; font-size:12px; }
+.pn-bar > span { color:var(--text-secondary); margin-left:auto; }
+.pn-bar > input { width:clamp(108px,16vw,180px); height:26px; color:var(--text-primary); border:1px solid var(--border); border-radius:var(--radius-sm); background:var(--bg-sidebar); padding:0 8px; }
+.note-writing .pn-editor { flex:1; min-height:0; width:100%; border-radius:var(--radius-sm); user-select:text; }
+.pn-format[aria-label="加粗"] { font-weight:700; }
+.pn-copy::before { content:""; width:9px; height:11px; border:1px solid currentColor; border-radius:2px; box-shadow:-3px -3px var(--bg-card),-4px -4px currentColor; }
+.pn-editor {
+  background: var(--bg-card); overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
+  padding: 18px 20px; font: 13px/1.9 "Segoe UI", "Microsoft YaHei UI", sans-serif;
+  border: 1px solid var(--border); cursor: text; outline: none; color: var(--text-primary);
+}
+.pn-editor.pn-focused { border-color: var(--brand); }
+.pn-editor.pn-empty::before { position: absolute; content: "输入笔记内容…"; color: var(--text-muted); pointer-events: none; }
+.pn-format:disabled { color: var(--text-muted); cursor: default; }
+.pn-format, .pn-copy {
+  display: inline-flex; align-items: center; justify-content: center; color: var(--text-secondary);
+  cursor: pointer; background: transparent; border: 0; border-radius: 4px; height: 26px; min-width: 28px;
+  font-size: 13px; padding: 0 5px;
+}
+.pn-format:hover, .pn-copy:hover { background: var(--brand-soft); color: var(--brand); }
+.pn-mark { font-size: 0; }
+.pn-heading { font-size: 17px; font-weight: 650; line-height: 1.6; }
+.pn-item::before { content: "•"; color: var(--brand); padding-inline: 4px 9px; }
+.pn-divider { display: inline-block; vertical-align: middle; width: 100%; font-size: 0; border-top: 1px solid var(--border-strong); }
+.pn-code { background: var(--brand-soft); padding: 4px 2px 4px 7px; border-radius: 5px; }
+.pn-code code { font: 13px Consolas, monospace; color: var(--brand); }
+.pn-copy { padding: 0; height: 20px; min-width: 23px; margin-left: 4px; color: var(--brand); vertical-align: middle; }

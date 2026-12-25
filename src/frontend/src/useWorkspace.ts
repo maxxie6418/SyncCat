@@ -221,7 +221,7 @@ export function useWorkspace(web = false) {
       const label = { share_space: '已登记分享邀请。', stop_sharing: '已在本机停止向此设备分享。', reject_space: '已拒绝此邀请。' }[action];
       return run('正在更新分享', () => commands.peer({ action, id, deviceId }), label, action === 'stop_sharing');
     },
-    accept: (id: string, deviceId: string, mode: SyncMode, directory?: string, storage?: SpaceStorage) => run(web ? '正在接收空间' : '选择接收目录',
+    accept: (id: string, deviceId: string, mode: SyncMode | 'receiveencrypted', directory?: string, storage?: SpaceStorage) => run(web ? '正在接收空间' : '选择接收目录',
       () => web ? webCommands.accept(id, deviceId, mode, directory, storage) : desktop.accept(id, deviceId, mode), '已接受空间分享。', true),
     setSpaceMode: (id: string, mode: SyncMode) => run('正在更新同步模式', () => commands.setSpaceMode(id, mode), '同步模式已更新。', true),
     restart: () => run('正在启动引擎', commands.restart, '已重新读取引擎状态。'),

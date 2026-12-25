@@ -13,6 +13,7 @@ import { FirstRunGuide } from './FirstRunGuide';
 import { Sidebar } from './Sidebar';
 import { SpacesView } from './SpacesView';
 import { NetworkView } from './NetworkView';
+import { leaveNote } from './PrivateNote';
 import { BrowserView } from './BrowserView';
 import { FileDrafts } from './FileDrafts';
 import { SettingsView } from './SettingsView';
@@ -26,7 +27,8 @@ import { RecoveryPage } from './web/RecoveryPage';
 import { BackupPage, ExtensionsPage } from './web/BackupPage';
 
 export function App({ web = false, toolbar, sessionAction, initialInvite }: { web?: boolean; toolbar?: ReactNode; sessionAction?: ReactNode; initialInvite?: string }) {
-  const [page, setPage] = useState<Page>(initialInvite ? 'spaces' : 'overview');
+  const [page, switchPage] = useState<Page>(initialInvite ? 'spaces' : 'overview');
+  function setPage(next: Page) { leaveNote(() => switchPage(next)); }
   const [invite, setInvite] = useState<string | null>(initialInvite ?? null);
   const [inviteRevision, setInviteRevision] = useState(0);
   const [selected, setSelected] = useState<string | null>(null);

@@ -17,8 +17,15 @@ import (
 
 func (c *Console) engineVersions(ctx context.Context, space string) ([]versionEntry, syncthing.Versioning, error) {
 	policy, err := c.Manager.Versioning(ctx, space)
-	if err != nil || policy.Type == "" || policy.FSPath != "" {
+	if err != nil || policy.Type == "" {
 		return nil, policy, err
+	}
+	if policy.FSPath != "" {
+		archive, e := c.Manager.OpenArchiveDirectory(ctx, space, policy, false)
+		if e != nil {
+			return nil, policy, e
+		}
+		archive.Close()
 	}
 	items, err := c.Manager.FileVersions(ctx, space)
 	if err != nil {
@@ -38,7 +45,7 @@ func (c *Console) engineVersions(ctx context.Context, space string) ([]versionEn
 }
 
 func (c *Console) openEngineVersion(ctx context.Context, root *os.Root, space, id string) (*os.File, fs.FileInfo, versionEntry, error) {
-	items, _, err := c.engineVersions(ctx, space)
+	items, policy, err := c.engineVersions(ctx, space)
 	if err != nil {
 		return nil, nil, versionEntry{}, err
 	}
@@ -46,7 +53,17 @@ func (c *Console) openEngineVersion(ctx context.Context, root *os.Root, space, i
 		if item.ID != id {
 			continue
 		}
-		archive, err := openDirectory(root, path.Join(".stversions", path.Dir(item.Path)))
+		dir := root
+		location := ".stversions"
+		if policy.FSPath != "" {
+			dir, err = c.Manager.OpenArchiveDirectory(ctx, space, policy, false)
+			if err != nil {
+				return nil, nil, item, err
+			}
+			defer dir.Close()
+			location = "."
+		}
+		archive, err := openDirectory(dir, path.Join(location, path.Dir(item.Path)))
 		if err != nil {
 			return nil, nil, item, err
 		}

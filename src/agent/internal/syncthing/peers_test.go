@@ -279,9 +279,14 @@ func TestNativePeerLifecycle(t *testing.T) {
 		}
 		copyFile(aPath, filepath.Join(dir, "sample.txt"), "ordinary dot directory")
 	}
+	if dir, readOnly, err := a.NoteLocation(ctx, shared); err != nil || readOnly || !strings.EqualFold(dir, aPath) {
+		t.Fatalf("note location unavailable: %v", err)
+	}
+	copyFile(aPath, ".synccat-note.bin", "opaque test file")
 	copyFile(aPath, "after-marker.txt", "ordinary file")
 	action(a, Request{Action: "scan", ID: shared})
 	waitForPeer(t, "A to B transfer", func() bool { return fileIs(bPath, "a.txt", "from A") })
+	waitForPeer(t, "note file reaches receiving space", func() bool { return fileIs(bPath, ".synccat-note.bin", "opaque test file") })
 	waitForPeer(t, "ordinary transfer after writing marker payload", func() bool { return fileIs(bPath, "after-marker.txt", "ordinary file") })
 	for _, dir := range []string{".git", ".obsidian"} {
 		waitForPeer(t, "transfer of "+dir, func() bool {
@@ -457,12 +462,21 @@ func TestNativePeerLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	var destination *string
+	if parent := os.Getenv("SYNCCAT_TEST_ARCHIVE_PARENT"); parent != "" {
+		base, err := os.MkdirTemp(parent, "synccat-archive-peer-")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { os.RemoveAll(base) })
+		destination = &base
+	}
 	for _, kind := range []string{"staggered", "trashcan"} {
 		previous, err := b.SpaceVersionSettings(ctx, shared, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		next, err := b.SpaceVersionSettings(ctx, shared, &VersionSettings{Strategy: kind, Days: 30, Previous: previous.Previous})
+		next, err := b.SpaceVersionSettings(ctx, shared, &VersionSettings{Strategy: kind, Days: 30, Previous: previous.Previous, Archive: destination})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -476,7 +490,27 @@ func TestNativePeerLifecycle(t *testing.T) {
 			history, e := b.FileVersions(ctx, shared)
 			return e == nil && len(history[name]) == 1 && history[name][0].Size == 8
 		})
-		if _, err = b.SpaceVersionSettings(ctx, shared, &VersionSettings{Strategy: "off", Previous: next.Previous}); err != nil {
+		if destination != nil {
+			dir := filepath.Join(*destination, archiveLeaf(shared), "versions")
+			entries, e := os.ReadDir(dir)
+			if e != nil {
+				t.Fatal(e)
+			}
+			found := false
+			for _, entry := range entries {
+				if strings.HasPrefix(entry.Name(), kind) {
+					raw, e := os.ReadFile(filepath.Join(dir, entry.Name()))
+					if e == nil && string(raw) == "previous" {
+						found = true
+					}
+				}
+			}
+			if !found {
+				t.Fatal("missing prior bytes on archive volume")
+			}
+		}
+		original := ""
+		if _, err = b.SpaceVersionSettings(ctx, shared, &VersionSettings{Strategy: "off", Previous: next.Previous, Archive: &original}); err != nil {
 			t.Fatal(err)
 		}
 		t.Log(kind, "retained previous incoming file")

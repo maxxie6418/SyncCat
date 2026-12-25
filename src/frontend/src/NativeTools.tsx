@@ -1,3 +1,4 @@
+import { RevertDialog } from './RevertDialog';
 import { useCallback, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { desktop } from './runtime';
@@ -11,7 +12,6 @@ type Query = { kind: string; space?: string; device?: string; path?: string; pag
 type Change = { key: string; previous: string; value: string };
 type Policy = { readOnly?: boolean; values: Record<string, string>; free?: number; total?: number; lastSeen?: string };
 type Stats = { lastFile?: string; lastScan?: string; at?: string; deleted?: boolean };
-type Network = { discovery: boolean; local: boolean; relay: boolean; custom: number; relayEntries: number };
 type Page = { readOnly?: boolean; items: { path: string; directory?: boolean; detail?: string; size?: number }[]; more: boolean; filtered: boolean };
 type ListKind = 'browse' | 'errors' | 'changes';
 
@@ -40,14 +40,18 @@ export function PriorityButton({ web, space, path, refresh }: { web: boolean; sp
 export function NativeList({ ws, space, kind, initial = '', close }: {
   ws: Workspace; space: string; kind: ListKind; initial?: string; close: () => void;
 }) {
+  const [reverting, setReverting] = useState(false);
   const [path, setPath] = useState(initial);
   const [page, setPage] = useState(0);
   const result = useNative<Page>(ws.web, { kind, space, path, page });
   const data = result.value;
   function move(next: string) { setPage(0); setPath(next); }
+  if (reverting && kind === 'changes') return <RevertDialog ws={ws} space={space}
+    back={() => { setReverting(false); result.refresh(); }} close={close} />;
   const title = { errors: '文件错误', changes: '检查本地改动', browse: '全局索引' }[kind];
   return <Modal title={title} size="medium" busy={false} onCancel={close} onSubmit={event => { event.preventDefault(); close(); }}
     actions={<>
+      {kind === 'changes' && data && !data.readOnly && <button type="button" className="btn" onClick={() => setReverting(true)}>预览整空间撤销</button>}
       <button type="button" className="btn" disabled={!page} onClick={() => setPage(page - 1)}>上一页</button>
       <span>第 {page + 1} 页</span>
       <button type="button" className="btn" disabled={!data?.more} onClick={() => setPage(page + 1)}>下一页</button>
@@ -59,7 +63,7 @@ export function NativeList({ ws, space, kind, initial = '', close }: {
       <small>{path || ws.snapshot?.spaces.find(s => s.id === space)?.label || space}</small>
     </div>
     <small>{kind === 'browse' ? '只读索引，文件可能尚未下载到本机。' : kind === 'changes'
-      ? '仅列出只接收空间的本地差异。整空间撤销可能删除本地新增内容，目前仅供核对。' : '仅列出本机扫描或接收错误。请先处理原因，再扫描仍存在的文件。'}</small>
+      ? '这里只列出只接收空间的本地差异。撤销会影响整个空间，先检查全部影响。' : '仅列出本机扫描或接收错误。请先处理原因，再扫描仍存在的文件。'}</small>
     <ResultNotice pending={!data && !result.error} error={result.error} />
     {data?.filtered && <small>已过滤不可展示的路径。</small>}
     {data?.items?.length === 0 && <p className="muted">本页没有可显示的记录。</p>}
@@ -93,13 +97,7 @@ export function PeerStats({ web, id }: { web: boolean; id: string }) {
   return value?.lastSeen ? <div><dt>引擎最近见到</dt><dd>{new Date(value.lastSeen).toLocaleString()}</dd></div> : null;
 }
 
-export function NetworkSummary({ web }: { web: boolean }) {
-  const { value, error } = useNative<Network>(web, { kind: 'network' });
-  return value && typeof value.discovery === 'boolean' ? <>
-    <p>局域网发现 {value.local ? '开启' : '关闭'} · 全局发现 {value.discovery ? '开启' : '关闭'} · 同步中继 {value.relay ? '开启' : '关闭'}</p>
-    <small>自定义发现条目 {value.custom} 项，显式中继条目 {value.relayEntries} 项。实际连接路径请查看网络状态。</small>
-  </> : <ResultNotice pending={!error && !value} error={error} />;
-}
+export { NetworkSummary } from './NetworkServices';
 
 const choices: Record<string, Record<string, string>> = {
   order: { random: '随机', alphabetic: '文件名', smallestFirst: '小文件优先', largestFirst: '大文件优先', oldestFirst: '较早修改优先', newestFirst: '最近修改优先' },

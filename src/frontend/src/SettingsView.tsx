@@ -1,3 +1,4 @@
+import { desktop as client } from './runtime';
 import { preference, setPreference } from './nativePreferences';
 import { NetworkSummary } from './NativeTools';
 import { invoke } from '@tauri-apps/api/core';
@@ -105,6 +106,13 @@ export function SettingsView({ ws, theme, setTheme, openDiagnostics, showGuide, 
   const [resources, setResources] = useState(false);
   const [restarting, setRestarting] = useState(false);
   const desktop = ws.desktopConnected;
+  const [keyResult, setKeyResult] = useState('');
+  async function credential(id: string, op: 'verify' | 'export') {
+    setKeyResult('');
+    try {
+      if (await client.replica(id, op)) setKeyResult(op === 'verify' ? '恢复凭据与本机一致。' : '已导出恢复凭据，请离线保管。');
+    } catch (error) { ws.reportError(String(error)); }
+  }
   const busy = Boolean(ws.pending);
   const { snapshot } = ws;
   const engineFacts = [
@@ -166,9 +174,17 @@ export function SettingsView({ ws, theme, setTheme, openDiagnostics, showGuide, 
           </Setting>}
         </Card>
         <Card title="服务节点">
-          <Setting name="加密副本" description="计划支持将指定空间以密文保存到服务节点。该节点无法直接预览文件内容。">
-            <span className="muted">规划中</span>
+          <Setting name="加密副本" description="在可信桌面端邀请设备时启用。接收端只保存密文，无法浏览。恢复文件含明文密钥，请离线保管，遗失后可能无法恢复。">
+            <span className="muted">{desktop ? '同步空间 → 邀请设备' : '仅接收密文'}</span>
           </Setting>
+          {desktop && snapshot?.spaces.filter(s => s.devices?.some(d => d.encrypted)).map(s =>
+            <Setting key={s.id} name={s.label || s.id} description="核对只检查本机凭据是否匹配。">
+              <div className="console-actions">
+                <button type="button" className="btn" onClick={() => void credential(s.id, 'verify')}>核对凭据</button>
+                <button type="button" className="btn" onClick={() => void credential(s.id, 'export')}>重新导出</button>
+              </div>
+            </Setting>)}
+          {keyResult && <p role="status">{keyResult}</p>}
         </Card>
       </> },
       { id: 'security', label: '安全与日志', content: <>

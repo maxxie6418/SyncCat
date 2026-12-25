@@ -82,7 +82,7 @@
       size: '19.8 GB',
       lastSync: '18 分钟前',
       paused: false,
-      mode: 'sendreceive',
+      mode: 'receiveonly', joined: true,
       versioning: 'simple5',
       scanMode: 'watch60',
       ignores: 4,
@@ -106,7 +106,7 @@
       color: 'purple',
       pcPath: 'E:\\SyncCat\\设计',
       webPath: '/data/synccat/design',
-      status: '1 冲突',
+      status: '1 冲突', watchFailed: true,
       statusType: 'amber',
       progress: 82,
       files: '3,810 项',
@@ -166,7 +166,7 @@
     let previewLinkUsed = false;
     let searchQuery = '';
     let invitationPending = true;
-    const pairedDevices = [...PAIRED_DEVICES];
+    const pairedDevices = [...PAIRED_DEVICES, 'Storage-02'];
     const peerKey = name => platform === 'web' && name === 'HomeLab-Hub' ? 'Office-PC-A' : name;
     let displayName = key => key;
     const peerName = name => displayName(peerKey(name));
@@ -227,9 +227,17 @@
           : '<p class="preview-note">已配对设备都已加入该空间或已收到邀请。</p>')
       };
       if (!available.length) { ui.previewDialog(options); return; }
-      ui.previewAction(options, form => {
-        space.peers.push({ name: form.elements.peer.value, share: '邀请已发出', link: '—', rate: '等待对端接受', last: '—' });
+      if (platform === 'pc') options.bodyHtml += `<label><input type="checkbox" name="encrypted"> 向此设备发送加密副本</label>
+        <p class="preview-note" data-key-note hidden>仅新建密文副本。明文恢复文件须离线保管，切勿交给接收节点。可信端引擎配置也含解密凭据。原型不生成真实凭据。</p>`;
+      const dialog = ui.previewAction(options, form => {
+        const encrypted = !!form.elements.encrypted?.checked;
+        if (encrypted) ui.pushToast('模拟导出凭据并发出加密邀请');
+        space.peers.push({ name: form.elements.peer.value, encrypted, share: '邀请已发出', link: '—', rate: '等待对端接受', last: '—' });
         refreshDetailOnly();
+      });
+      dialog.querySelector('[name=encrypted]')?.addEventListener('change', e => {
+        dialog.querySelector('[data-key-note]').hidden = !e.target.checked;
+        dialog.querySelector('.btn-primary').textContent = e.target.checked ? '导出凭据并邀请' : '发出邀请';
       });
     }
 
@@ -444,6 +452,214 @@
       }).join('');
     }
 
+    const presets = { 节能: [20, 60, 16384, 1, 1], 均衡: [10, 0, 0, 0, 0], 高性能: [5, 0, 65536, 8, 4] };
+    const choices = {
+      下载顺序: ['随机', '文件名', '小文件优先', '大文件优先', '较早修改优先', '最近修改优先'],
+      磁盘空间保护: ['1%'],
+      文件内块顺序: ['引擎默认', '随机', '按顺序'],
+      本地复制方法: ['标准复制', '尝试系统支持的复制方式']
+    };
+    const optionsHtml = (values, current) => values.map(v => `<option ${v === current ? 'selected' : ''}>${v}</option>`).join('');
+    const row = (name, hint, key, label, extra = '') => `<div class="setting-row">
+      <div class="setting-info"><span class="setting-name">${name}</span><span class="setting-desc">${hint}</span></div>
+      <div class="header-actions">${extra}<button type="button" class="btn btn-sm" data-native="${key}">${label}</button></div></div>`;
+
+    function nativeSettings(sp) {
+      const interval = sp.interval ?? (sp.scanMode === 'scan300' ? 300 : 60);
+      return row('文件监听与扫描', `监听${sp.watch === false ? '关闭' : '开启'} · 定期扫描${interval ? '每 ' + interval + ' 秒' : '关闭'}`, 'watch', '编辑扫描设置') +
+        row('接收与磁盘策略', sp.mode === 'sendonly' ? '最低剩余空间' : '下载顺序、磁盘保护与复制方法', 'policy', '编辑策略') +
+        (sp.mode === 'receiveonly' ? row('只接收差异', '只读检查本地新增、修改和删除', 'changes', '检查本地改动') : '') +
+        row('空间资源策略', (sp.profile || '均衡') + ' · 监听延迟、复制和哈希并发', 'resources', '编辑资源策略') +
+        row('版本与备份', (global.nativeArchive?.label?.(sp.name) || '设置同步版本、归档位置') + (platform === 'web' ? '与冷备计划' : ''), 'archive', '编辑保留策略',
+          platform === 'web' ? '<button type="button" class="btn btn-sm" data-native="backup">冷备计划</button>' : '');
+    }
+
+    function editNative(sp, key) {
+      const edit = (title, bodyHtml, apply) => ui.previewAction({ title,
+        bodyHtml: bodyHtml + (platform === 'web' ? '<label><input type="checkbox" required> 模拟管理员验证</label>' : ''),
+        actionLabel: key === 'policy' ? '确认' : '保存' }, form => {
+        if (apply(form.elements) === false) return false;
+        refreshDetailOnly();
+        ui.pushToast('已更新「' + sp.name + '」的' + title);
+      });
+      if (key === 'archive' || key === 'backup') return global.nativeArchive(sp.name, key === 'backup' ? 'backup' : undefined);
+      if (key === 'changes') return showChanges(sp);
+      if (key === 'errors') return showErrors(sp);
+      if (key === 'watch') return edit('文件监听与扫描', `
+        <label><input name="watch" type="checkbox" ${sp.watch === false ? '' : 'checked'}> 监听文件变化</label>
+        <label class="preview-field">定期扫描间隔（秒）<input type="number" required min="0" max="31536000" name="seconds" value="${sp.interval ?? (sp.scanMode === 'scan300' ? 300 : 60)}"></label>
+        <small>设为 0 关闭定期扫描，仍可手动扫描。</small>`, f => {
+        sp.watch = f.watch.checked;
+        sp.interval = Number(f.seconds.value);
+      });
+      if (key === 'resources') {
+        const fields = ['合并延迟（秒）', '最长等待（秒）', '待处理额度（KiB）', '复制并发', '哈希并发'];
+        const values = sp.resources || presets.均衡;
+        const dialog = edit('空间资源策略', `<label class="preview-field">${ui.esc(sp.name)} · 仅本机生效
+          <select name="profile">${optionsHtml([...Object.keys(presets), '自定义'], sp.profile || '均衡')}</select></label>
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(148px,1fr));gap:10px">
+          ${fields.map((name,i) => `<label class="preview-field">${name}<input name="v${i}" required type="number" min="${i ? 0 : 1}" max="${[3600,86400,1048576,32,32][i]}" step="${i < 2 ? 'any' : 1}" value="${values[i]}"></label>`).join('')}</div>
+          <small>除合并延迟外，0 表示自动。节能模式减少磁盘争用，高性能模式可能增加 CPU 和磁盘负载。保存不会更改定期扫描。</small>
+          ${sp.previous ? '<button class="btn btn-sm" type="button" data-previous>恢复上次设置</button>' : ''}`, f => {
+          sp.previous = { profile: sp.profile || '均衡', values };
+          sp.profile = f.profile.value;
+          sp.resources = fields.map((_,i) => Number(f['v' + i].value));
+        });
+        const f = dialog.querySelector('form').elements;
+        const inputs = fields.map((_, i) => f['v' + i]);
+        function check() {
+          const [delay, timeout, pending] = inputs.map(input => Number(input.value));
+          inputs[1].setCustomValidity(timeout && timeout < delay ? '最长等待不能小于合并延迟。' : '');
+          inputs[2].setCustomValidity(pending && pending < 16384 ? '待处理额度请填 0 或至少 16384 KiB。' : '');
+          dialog.querySelector('.btn-primary').disabled = inputs.every((input,i) => Number(input.value) === values[i]);
+        }
+        function load(profile, settings) {
+          f.profile.value = profile;
+          inputs.forEach((input,i) => {
+            input.disabled = profile !== '自定义';
+            if (settings) input.value = settings[i];
+            input.oninput = check;
+          });
+          check();
+        }
+        f.profile.onchange = () => load(f.profile.value, presets[f.profile.value]);
+        dialog.querySelector('[data-previous]')?.addEventListener('click', () => load(sp.previous.profile, sp.previous.values));
+        load(f.profile.value, values);
+      }
+      if (key === 'policy') {
+        const keys = sp.mode === 'sendonly' ? ['磁盘空间保护'] : Object.keys(choices);
+        const policy = sp.policy ||= {};
+        const dialog = edit('接收与磁盘策略', `<label class="preview-field">调整项目<select name="project">${optionsHtml(keys)}</select></label>
+          <div data-current style="display:grid;gap:10px"></div>`, f => { policy[f.project.value] = f.next.value; });
+        const f = dialog.querySelector('form').elements;
+        const target = dialog.querySelector('[data-current]');
+        function update() {
+          const project = f.project.value;
+          const prev = policy[project] || choices[project][0];
+          target.innerHTML = `<small>当前值 ${ui.esc(prev)} · 仅修改所选项目</small>` + (project === '磁盘空间保护'
+            ? `<label class="preview-field">最低剩余空间<input name="next" required pattern="[1-9][0-9]?%|[1-9][0-9]*G" value="${ui.esc(prev)}"></label>
+              <small>填写 1–99% 或正整数 GB（如 10G）。当前可用 128 GB，过高会暂停接收。</small>`
+            : `<label class="preview-field">${project}<select name="next">${optionsHtml(choices[project],prev)}</select></label>
+              <small>${project === '下载顺序' ? '仅改变本空间等待接收的文件顺序。' : '实际效果取决于文件系统和数据来源，建议保留默认值。'}</small>`);
+          f.next.oninput = () => { dialog.querySelector('.btn-primary').disabled = f.next.value === prev; };
+          f.next.oninput();
+        }
+        f.project.onchange = update;
+        update();
+      }
+    }
+
+    // Keep each step in the shared preview layer. The previous dialog restores focus first.
+    function afterClose(dialog, run) {
+      dialog.addEventListener('close', run, { once: true });
+      dialog.close();
+    }
+
+    function showChanges(sp) {
+      const changes = [['删除', '草稿/临时记录.txt'], ['覆盖', '项目/进度表.xlsx'], ['恢复', '项目/会议纪要.md']];
+      const rows = changes.map(([action, path]) => `<div class="setting-row"><span class="mono">${path}</span>${ui.statusBadge(action, action === '删除' ? 'red' : 'blue')}</div>`).join('');
+      const counts = '删除 1 项 · 覆盖 1 项 · 恢复 1 项';
+      const title = '检查本地改动';
+      if (sp.reverted) return ui.previewDialog({ title, bodyHtml: '<p>没有可撤销的本地差异。</p>' });
+      ui.previewAction({ title, actionLabel: '预览整空间撤销',
+        bodyHtml: `<p class="preview-note">${ui.esc(sp.name)} · 仅列出只接收空间的本地差异。撤销会影响整个空间。</p>${rows}<small>第 1 页</small>`
+      }, (_, dialog) => { afterClose(dialog, preview); return false; });
+
+      function preview() {
+        const dialog = ui.previewAction({ title: '预览整空间撤销', actionLabel: '继续确认',
+          bodyHtml: `<strong>${ui.esc(sp.name)}</strong><strong>${counts}</strong><small>只接收空间将按对端版本重新同步。以下包含所有页的差异，操作期间请勿编辑。备份约需 126 KB。</small>
+            <label><input name="backup" type="checkbox" checked> 撤销前备份将删除或覆盖的文件到应用数据目录</label>
+            <label hidden data-risk style="color:var(--red)"><input name="risk" type="checkbox"> 我了解可能永久丢失本地内容，仅本次跳过备份</label>${rows}`
+        }, form => {
+          const backup = form.elements.backup.checked;
+          if (backup || form.elements.risk.checked) afterClose(dialog, () => confirm(backup));
+          return false;
+        });
+        dialog.querySelector('.btn-primary').classList.add('revert-danger');
+        const { backup, risk } = dialog.querySelector('form').elements;
+        function update() {
+          dialog.querySelector('[data-risk]').hidden = backup.checked;
+          dialog.querySelector('.btn-primary').disabled = !backup.checked && !risk.checked;
+        }
+        backup.onchange = () => { risk.checked = false; update(); };
+        risk.onchange = update;
+      }
+
+      function confirm(backup) {
+        const dialog = ui.previewAction({ title: '确认撤销整个空间的本地改动', actionLabel: '确认',
+          bodyHtml: `<strong>${counts}</strong><p>${backup ? '将先备份受影响的本地文件。备份失败时停止撤销。' : '本次不备份。被删除或覆盖的本地内容可能无法恢复。'}</p>
+            <label class="preview-field">输入空间名称「${ui.esc(sp.name)}」确认<input name="target" autocomplete="off" required></label>
+            ${platform === 'web' ? '<label><input type="checkbox" required> 模拟管理员验证</label>' : ''}`
+        }, form => {
+          if (form.elements.target.value !== sp.name || sp.mode !== 'receiveonly' || sp.paused) return false;
+          sp.reverted = true;
+          afterClose(dialog, () => ui.previewAction({ title: '撤销结果', actionLabel: '复查差异',
+            bodyHtml: `<strong>模拟核验完成，本地差异已清空。</strong>${backup ? '<p>应用数据目录下的备份按原相对路径保留。</p><code>revert-backups/example/files</code><small>请先复制到同步空间外核对。放回只接收空间会产生新的本地差异。</small>' : '<p>本次已跳过备份。</p>'}`
+          }, (_, result) => { afterClose(result, () => showChanges(sp)); return false; }));
+          return false;
+        });
+        const target = dialog.querySelector('[name=target]');
+        target.oninput = () => { dialog.querySelector('.btn-primary').disabled = target.value !== sp.name; };
+        target.oninput();
+      }
+    }
+
+    function scan(sp, path) {
+      if (sp.paused || sp.progressScan != null) return;
+      sp.progressScan = 0;
+      if (path) ui.pushToast('仅扫描 ' + path);
+      refreshDetailOnly();
+      const timer = setInterval(() => {
+        sp.progressScan += 25;
+        if (sp.paused || sp.progressScan >= 100) {
+          clearInterval(timer);
+          sp.progressScan = null;
+          if (!sp.paused) {
+            sp.lastScan = '刚刚';
+            if (sp.watchFailed && !path) sp.watchRecovered = true;
+          }
+        }
+        if (sp.id === activeId) refreshDetailOnly();
+      }, 500);
+    }
+
+    function showErrors(sp) {
+      const dialog = ui.previewDialog({ title: '文件错误', bodyHtml: `<small>第 1 页 · 按路径局部扫描，路径失效时不会扫描整个空间。</small>
+        ${[['权限不足', '标志/草稿.png'], ['文件被占用', '组件库/预览.psd']].map(([type,path]) => `<div class="setting-row"><span>${path} · ${type}</span>
+        <button type="button" class="btn btn-sm" data-file="${path}">局部扫描</button></div>`).join('')}` });
+      dialog.querySelectorAll('[data-file]').forEach(btn => {
+        btn.onclick = () => { dialog.close(); scan(sp, btn.dataset.file); };
+      });
+    }
+
+    const replicas = {};
+    function replicaPath(input) {
+      const value = input.trim().replace(/\\/g,'/').replace(/\/+$/, '');
+      if (/(^|\/)\.{1,2}(\/|$)/.test(value) || value.includes('//')) return '';
+      if (platform === 'web') return /^\/data\/synccat\/[^/]+$/.test(value) ? value : '';
+      return /^[a-z]:\/[^:]+$/i.test(value) ? value.toLowerCase() : '';
+    }
+
+    function acceptReplica() {
+      const path = platform === 'web' ? '/data/synccat/cipher' : 'D:\\SyncCat\\密文归档';
+      ui.previewAction({ title: '接受加密副本', actionLabel: '接受分享', bodyHtml:
+        '<strong>密文归档 · Office-PC-B</strong><p>只接收密文。请选择独立空目录，不能在此设备浏览或编辑明文。</p>' + localDirectoryField(path)
+      }, form => {
+        const dir = form.elements.directory.value.trim();
+        const path = replicaPath(dir);
+        const conflict = SPACES_DATA.some(s => {
+          const existing = replicaPath(platform === 'web' ? s.webPath : s.pcPath);
+          return existing && (existing === path || path.startsWith(existing + '/') || existing.startsWith(path + '/'));
+        });
+        if (!path || conflict || replicas[platform]) {
+          ui.pushToast('请选择独立空目录'); return false;
+        }
+        host.querySelector('#cipherInvitation').classList.add('hidden');
+        addSpace('cipher-01','密文归档',dir,true,'receiveencrypted');
+        replicas[platform] = getActiveSpace();
+      });
+    }
+
     function buildDetailPaneHtml() {
       const sp = getActiveSpace();
       const localPath = platform === 'web' ? sp.webPath : sp.pcPath;
@@ -459,13 +675,18 @@
           </div>
           <div class="header-actions">
             ${ui.iconBtn({ icon: 'sync', label: '扫描此空间', tip: '立即扫描当前空间本地变更', id: 'btnSpaceScan' })}
-            ${ui.iconBtn({ icon: 'folderOpen', label: '浏览空间', tip: openBtnTip, id: 'btnSpaceBrowse' })}
+            ${sp.mode === 'receiveencrypted' ? '' : ui.iconBtn({ icon: 'folderOpen', label: '浏览空间', tip: openBtnTip, id: 'btnSpaceBrowse' })}
             ${ui.iconBtn({ icon: sp.paused ? 'play' : 'pause', id: 'btnSpacePause', label: sp.paused ? '恢复同步' : '暂停同步', tip: sp.paused ? '恢复此空间同步' : '暂停此空间同步' })}
           </div>
         </div>`;
 
+      if (sp.mode === 'receiveencrypted') return detailHeaderHtml + ui.panelCard({
+        title: '加密副本', bodyHtml: `<p>只接收密文 · Office-PC-B</p><code>${ui.esc(localPath)}</code><p class="preview-note">本机不能浏览或编辑明文。请在可信客户端保管恢复凭据。</p>`
+      });
       const detailCardHtml = ui.panelCard({
         title: '空间详情',
+        rightHtml: `<div class="header-actions">${sp.watchFailed ? '<button class="btn btn-sm" data-native="errors">查看 2 项文件错误</button>' : ''}
+          <button class="btn btn-sm" data-native-stats>查看最近扫描与文件</button></div>`,
         bodyHtml: `
           <div class="kv-grid-4">
             <div class="kv-cell">
@@ -487,7 +708,10 @@
                 <span class="mono" style="font-size:11.5px;font-weight:650;">${sp.progress}%</span>
               </div>
             </div>
-          </div>`
+          </div>
+          <p class="kpi-sub" data-stats hidden>最近扫描 ${sp.lastScan || '今天 14:20'} · 最近文件 ${ui.esc(sp.history[0]?.path || '暂无记录')}</p>
+          ${sp.progressScan != null ? `<div class="kpi-sub">扫描中 ${sp.progressScan}% ${ui.progressBar(sp.progressScan, false)}</div>` : ''}
+          ${sp.watchRecovered ? '<small style="color:var(--green)">监听已恢复 · 刚刚</small>' : sp.watchFailed ? `<div style="color:var(--amber)">监听异常。${sp.interval === 0 ? '请检查扫描设置。' : '定期扫描已启用。'} <button class="btn btn-sm" data-rescan>手动扫描</button></div>` : ''}`
       });
 
       function progressLabel(peer) {
@@ -502,7 +726,7 @@
             <button type="button" class="btn btn-sm" data-share-peer="${ui.esc(peerKey(p.name))}">${ui.esc(peerName(p.name))}</button>
             ${p.tag && peerKey(p.name) === p.name ? ` <span class="badge badge-gray" style="font-size:10px;padding:1px 6px;">${ui.esc(p.tag)}</span>` : ''}
           </td>
-          <td>${ui.statusBadge(p.share || '已共享', p.share === '邀请已发出' ? 'amber' : 'green')}
+          <td>${p.encrypted ? '加密副本 · ' : ''}${ui.statusBadge(p.share || '已共享', p.share === '邀请已发出' ? 'amber' : 'green')}
             <button type="button" class="btn btn-sm" data-stop-share="${ui.esc(p.name)}">${p.share === '邀请已发出' ? '撤回邀请' : '停止分享'}</button></td>
           <td>
             <span style="display:inline-flex;align-items:center;gap:6px;">
@@ -588,28 +812,7 @@
                 ${sp.joined ? `<option value="receiveonly" ${sp.mode === 'receiveonly' ? 'selected' : ''}>固定只读接收</option>` : ''}
               </select>
             </div>
-            <div class="setting-row">
-              <div class="setting-info">
-                <span class="setting-name">历史版本保留 <span class="tip-icon" style="width:14px;height:14px;font-size:9px;" data-tip="封装 Syncthing File Versioning，防止误删或覆盖。">?</span></span>
-                <span class="setting-desc">远端覆盖或删除文件时在本机留存旧版本</span>
-              </div>
-              <select class="select-sm" data-setting="versioning">
-                <option value="simple5" ${sp.versioning === 'simple5' ? 'selected' : ''}>简洁保留 (最近 5 个版本)</option>
-                <option value="staggered30" ${sp.versioning === 'staggered30' ? 'selected' : ''}>阶段清理 (保留 30 天)</option>
-                <option value="none" ${sp.versioning === 'none' ? 'selected' : ''}>关闭版本保留</option>
-              </select>
-            </div>
-            <div class="setting-row">
-              <div class="setting-info">
-                <span class="setting-name">扫描与监听策略</span>
-                <span class="setting-desc">文件系统监听与后台全盘扫描兜底频率</span>
-              </div>
-              <select class="select-sm" data-setting="scanMode">
-                <option value="watch60" ${sp.scanMode === 'watch60' ? 'selected' : ''}>实时监听 + 每 60s 校验</option>
-                <option value="scan300" ${sp.scanMode === 'scan300' ? 'selected' : ''}>实时监听 + 每 5 分钟校验</option>
-                <option value="manual" ${sp.scanMode === 'manual' ? 'selected' : ''}>仅手动触发扫描</option>
-              </select>
-            </div>
+            ${nativeSettings(sp)}
             <div class="setting-row">
               <div class="setting-info">
                 <span class="setting-name">忽略规则 (.stignore)</span>
@@ -639,7 +842,8 @@
       listEl.querySelectorAll('[data-sub-scan]').forEach(btn => {
         btn.addEventListener('click', (e) => {
           e.stopPropagation();
-          ui.pushToast(`已触发子目录局部快扫：${btn.dataset.subScan}`);
+          const space = SPACES_DATA.find(item => btn.dataset.subScan.startsWith(item.name + '/'));
+          if (space) scan(space, btn.dataset.subScan);
         });
       });
     }
@@ -647,8 +851,18 @@
     function bindDetailEvents() {
       const detailEl = host.querySelector('#spacesDetailPane');
       if (!detailEl) return;
-      detailEl.querySelector('#btnSpaceScan')?.addEventListener('click', () => {
-        ui.pushToast(`已触发「${getActiveSpace().name}」增量扫描`);
+      detailEl.querySelectorAll('[data-native]').forEach(btn => {
+        if (getActiveSpace().paused && ['changes', 'errors'].includes(btn.dataset.native)) btn.disabled = true;
+        btn.onclick = () => editNative(getActiveSpace(), btn.dataset.native);
+      });
+      detailEl.querySelectorAll('#btnSpaceScan, [data-rescan]').forEach(btn => {
+        btn.disabled = getActiveSpace().paused || getActiveSpace().progressScan != null;
+        btn.onclick = () => scan(getActiveSpace());
+      });
+      detailEl.querySelector('[data-native-stats]')?.addEventListener('click', e => {
+        const stats = detailEl.querySelector('[data-stats]');
+        stats.hidden = !stats.hidden;
+        e.target.textContent = stats.hidden ? '查看最近扫描与文件' : '收起';
       });
       detailEl.querySelector('#btnSpaceIgnoreRules')?.addEventListener('click', () => {
         const space = getActiveSpace();
@@ -730,6 +944,7 @@
             return;
           }
           sp[sel.dataset.setting] = sel.value;
+          refreshDetailOnly();
           const label = sel.options[sel.selectedIndex].textContent;
           ui.pushToast(`「${sp.name}」已更新设置：${label}`);
         });
@@ -780,6 +995,11 @@
             <div class="space-list-scroll" id="spaceListScroll">
               <div class="space-list-content">
                 <div id="spaceListRows">${buildMasterListRowsHtml()}</div>
+                <section class="space-invitation" id="cipherInvitation">
+                  <p class="space-invitation-meta">密文归档 · Office-PC-B</p>
+                  <div class="header-actions space-invitation-actions"><small>需加密接收</small>
+                    <button class="btn btn-sm" type="button" id="acceptCipher">接受加密副本</button></div>
+                </section>
                 <section class="space-invitation" id="spaceIncoming" aria-labelledby="spaceInvitationLabel">
                   <div class="space-invitation-summary">
                     <span class="space-invitation-icon" aria-hidden="true">${ui.icons.mail}</span>
@@ -809,6 +1029,7 @@
           </section>
         </div>`;
 
+      host.querySelector('#acceptCipher').onclick = acceptReplica;
       host.querySelector('#btnSpaceCreate').addEventListener('click', openCreate);
       host.querySelector('#btnSpaceJoinLink').addEventListener('click', openJoinLink);
       host.querySelector('#btnSpaceAccept').addEventListener('click', () => openIncomingInvitation(true));
@@ -824,6 +1045,11 @@
       bindDetailEvents();
     }
 
+    document.addEventListener('native-archive-change', ({ detail }) => {
+      const space = SPACES_DATA.find(item => item.name === detail.space);
+      if (space) space.versioning = detail.key;
+      refreshDetailOnly();
+    });
     renderShell();
 
     return {
@@ -835,7 +1061,7 @@
         selectSpace(id);
       },
       addPairedDevice(name) { if (!pairedDevices.includes(name)) pairedDevices.push(name); },
-      getNames: () => SPACES_DATA.map(space => space.name),
+      getNames: () => SPACES_DATA.filter(s => s.mode !== 'receiveencrypted').map(space => space.name),
       markConflictResolved(file) {
         if (!file) return;
         const space = SPACES_DATA.find(item => item.name === file.space);
@@ -860,15 +1086,20 @@
         searchQuery = '';
         host.querySelector('#spaceSearchInput').value = '';
         selectSpace(space.id);
-        if (focusVersioning) {
-          const field = host.querySelector('[data-setting="versioning"]');
+        if (focusVersioning && space.mode !== 'receiveencrypted') {
+          const field = host.querySelector('[data-native="archive"]');
           field.scrollIntoView({ block: 'nearest' });
           field.focus({ preventScroll: true });
         }
       },
-      getVersioning: name => SPACES_DATA.find(item => item.name === name)?.versioning,
+      getVersioning: name => global.nativeArchive.strategy(name, SPACES_DATA.find(item => item.name === name)?.versioning),
       setPlatform(nextPlatform) {
+        const old = SPACES_DATA.indexOf(replicas[platform]);
+        if (old >= 0) SPACES_DATA.splice(old, 1);
         platform = nextPlatform === 'web' ? 'web' : 'pc';
+        if (replicas[platform]) SPACES_DATA.push(replicas[platform]);
+        else if (activeId === 'cipher-01') activeId = SPACES_DATA[0].id;
+        host.querySelector('#cipherInvitation').classList.toggle('hidden', !!replicas[platform]);
         host.querySelector('#spaceIncoming').classList.toggle('hidden', platform === 'web' || !invitationPending);
         refreshListAndDetail();
       }

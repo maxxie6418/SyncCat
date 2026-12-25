@@ -277,6 +277,12 @@ func TestBackupLocalRetentionAndRestore(t *testing.T) {
 	}
 	backup(a, first, "source A")
 	idA := snapshots(a, 1)[0].ID
+	if ok, e := b.snapshotHasFile(ctx, repo, env, a, idA, first, "sample.txt"); e != nil || !ok {
+		t.Fatal("file missing", e)
+	}
+	if ok, e := b.snapshotHasFile(ctx, repo, env, a, idA, first, "absent.txt"); e != nil || ok {
+		t.Fatal("unexpected file", e)
+	}
 	next := a
 	next.Space, next.Name = "B", "second"
 	if _, err := b.save(next); !errors.Is(err, errBackupIdentity) {

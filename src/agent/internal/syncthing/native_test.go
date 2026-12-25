@@ -90,6 +90,74 @@ func TestNativeTools(t *testing.T) {
 			t.Fatalf("strategy %s %v", s.Strategy, err)
 		}
 	}
+	base := filepath.Join(root, "archive")
+	if destination := os.Getenv("SYNCCAT_TEST_ARCHIVE_PARENT"); destination != "" {
+		parent, e := os.MkdirTemp(destination, "synccat-test-")
+		if e != nil {
+			t.Fatal(e)
+		}
+		t.Cleanup(func() { os.RemoveAll(parent) })
+		base = filepath.Join(parent, "archive")
+	}
+	if e = os.Mkdir(base, 0700); e != nil {
+		t.Fatal(e)
+	}
+	change := func(location string) error {
+		current, err := m.SpaceVersionSettings(ctx, id, nil)
+		if err != nil {
+			return err
+		}
+		current, err = m.SpaceVersionSettings(ctx, id, &VersionSettings{Strategy: "simple", Count: 4, Previous: current.Previous, Archive: &location})
+		if err == nil && (current.Archive == nil || *current.Archive != location || !current.Editable) {
+			t.Fatalf("settings %+v", current)
+		}
+		return err
+	}
+	if change(dir) == nil {
+		t.Fatal("archive inside sync root")
+	}
+	if e = change(base); e != nil {
+		t.Fatal(e)
+	}
+	v, e := m.Versioning(ctx, id)
+	if e != nil {
+		t.Fatal(e)
+	}
+	actions, e := m.OpenArchiveDirectory(ctx, id, v, true)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = actions.WriteFile("sample", []byte("prior"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	actions.Close()
+	if err := os.Rename(filepath.Join(base, archiveLeaf(id)), filepath.Join(base, "offline")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.OpenArchiveDirectory(ctx, id, v, true); err == nil {
+		t.Fatal("missing archive accepted")
+	}
+	if change(base) == nil {
+		t.Fatal("recreated an offline archive")
+	}
+	if err := os.Rename(filepath.Join(base, "offline"), filepath.Join(base, archiveLeaf(id))); err != nil {
+		t.Fatal(err)
+	}
+	if e = change(""); e != nil {
+		t.Fatal(e)
+	}
+	if m.checkArchiveOverlap(base) == nil {
+		t.Fatal("archive no longer protected")
+	}
+	if e = change(base); e != nil {
+		t.Fatal(e)
+	}
+	if raw, e := os.ReadFile(filepath.Join(base, archiveLeaf(id), "actions", "sample")); e != nil || string(raw) != "prior" {
+		t.Fatal("lost history")
+	}
+	if e = change(""); e != nil {
+		t.Fatal(e)
+	}
 	// Simulate a folder joined as receive-only without changing the product's join-only rule.
 	if e = m.rest(ctx, "PATCH", "config/folders/"+id, map[string]string{"type": "receiveonly"}, nil); e != nil {
 		t.Fatal(e)

@@ -27,7 +27,7 @@ export type ActivityQuery = { batches?: string; q: string; space: string; action
 export type ResourceValues = Record<string, number>;
 export type ResourceChange = { previous: ResourceValues; next: ResourceValues };
 export type ResourceSettings = { readOnly?: boolean; current: ResourceValues; undo?: ResourceValues };
-export type VersionSettings = { strategy?: string; previous?: string; count: number; days: number; editable: boolean };
+export type VersionSettings = { archive?: string; hasNAS?: boolean; strategy?: string; previous?: string; count: number; days: number; editable: boolean };
 
 // This boundary owns the desktop transport. Shared views only consume product data.
 export const desktop = {
@@ -35,6 +35,8 @@ export const desktop = {
     const { phase } = await invoke<{ phase: string }>('update_status');
     return phase !== 'idle' && phase !== 'current';
   },
+  replica: (id: string, op: 'share' | 'verify' | 'export', deviceId = '') => invoke<boolean>('replica_key', { id, deviceId, op }),
+  privateNote: <T>(note: object) => invoke<T>('private_note', { note }),
   localFile: <T>(request: LocalFileRequest) => invoke<T>('local_file', { request }),
   spaceIgnores: (id: string, previous?: string[], rules?: string[]) => invoke<string[]>('space_ignores', { id, previous, rules }),
   spaceVersionSettings: (id: string, settings?: Omit<VersionSettings, 'editable'>) => invoke<VersionSettings>('space_version_settings', { id, settings }),
@@ -62,7 +64,7 @@ export const desktop = {
   observationQuery: (query: ObservationQuery) => invoke<ObservationPage>('observation_query', { query }),
   observationChange: (deviceId: string | null) => invoke<ObservationStatus>('observation_change', { deviceId }),
   observationExport: (query: ObservationQuery) => invoke<number | null>('observation_export', { query }),
-  accept: async (id: string, deviceId: string, mode: SyncMode) => (await invoke<Snapshot | null>('accept_space', { id, deviceId, mode })) ?? 'cancelled' as const,
+  accept: async (id: string, deviceId: string, mode: SyncMode | 'receiveencrypted') => (await invoke<Snapshot | null>('accept_space', { id, deviceId, mode })) ?? 'cancelled' as const,
   setSpaceMode: (id: string, mode: SyncMode) => invoke<Snapshot>('set_space_mode', { id, mode }),
   setPaused: (id: string, paused: boolean) => invoke<Snapshot>('set_paused', { id, paused }),
   rename: (id: string, label: string) => invoke<Snapshot>('rename_space', { id, label }),

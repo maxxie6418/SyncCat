@@ -12,6 +12,7 @@ import { PeerConfirm, useInvalidation } from './PeerConfirm';
 import { Modal } from './Modal';
 import { SendLinkDialog } from './LinkInvites';
 import { SpaceStorageSelect } from './SpaceStorageSelect';
+import { desktop } from './runtime';
 import { SyncModeSelect } from './SyncModeSettings';
 import type { Invitation, SpaceStorage, SyncMode } from './model';
 import { Card, Icon } from './ui';
@@ -110,6 +111,8 @@ export function SpaceSharing({ space, ws, openDevice, openQueue, showConflict, c
   const [selected, setSelected] = useState('');
   const [inviting, setInviting] = useState<'device' | 'link'>();
   const [checking, setChecking] = useState(false);
+  const [encrypted, setEncrypted] = useState(false);
+  const [savingKey, setSavingKey] = useState(false);
   const [inviteError, setInviteError] = useState('');
   const [stopping, setStopping] = useState<{ id: string; pending: boolean }>();
   const { snapshot } = ws;
@@ -126,12 +129,13 @@ export function SpaceSharing({ space, ws, openDevice, openQueue, showConflict, c
   const target = available.find(device => device.id === selected);
   const stopRow = rows.find(row => row.peer.deviceId === stopping?.id);
   const stopChanged = !stopRow || stopping?.pending !== (stopRow.state === 'invited');
-  const busy = Boolean(ws.pending);
-  const disabled = busy || snapshot?.engineState !== 'ready';
+  const busy = Boolean(ws.pending) || savingKey;
+  const disabled = space.type === 'receiveencrypted' || busy || snapshot?.engineState !== 'ready';
   const label = space.label || space.id;
   const noCandidate = !snapshot?.devices ? '设备列表待读取' : devices.size ? '全部已配对设备均已登记分享' : '尚未配对设备';
 
   function closeInvite() {
+    setEncrypted(false);
     setInviting(undefined);
     setSelected('');
     setInviteError('');
@@ -141,6 +145,16 @@ export function SpaceSharing({ space, ws, openDevice, openQueue, showConflict, c
     event.preventDefault();
     if (disabled || !target) return;
     setInviteError('');
+    if (encrypted && !ws.web) {
+      setSavingKey(true);
+      try {
+        if (await desktop.replica(space.id, 'share', target.id)) {
+          closeInvite(); await ws.refresh();
+        }
+      } catch (error) { setInviteError(String(error)); }
+      finally { setSavingKey(false); }
+      return;
+    }
     const result = await ws.share('share_space', space.id, target.id);
     if (result.ok) closeInvite();
     else setInviteError(result.error);
@@ -168,7 +182,7 @@ export function SpaceSharing({ space, ws, openDevice, openQueue, showConflict, c
             {device ? <button type="button" className="text-btn" title={name + ' · ' + id} onClick={() => openDevice(id)}>{name}</button> : <strong>{name}</strong>}
           </div>
           <div className="share-relation">
-            <span>{shareStatus(cached && peer.observedAt ? { ...peer, stale: true } : peer)}</span>
+            <span>{space.devices?.some(d => d.deviceID === id && d.encrypted) && "加密副本 · "}{shareStatus(cached && peer.observedAt ? { ...peer, stale: true } : peer)}</span>
             <button type="button" className="btn" disabled={disabled} onClick={() => setStopping({ id, pending })}>{pending ? '撤回邀请' : '停止分享'}</button>
           </div>
           <div className="share-connection" data-online={device?.connected && !device.paused}>{device ? device.connected && !device.paused
@@ -196,7 +210,7 @@ export function SpaceSharing({ space, ws, openDevice, openQueue, showConflict, c
     {inviting === 'link' && <SendLinkDialog ws={ws} folderId={space.id} disabled={disabled} close={closeInvite} />}
     {inviting === 'device' && <Modal title="邀请设备加入空间" size="medium" busy={busy} onCancel={closeInvite} onSubmit={share} actions={<>
       <button type="button" className="btn" disabled={busy} onClick={closeInvite}>取消</button>
-      <button type="submit" className="btn primary" disabled={!target || disabled}>发出邀请</button>
+      <button type="submit" className="btn primary" disabled={!target || disabled}>{encrypted ? '导出凭据并邀请' : '发出邀请'}</button>
     </>}>
       <p><strong>{label}</strong> · 本机{space.type && space.type !== 'receiveencrypted' ? syncModeLabels[space.type] : '同步空间'}</p>
       <label className="app-modal-field">已配对设备
@@ -205,6 +219,8 @@ export function SpaceSharing({ space, ws, openDevice, openQueue, showConflict, c
           {available.map(device => <option value={device.id} key={device.id}>{deviceName(device.id, device)} · {device.id.split('-')[0]} · {deviceSyncStatus(device).label}</option>)}
         </select>
       </label>
+      {!ws.web && <label><input type="checkbox" checked={encrypted} disabled={busy} onChange={e => setEncrypted(e.target.checked)} /> 向此设备发送加密副本</label>}
+      {encrypted && <small>仅用于新建密文副本。先把明文恢复文件离线保管，切勿交给接收节点。可信端引擎配置也含解密凭据。邀请失败时仍需保管已导出的文件。</small>}
       {target && <div className="sp-confirm-path"><small>核对目标设备 ID</small><code>{target.id}</code></div>}
       <small>{target && (!target.connected || target.paused) ? '邀请会先在本机登记，建立同步连接后再发送。' : ''}请在对端的「同步空间」接受分享，选择新目录或空目录。</small>
       {inviteError && <p className="app-modal-problem" role="alert">{inviteError}</p>}
@@ -234,12 +250,12 @@ function AcceptSpace({ invite, ws, dismiss, accepted }: { invite: Invitation; ws
   const busy = Boolean(ws.pending);
   const source = ws.snapshot?.devices?.find(device => device.id === invite.deviceId);
   const connected = source?.connected && !source.paused;
-  const invalid = useInvalidation(!currentInvite(ws, invite) || invite.encrypted ? '邀请已变化或暂不可用，请关闭后重新核对。' : '');
+  const invalid = useInvalidation(!currentInvite(ws, invite) || invite.remoteEncrypted ? '邀请已变化或暂不可用，请关闭后重新核对。' : '');
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (busy || !connected || invalid || ws.web && !directory.trim()) return;
     setError('');
-    const result = await ws.accept(invite.folderId, invite.deviceId, mode, ws.web ? directory : undefined, storage);
+    const result = await ws.accept(invite.folderId, invite.deviceId, invite.encrypted ? 'receiveencrypted' : mode, ws.web ? directory : undefined, storage);
     if (result.ok) accepted();
     else setError(result.error);
   }
@@ -253,9 +269,10 @@ function AcceptSpace({ invite, ws, dismiss, accepted }: { invite: Invitation; ws
       <SpaceStorageSelect value={storage} onChange={setStorage} snapshot={ws.snapshot} disabled={busy}
           directory={directory} select={setDirectory} />
     </>}
+    {invite.encrypted ? <p>只接收密文。请选择独立空目录，不能在此设备浏览或编辑明文。</p> : <>
     <SyncModeSelect mode={mode} change={setMode} locked={busy} allowReceive />
     <small>{mode === 'receiveonly' ? '本机修改不会向对端发送。此模式在加入后锁定。'
-      : mode === 'sendonly' ? '本机只发送变更，不接收对端文件。' : '两端的文件变更和删除都会同步。'}首次接收请选择空文件夹或新建文件夹。</small>
+      : mode === 'sendonly' ? '本机只发送变更，不接收对端文件。' : '两端的文件变更和删除都会同步。'}首次接收请选择空文件夹或新建文件夹。</small></>}
     {invalid ? <small role="alert">{invalid}</small> : !connected ? <small>等待来源设备连接。</small> : null}
     {error ? <p className="app-modal-problem" role="alert">{error}</p> : null}
   </Modal>;
@@ -310,7 +327,7 @@ export function SpaceInvitations({ ws, onAccepted, focusOnOpen, compact }: {
               ? <small>{invite.encrypted ? '需加密接收' : device?.paused ? '同步已暂停' : '等待连接'}</small> : null}
           </div>
           <div className="sp-incoming-actions">
-            <button className="btn primary" title="选择空文件夹或新建文件夹" disabled={busy || invite.encrypted || !device?.connected || device.paused}
+            <button className="btn primary" title="选择空文件夹或新建文件夹" disabled={busy || invite.remoteEncrypted || !device?.connected || device.paused}
               onClick={() => setAccepting(invite)}>接受</button>
             <button className="btn" disabled={busy} onClick={() => setRejecting(invite)}>拒绝</button>
           </div>

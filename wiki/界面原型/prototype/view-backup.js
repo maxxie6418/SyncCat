@@ -137,15 +137,15 @@
       return '';
     }
 
-    function editJob(job) {
-      const initial = job || { name: '', space: spaces[0], target: 's3', schedule: 'daily', retain: 12, destination: {} };
+    function editJob(job, scope) {
+      const initial = job || { name: '', space: scope || spaces[0], target: 's3', schedule: 'daily', retain: 12, destination: {} };
       const options = (values, selected) => Object.entries(values).map(([value, label]) =>
         `<option value="${ui.esc(value)}"${value === selected ? ' selected' : ''}>${ui.esc(label)}</option>`).join('');
       const dialog = ui.previewDialog({
         title: job ? '编辑备份任务' : '新建备份任务', size: 'm', actionLabel: job ? '保存任务' : '创建任务',
         bodyHtml: `<div class="backup-form">
           <label class="preview-field"><span>任务名称</span><input name="name" required maxlength="48" value="${ui.esc(initial.name)}"></label>
-          <label class="preview-field"><span>来源空间</span><select name="space">${options(Object.fromEntries(spaces.map(x => [x, x])), initial.space)}</select></label>
+          <label class="preview-field"><span>来源空间</span><select name="space">${options(Object.fromEntries((scope ? [scope] : spaces).map(x => [x, x])), initial.space)}</select></label>
           <label class="preview-field"><span>备份目标</span><select name="target">${options(Object.fromEntries(Object.entries(targets).map(([key, value]) => [key, value.label])), initial.target)}</select></label>
           <div class="backup-destination" data-backup-destination></div>
           <div class="backup-destination"><div class="records-filter-row"><button type="button" class="btn btn-sm" data-test-destination>校验目标</button><span class="kpi-sub" data-destination-result role="status"></span></div></div>
@@ -255,7 +255,78 @@
       }
     });
     render();
-    return { setPlatform(value) { platform = value; render(); } };
+    function plans(name) {
+      const jobs = jobsByNode[platform].filter(job => job.space === name);
+      const dialog = ui.previewDialog({
+        title: '空间冷备计划', size: 'm',
+        bodyHtml: `<strong>${ui.esc(name)}</strong><div class="native-backup-list">
+          ${jobs.map((job, i) => `<div class="native-backup-row"><div><strong>${ui.esc(job.name)}</strong>
+          <div class="kpi-sub">${job.enabled ? schedules[job.schedule] : '已暂停'} · 保留 ${job.retain} 份</div></div>
+          <button type="button" class="btn btn-sm" data-plan="${i}" ${job.running ? 'disabled' : ''}>编辑备份计划</button></div>`).join('') || '<div class="kpi-sub">此空间暂无冷备计划。</div>'}
+          <button type="button" class="btn btn-primary" data-plan="new">新建备份计划</button></div>`
+      });
+      dialog.addEventListener('click', event => {
+        const button = event.target.closest('[data-plan]');
+        if (!button) return;
+        dialog.addEventListener('close', () => editJob(jobs[button.dataset.plan], name), { once: true });
+        dialog.close();
+      });
+    }
+
+    function snapshots(host, name, path) {
+      const jobs = jobsByNode[platform].filter(job => job.space === name);
+      const samples = ['ob/项目/交付清单.md', '会议纪要/评审记录.txt', '标志/猫头线条对照.png'];
+      host.innerHTML = `<div class="native-backup-list">
+        <strong>Restic 冷备 · ${ui.esc(name)}</strong>
+        ${path ? `<div class="records-path mono">${ui.esc(path)}</div>` : ''}
+        <div class="kpi-sub">按计划保存快照。恢复会将整个快照提取至隔离目录，保留当前空间文件。</div>
+        ${jobs.map((job, i) => `<section class="native-snapshots">
+          <div class="native-backup-row"><strong>${ui.esc(job.name)}</strong>
+            <button type="button" class="btn btn-sm" data-list="${i}">查看快照</button></div>
+          <div data-snapshot-rows></div></section>`).join('') || '<p class="kpi-sub">此空间暂无关联的冷备计划。</p>'}
+      </div>`;
+      host.onclick = event => {
+        const button = event.target.closest('button');
+        if (!button) return;
+        const panel = button.closest('.native-snapshots');
+        if (!panel) return;
+        const job = jobs[panel.querySelector('[data-list]').dataset.list];
+        if (button.hasAttribute('data-list')) {
+          panel.querySelector('[data-snapshot-rows]').innerHTML = job.snapshots.map((item, i) =>
+            `<div class="native-backup-row" data-snapshot="${i}">
+              <time class="mono">${item.at} · ${item.size}</time>
+              ${path ? '<button type="button" class="btn btn-sm" data-check-file>查询此文件</button>' : ''}
+              <button type="button" class="btn btn-sm" data-verify>${item.checked ? '校验通过' : '校验快照'}</button>
+              <button type="button" class="btn btn-sm" data-isolate>恢复到隔离目录</button></div>`).join('') || '<p class="kpi-sub">尚无快照。</p>';
+          return;
+        }
+        const item = job.snapshots[button.closest('[data-snapshot]').dataset.snapshot];
+        if (button.hasAttribute('data-check-file')) {
+          button.textContent = samples.includes(path) ? '冷备中有此文件' : '此路径未找到';
+          button.disabled = true;
+        } else if (button.hasAttribute('data-verify')) {
+          item.checked = true;
+          button.textContent = '校验通过';
+          render();
+        } else if (button.hasAttribute('data-isolate')) {
+          button.dataset.confirm = 'yes';
+          button.removeAttribute('data-isolate');
+          button.textContent = '确认提取整个快照';
+        } else if (button.dataset.confirm) {
+          button.textContent = '已恢复到隔离目录 · 演示';
+          button.disabled = true;
+        }
+      };
+    }
+    global.nativeBackup = {
+      get platform() { return platform; }, plans, snapshots,
+      archiveIssue: directory => locationIssue('local', { directory }).replace('备份路径', '归档位置'),
+      query(name, path) {
+        const dialog = ui.previewDialog({ title: '查询此文件的冷备快照', size: 'm', bodyHtml: '<div data-file-backup></div>' });
+        snapshots(dialog.querySelector('[data-file-backup]'), name, path);
+      }
+    };
+    return { setPlatform(value) { platform = value; render(); document.dispatchEvent(new Event('native-backup-update')); } };
   }
 
   global.renderBackupPage = renderBackupPage;

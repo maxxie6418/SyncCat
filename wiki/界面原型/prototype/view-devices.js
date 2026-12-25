@@ -1,7 +1,7 @@
 /* 设备管理原型：本机资料、网络状态和对端策略。 */
 (function (global) {
   const ui = global.SyncCatUI;
-  const appVersion = 'v0.7.6';
+  const appVersion = 'v' + global.syncCatPreviewVersion;
   const engineVersion = 'v2.1.7';
   // 与本轮候选版本一致的原型样例。
   const tailscaleVersion = 'v1.104.7';

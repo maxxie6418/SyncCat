@@ -87,9 +87,20 @@
       title: '恢复管理',
       tip: '在当前节点处理冲突，或导出已留存的旧版本。导出会保存一份独立副本。',
       rightHtml: '<span class="records-scope" data-recovery-scope></span>'
-    }) + ui.previewTabs('recovery', '恢复管理分类', { conflicts: '冲突处理', versions: '历史版本' }) + `
+    }) + ui.previewTabs('recovery', '恢复管理分类', { conflicts: '冲突处理', versions: '历史版本', backups: '冷备快照' }) + `
       <section class="records-pane" id="recovery-pane-conflicts" role="tabpanel" aria-labelledby="recovery-tab-conflicts"></section>
-      <section class="records-pane" id="recovery-pane-versions" role="tabpanel" aria-labelledby="recovery-tab-versions" hidden></section>`;
+      <section class="records-pane" id="recovery-pane-versions" role="tabpanel" aria-labelledby="recovery-tab-versions" hidden></section>
+      <section class="records-pane" id="recovery-pane-backups" role="tabpanel" aria-labelledby="recovery-tab-backups" hidden>
+        <div class="card"><div class="card-header"><h2 class="card-title">此空间的冷备</h2>
+        <select class="select-sm" aria-label="冷备来源空间" data-backup-space>${initialPreview.spaces.map(name => `<option>${ui.esc(name)}</option>`).join('')}</select></div>
+        <div data-backup-results></div></div>
+      </section>`;
+    const source = host.querySelector('[data-backup-space]');
+    const refreshBackups = () => global.nativeBackup?.snapshots(host.querySelector('[data-backup-results]'), source.value);
+    source.onchange = refreshBackups;
+    document.addEventListener('native-backup-update', () => {
+      if (!source.closest('[role=tabpanel]').hidden) refreshBackups();
+    });
     const conflictsPane = host.querySelector('#recovery-pane-conflicts');
     const archive = createRecoveryArchive(host.querySelector('#recovery-pane-versions'), initialPreview, {
       getVersioning,
@@ -102,6 +113,7 @@
       }
     });
     const showTab = ui.bindPreviewTabs(host.querySelector('[role="tablist"]'), key => {
+      if (key === 'backups') refreshBackups();
       if (key === 'versions') archive.refresh({ locate: true });
     });
 
@@ -186,14 +198,37 @@
       });
     }
 
-    function restoreVersion(file, version) {
+    function restoreVersion(file, version, alternate = false) {
+      const verify = preview.node === 'HomeLab-Hub' ? '<label><input type="checkbox" required> 模拟管理员验证</label>' : '';
+      if (alternate) {
+        const target = file.path.replace(/(\.[^./]+)?$/, '-恢复副本$1');
+        return ui.previewAction({
+          title: '恢复到其他位置', size: 'm', actionLabel: '新建恢复副本',
+          bodyHtml: `<p class="mono">${ui.esc(file.space)} / ${ui.esc(file.path)} · ${formatTime(version.archivedAt)}</p>
+            <p>恢复会进入同步。只能在当前空间的已有目录中新建文件，不覆盖同名文件。</p>
+            <label class="preview-field"><span>目标相对路径</span><input name="target" required maxlength="4096" value="${ui.esc(target)}"></label>
+            ${verify}<p class="backup-warning" data-restore-error role="status"></p>`
+        }, form => {
+          const path = form.elements.target.value.trim();
+          const copy = { ...file, path };
+          if (path.split('/').some(part => !part || part.startsWith('.') || part.length > 255 || /[\\:*?"<>|]/.test(part)) ||
+              !canRestore(copy, version) || readCurrent(copy) || !writeCurrent(copy, version)) {
+            form.querySelector('[data-restore-error]').textContent = '目标文件已存在或目录不可写。请选择已有目录并使用新文件名。';
+            return false;
+          }
+          preview.events.unshift({ at: '2026-12-04T15:38:00', type: 'restore', space: file.space, path, device: preview.node,
+            summary: '恢复副本已创建 · 等待同步', fileId: file.id, versionId: version.id });
+          onRestored?.();
+          ui.pushToast('已创建恢复副本 · 演示');
+        });
+      }
       const opened = readCurrent(file);
       if (!canRestore(file, version)) return;
       ui.previewAction({
         title: '原位恢复', size: 'm', actionLabel: opened ? '归档当前版并恢复' : '恢复到原路径',
         bodyHtml: `<p class="mono">${ui.esc(file.space)} / ${ui.esc(file.path)}</p>
           <p>恢复 ${formatTime(version.archivedAt)} 的版本。${opened ? '当前文件会先存入历史版本。' : '将在原路径重新创建文件。'}恢复后的文件可能同步到其他设备。</p>
-          <p class="backup-warning" data-restore-error role="status"></p>`
+          ${verify}<p class="backup-warning" data-restore-error role="status"></p>`
       }, (form, dialog) => {
         const current = readCurrent(file);
         if (current?.modifiedAt !== opened?.modifiedAt || !canRestore(file, version)) {
@@ -264,6 +299,13 @@
       selected.clear();
       conflictId = preview.getPendingConflicts()[0]?.id;
       resolution = null;
+      // One older sample edit makes application history available before the first restore.
+      const handoff = preview.getVersions('handoff');
+      if (!handoff.some(item => item.id === 'handoff-before-edit')) {
+        const content = '# 交付清单\n\n- 确认导出格式\n';
+        handoff.push({ id: 'handoff-before-edit', device: preview.node, modifiedAt: '2026-12-01T10:20:00',
+          archivedAt: '2026-12-01T11:00:00', reason: '编辑前留存', content, size: new TextEncoder().encode(content).length + ' B' });
+      }
       archive.setPreview(nextPreview);
       host.querySelector('[data-recovery-scope]').textContent = `归档节点 · ${preview.node}`;
       renderConflicts();

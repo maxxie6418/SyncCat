@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 
+mod notes;
 mod observation;
 mod sidecar;
 #[cfg(windows)]
@@ -105,6 +106,32 @@ async fn tailnet_logout(backend: State<'_, Backend>) -> CommandResult {
 
 #[derive(Default)]
 struct ExportPicker(tokio::sync::Mutex<Option<String>>);
+
+#[tauri::command]
+async fn replica_key(id: String, device_id: String, op: String, window: WebviewWindow, backend: State<'_, Backend>) -> Result<bool, String> {
+    if window.label() != "main" || !matches!(op.as_str(), "share" | "export" | "verify") {
+        return Err("只能在桌面主窗口管理恢复文件。".into());
+    }
+    let picker = rfd::AsyncFileDialog::new().set_parent(&window).add_filter("SyncCat 恢复凭据", &["json"]);
+    let file = if op == "verify" {
+        picker.set_title("核对离线恢复文件").pick_file().await
+    } else {
+        picker.set_title("保存明文恢复凭据，请选择同步空间之外的安全位置")
+            .set_file_name("SyncCat-recovery.json").save_file().await
+    };
+    let Some(file) = file else { return Ok(false) };
+    if !window.is_visible().unwrap_or(false) { return Ok(false); }
+    let result = backend.request(json!({"action":"replica_key","sub":op,"id":id,"deviceId":device_id,"path":file.path()})).await?;
+    Ok(result == Value::Bool(true))
+}
+
+#[tauri::command]
+async fn private_note(note: Value, window: WebviewWindow, backend: State<'_, Backend>) -> CommandResult {
+    if window.label() != "main" {
+        return Err("只允许桌面主窗口使用笔记。".into());
+    }
+    window.state::<notes::Notes>().request(&backend, note).await
+}
 
 #[tauri::command]
 async fn local_file(request: Value, backend: State<'_, Backend>, picker: State<'_, ExportPicker>) -> CommandResult {
@@ -494,7 +521,26 @@ async fn restart_engine(backend: State<'_, Backend>) -> CommandResult {
 
 // Building a WebView from a Windows tray callback can deadlock WebView2.
 fn create_main_window(app: &AppHandle) -> tauri::Result<()> {
-    let window = WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?.build()?;
+    let page = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let loading = page.clone();
+    let window = WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?
+        .on_page_load(move |window, payload| {
+            if matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
+                notes::loaded(window.app_handle(), &loading);
+            }
+        })
+        .build()?;
+    // CloseRequested may still be cancelled by the unsaved-draft guard.
+    // Only actual destruction revokes a main window's note sessions.
+    let closing = page.clone();
+    let handle = app.clone();
+    window.on_window_event(move |event| {
+        if matches!(event, tauri::WindowEvent::Destroyed) {
+            notes::destroyed(&handle, &closing);
+        }
+    });
+    #[cfg(windows)]
+    notes::watch_renderer(&window, page)?;
     #[cfg(windows)]
     if let Ok(hwnd) = window.hwnd() {
         taskbar::install(hwnd.0);
@@ -540,6 +586,7 @@ fn main() {
     builder
         .plugin(tauri_plugin_deep_link::init())
         .manage(Mutex::new(()))
+        .manage(notes::Notes::default())
         .manage(InviteLink::default())
         .manage(tray::Tray::default())
         .invoke_handler(tauri::generate_handler![
@@ -549,6 +596,8 @@ fn main() {
             tailnet_status,
             tailnet_change,
             tailnet_logout,
+            replica_key,
+            private_note,
             local_file,
             space_ignores,
             space_version_settings,
@@ -624,7 +673,10 @@ fn main() {
             } => api.prevent_exit(),
             RunEvent::Exit => {
                 if let Some(backend) = app.try_state::<Backend>() {
-                    tauri::async_runtime::block_on(backend.shutdown());
+                    tauri::async_runtime::block_on(async {
+                        app.state::<notes::Notes>().exit(&backend).await;
+                        backend.shutdown().await;
+                    });
                 }
             }
             #[cfg(target_os = "macos")]

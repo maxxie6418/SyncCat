@@ -22,6 +22,9 @@ func TestResourceAccess(t *testing.T) {
 		status             int
 		handler            http.HandlerFunc
 	}{
+		{"POST", "/api/console/native/query", `{"kind":"revert","space":"edit","revert":{}}`, 403, c.nativeQuery},
+		{"POST", "/api/console/native/apply", `{"kind":"revert","space":"read","revert":{}}`, 403, c.nativeQuery},
+		{"POST", "/api/console/native/query", `{"kind":"network","network":{"service":"relay","mode":"private"}}`, 403, c.nativeQuery},
 		{"POST", "/api/console/native/query", `{"kind":"browse","space":"hidden"}`, 403, c.nativeQuery},
 		{"POST", "/api/console/native/query", `{"kind":"priority","space":"edit","path":"x"}`, 403, c.nativeQuery},
 		{"POST", "/api/console/native/query", `{"kind":"peer","change":{"key":"compression"}}`, 403, c.nativeQuery},

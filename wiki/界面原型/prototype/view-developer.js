@@ -3,7 +3,7 @@
   const ui = global.SyncCatUI;
   const peers = ['Office-PC-B', 'HomeLab-Hub', 'Old-NAS', 'Mac-mini'];
   const periods = [['1', '最近 1 小时'], ['24', '最近 24 小时'], ['168', '最近 7 天']];
-  const versions = { synccat: '0.7.6', syncthing: 'v2.1.7', tsnet: 'v1.104.7' };
+  const versions = { synccat: global.syncCatPreviewVersion, syncthing: 'v2.1.7', tsnet: 'v1.104.7' };
   const base = Date.UTC(2026, 11, 4, 15, 32);
   const rows = [
     [2, 'Office-PC-B', '原生 QUIC', '已连接', '12.4 MB / 7.8 MB'],
@@ -77,6 +77,7 @@
           <span class="kpi-sub" data-diagnostic-sample>最近采样 · 暂无</span>
         </div>
         <p class="kpi-sub">一次采集一台对端，最多 15 分钟。采样期间会增加后台开销。</p>
+        <p class="kpi-sub">引擎监听地址变更 · 今天 14:26:18</p>
         <p class="kpi-sub mono">示例版本　SyncCat ${versions.synccat} · Syncthing ${versions.syncthing} · tsnet ${versions.tsnet}</p>
       </section>
       <section class="card"><div class="card-header"><h2 class="card-title">诊断记录</h2><span class="kpi-sub">仅导出模拟数据，存储缺口会写入实际导出摘要。</span></div><div data-diagnostic-history></div></section>`;

@@ -31,6 +31,7 @@ type response struct {
 }
 
 type request struct {
+	Note webadmin.NoteRequest `json:"note"`
 	syncthing.Request
 	Limits     *syncthing.RateLimits     `json:"limits"`
 	Invite     *shareinvite.Request      `json:"invite"`
@@ -50,6 +51,10 @@ func execute(ctx context.Context, manager *syncthing.Manager, network *tailnet.M
 			network.RequestPresenceProbe()
 		}
 		return manager.Snapshot(ctx), nil
+	case "replica_key":
+		return manager.ReplicaKey(ctx, req.Request)
+	case "private_note":
+		return content.PrivateNote(ctx, req.Note)
 	case "local_file":
 		return content.LocalFile(ctx, req.File)
 	case "activity_query":

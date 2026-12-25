@@ -14,15 +14,29 @@ import (
 )
 
 type folderMember struct {
-	DeviceID string `json:"deviceID"`
+	DeviceID  string `json:"deviceID"`
+	Encrypted bool   `json:"encrypted,omitempty"`
+}
+
+func (f *folderMember) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		DeviceID, EncryptionPassword string
+		Encrypted                    bool
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	f.DeviceID, f.Encrypted = raw.DeviceID, raw.Encrypted || raw.EncryptionPassword != ""
+	return nil
 }
 
 type Invitation struct {
-	FolderID   string `json:"folderId"`
-	DeviceID   string `json:"deviceId"`
-	Label      string `json:"label"`
-	Encrypted  bool   `json:"encrypted,omitempty"`
-	ReceivedAt string `json:"receivedAt,omitempty"`
+	FolderID        string `json:"folderId"`
+	DeviceID        string `json:"deviceId"`
+	Label           string `json:"label"`
+	RemoteEncrypted bool   `json:"remoteEncrypted,omitempty"`
+	Encrypted       bool   `json:"encrypted,omitempty"`
+	ReceivedAt      string `json:"receivedAt,omitempty"`
 }
 
 func (m *Manager) invitations(ctx context.Context) ([]Invitation, error) {
@@ -44,7 +58,7 @@ func (m *Manager) invitations(ctx context.Context) ([]Invitation, error) {
 			if label == "" {
 				label = id
 			}
-			invite := Invitation{FolderID: id, DeviceID: device, Label: label, Encrypted: offer.ReceiveEncrypted || offer.RemoteEncrypted}
+			invite := Invitation{FolderID: id, DeviceID: device, Label: label, RemoteEncrypted: offer.RemoteEncrypted, Encrypted: offer.ReceiveEncrypted || offer.RemoteEncrypted}
 			if !offer.Time.IsZero() {
 				invite.ReceivedAt = offer.Time.UTC().Format(time.RFC3339Nano)
 			}
@@ -90,6 +104,13 @@ func (m *Manager) registerFolder(ctx context.Context, id, path, label, mode stri
 	cfg["id"], cfg["path"], cfg["label"] = id, path, label
 	cfg["paused"], cfg["type"], cfg["devices"] = true, mode, members
 	cfg["markerName"] = pendingMarker
+	if mode == "receiveencrypted" {
+		cfg["ignorePerms"] = true
+		cfg["ignoreDelete"] = false
+		// Encrypted receivers own their standard .stfolder token and cannot use ignores.
+		cfg["markerName"] = legacyMarker
+		// Keep paused through registration so the first index exchange uses the new membership.
+	}
 	writeErr := m.rest(ctx, "POST", "config/folders", cfg, nil)
 	var created Space
 	if err := m.rest(ctx, "GET", "config/folders/"+url.PathEscape(id), nil, &created); err != nil {
@@ -97,6 +118,9 @@ func (m *Manager) registerFolder(ctx context.Context, id, path, label, mode stri
 			return writeErr
 		}
 		return errMarkerPending
+	}
+	if mode == "receiveencrypted" && created.Mode == mode && created.Paused && created.MarkerName == legacyMarker && containsDir(path, created.Path) && containsDir(created.Path, path) {
+		return m.rest(ctx, "PATCH", "config/folders/"+url.PathEscape(id), map[string]bool{"paused": false}, nil)
 	}
 	if !created.Paused || created.MarkerName != pendingMarker || created.Mode != mode || !containsDir(path, created.Path) || !containsDir(created.Path, path) {
 		return errMarkerPending
@@ -109,7 +133,7 @@ func (m *Manager) acceptInvitation(ctx context.Context, req Request, device devi
 	if mode == "" {
 		mode = modeTwoWay
 	}
-	if !supportedMode(mode) {
+	if !supportedMode(mode) && mode != "receiveencrypted" {
 		return errSpaceMode
 	}
 	path, existing, err := m.invitationDestination(ctx, req, device.ID)
@@ -133,8 +157,8 @@ func (m *Manager) acceptInvitation(ctx context.Context, req Request, device devi
 	if err != nil {
 		return err
 	}
-	if offer.Encrypted {
-		return errors.New("此邀请要求加密接收，当前版本支持双向同步空间。")
+	if offer.RemoteEncrypted || offer.Encrypted != (mode == "receiveencrypted") {
+		return errors.New("邀请加密方式不一致，请重新核对。")
 	}
 	if err := m.checkEmptyInvitationDirectory(path, req.Path); err != nil {
 		return err
@@ -145,6 +169,9 @@ func (m *Manager) acceptInvitation(ctx context.Context, req Request, device devi
 func (m *Manager) invitationDestination(ctx context.Context, req Request, peer string) (string, *Space, error) {
 	path, err := m.allowedDir(req.Path)
 	if err != nil {
+		return "", nil, err
+	}
+	if err := m.checkArchiveOverlap(path); err != nil {
 		return "", nil, err
 	}
 	spaces, err := m.spaces(ctx, false)
@@ -206,6 +233,9 @@ func (m *Manager) rejectInvitation(ctx context.Context, id string, device device
 }
 
 func (m *Manager) changeSharing(ctx context.Context, folder, device string, share bool) error {
+	return m.changeSharingKey(ctx, folder, device, share, "")
+}
+func (m *Manager) changeSharingKey(ctx context.Context, folder, device string, share bool, password string) error {
 	endpoint := "config/folders/" + url.PathEscape(folder)
 	var cfg struct {
 		Type    string            `json:"type"`
@@ -237,11 +267,17 @@ func (m *Manager) changeSharing(ctx context.Context, folder, device string, shar
 			break
 		}
 	}
+	if password != "" && index >= 0 {
+		return errors.New("目标已加入该空间，不能直接转换为密文副本。")
+	}
 	if share == (index >= 0) {
 		return nil
 	}
 	if share {
-		member, err := json.Marshal(folderMember{DeviceID: device})
+		member, err := json.Marshal(struct {
+			DeviceID string `json:"deviceID"`
+			Password string `json:"encryptionPassword,omitempty"`
+		}{device, password})
 		if err != nil {
 			return err
 		}

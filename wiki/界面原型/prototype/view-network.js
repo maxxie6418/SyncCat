@@ -31,7 +31,8 @@
   }
 
   function pathLabel(entry, label = entry.pathLabel) {
-    return `<span class="net-path" data-path="${ui.esc(entry.path)}">${ui.esc(label)}</span>`;
+    const relay = entry.path === 'st-relay' ? `<small class="mono">${ui.esc(entry.address || 'relay.example.org:22067')}</small>` : '';
+    return `<span class="net-path" data-path="${ui.esc(entry.path)}">${ui.esc(label)}</span>${relay}`;
   }
 
   function nodeBadge(node) {
@@ -46,11 +47,12 @@
   function transferRow(event, localId) {
     const complete = event.status === '已完成';
     const tone = complete ? 'green' : event.status === '进行中' ? 'blue' : 'amber';
+    const relay = event.path === 'st-relay' ? '<small>' + pathLabel(event) + '</small>' : '';
     const direction = event.from === localId ? '发送' : event.to === localId ? '接收' : '未知';
     return `<tr><td class="mono">${ui.esc(event.time)}</td>
       <td class="net-file-cell"><span class="net-file-name" title="${ui.esc(event.file)}">${ui.esc(event.file)}</span><small class="net-space-inline">${ui.esc(event.space)}</small></td>
       <td class="net-space-col">${ui.esc(event.space)}</td>
-      <td>${direction}</td><td class="mono">${ui.esc(event.size)}</td>
+      <td>${direction}${relay}</td><td class="mono">${ui.esc(event.size)}</td>
       <td class="mono">${event.progress == null ? '未知' : ui.esc(event.progress) + '%'}</td><td>${ui.statusBadge(event.status, tone)}</td></tr>`;
   }
 

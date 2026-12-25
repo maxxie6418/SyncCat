@@ -1,0 +1,53 @@
+// Run from src/frontend. All operations use the offline prototype.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
+import { chromium } from 'playwright-core';
+
+const browser = await chromium.launch({channel:'chrome',headless:true});
+try {
+  const page = await browser.newPage({viewport:{width:1440,height:900}});
+  page.setDefaultTimeout(5000);
+  const issues = [];
+  page.on('pageerror', e => issues.push(e.message));
+  page.on('requestfailed', req => issues.push(req.url()));
+  const url = pathToFileURL('../../wiki/界面原型-main.html').href;
+  const nav = name => page.locator('[data-main-view="' + name + '"]').click();
+  const click = name => page.getByRole('button',{name,exact:true}).click();
+  await page.goto(url);
+  assert.equal(await page.locator('#appVersionChip').textContent(), 'v'+readFileSync('../VERSION','utf8').trim());
+  for (const [platform,other] of [['pc','HomeLab-Hub'],['web','Office-PC-A']]) {
+    if (platform === 'web') await page.locator('[data-platform=web]').click();
+    await nav('activity');
+    await page.locator('#activity-tab-batches').click();
+    await page.getByLabel('批次目标设备').selectOption(other);
+    const rows = page.locator('[data-batch-list] tbody tr');
+    assert.equal(await rows.count(),2);
+    assert.match(await rows.last().innerText(),/已追平/);
+    await page.locator('#activity-tab-history').click();
+    await page.locator('[data-check]').first().click();
+    assert.ok((await page.locator('dialog').innerText()).includes(other));
+    await page.keyboard.press('Escape');
+    await page.locator('#activity-tab-queue').click();
+    await click('优先下载');
+    await click('确认优先');
+    await page.getByText('已请求优先',{exact:true}).waitFor();
+    await nav('browser');
+    if (platform === 'web') {
+      assert.equal(await page.locator('[data-br-note]').count(),0);
+      continue;
+    }
+    await click('全局索引');
+    await page.locator('dialog [data-branch]:not([data-branch=root])').first().click();
+    await click('上一级');
+    await page.keyboard.press('Escape');
+    await page.locator('[data-check-current]').click();
+    await click('重新核验');
+    await page.keyboard.press('Escape');
+  }
+  await page.goto(url+'#note-edit');
+  await page.reload();
+  await page.locator('.pn-editor').waitFor();
+  assert.deepEqual(issues,[]);
+  console.log('Prototype version, batches, availability, priority, index and desktop-only note passed.');
+} finally { await browser.close(); }

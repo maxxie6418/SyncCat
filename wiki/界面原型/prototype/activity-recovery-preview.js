@@ -68,9 +68,9 @@
       })),
       { at: today('15:10:07'), type: 'add', space: 'Eagle 资源库', path: 'images/参考/', device: node,
         summary: '同目录新增 24 项', items: Array.from({ length: 24 }, (_, i) => `素材-${String(i + 1).padStart(2, '0')}.png`) },
-      { at: today('14:28:12'), type: 'modify', space: 'syncCat', path: 'ob/架构日志.md', device: node, summary: '对端送达未知' },
+      { at: today('14:28:12'), type: 'modify', space: 'syncCat', path: 'ob/架构日志.md', device: node, summary: '本机已修改' },
       { at: today('14:22:05'), type: 'transfer', space: 'syncCat', path: 'ob/工作流清单.txt', device: node,
-        summary: '对端已应用该版本', delivery: { node: remote, version: '2026-12-02 14:22:01 · r3', at: today('14:22:09') } },
+        summary: '本机已应用' },
       ...queue.filter(task => task.status === 'done').map(task => ({
         at: today(`${task.meta}:00`), type: 'transfer', space: task.lib, path: task.folder, device: node, summary: '本节点同步完成'
       })),

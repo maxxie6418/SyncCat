@@ -20,7 +20,7 @@
         root: [
           { kind: 'dir', target: 'ob', name: 'ob/', meta: '4 项' },
           { kind: 'file', id: 'sc-readme', name: 'SyncCat-设计备忘.md', ext: 'md', size: '18 KB', createdAt: '2026-11-24 09:12:30', modifiedAt: '2026-12-02 11:15:04', lastSyncedAt: '2026-12-02 11:15:09', synced: '已同步',
-            content: '# SyncCat 核心设计备忘\n\n- 官方 Syncthing v2.0+ 引擎零改动静默托管。\n- Go 服务通过 REST / Events API 接入，本地仅管理已配置空间。\n- Web 端严格限定目录树边界，不暴露全局磁盘。\n\n```json\n{\n  "mode": "independent",\n  "engine": "st-v2.0.7"\n}\n```' },
+            content: '# SyncCat 核心设计备忘\n\n- 官方 Syncthing v2.0+ 引擎零改动静默托管。\n- Go 服务通过 REST / Events API 接入，本地仅管理已配置空间。\n- Web 端严格限定目录树边界，不暴露全局磁盘。\n\n```json\n{\n  "mode": "independent",\n  "engine": "st-v2.1.7"\n}\n```' },
           { kind: 'file', id: 'sc-meta', name: 'space.config.json', ext: 'json', size: '1.4 KB', createdAt: '2026-11-23 15:30:00', modifiedAt: '2026-12-01 20:10:32', lastSyncedAt: '2026-12-01 20:10:36', synced: '已同步',
             content: '{\n  "folderId": "synccat-main-9a2f",\n  "label": "syncCat",\n  "versioning": "staggered-30d",\n  "watchedSubdirs": [\n    "ob/"\n  ],\n  "rescanIntervalS": 60\n}' }
         ],
@@ -290,6 +290,7 @@
     }
 
     function selectFolder(folderId) {
+      global.notePreview.detach();
       activeFolderId = folderId;
       const sp = getSpace();
       const folder = sp.folders.find(entry => entry.id === folderId);
@@ -330,7 +331,8 @@
             </div>
             <div class="browser-space-tabs">${tabsHtml}</div>
           </div>
-          <div class="header-actions">${rightControls}</div>
+          <div class="header-actions">${canRead(sp) ? `<button class="btn btn-sm" data-global-index>全局索引</button>
+            ${activeFolderId !== 'root' && canWrite() ? '<button class="btn btn-sm" data-scan-folder>扫描此目录</button>' : ''}` : ''}${rightControls}</div>
         </div>`;
     }
 
@@ -456,6 +458,7 @@
         <div class="browser-pane-head">
           <span class="card-title mono" style="font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${ui.esc(file.name)}</span>
           <div class="header-actions">
+            ${canWrite() ? '<button class="btn btn-sm" data-scan-file>扫描此文件</button>' : ''}
             ${recovery?.pending ? '<button type="button" class="btn btn-sm" data-br-conflict>处理冲突</button>' : ''}
             ${recovery?.versionId ? '<button type="button" class="btn btn-sm" data-br-history>历史版本</button>' : ''}
             ${ui.iconBtn({ icon: 'download', label: '下载文件', tip: '下载当前文件', id: 'btnBrowserDownload' })}
@@ -475,7 +478,7 @@
               <div><dt>创建时间</dt><dd class="mono">${ui.esc(file.createdAt)}</dd></div>
               <div><dt>修改时间</dt><dd class="mono">${ui.esc(file.modifiedAt)}</dd></div>
               <div><dt>本机最近应用</dt><dd class="mono">${ui.esc(file.lastSyncedAt || '未知')}</dd></div>
-              <div><dt>对端送达</dt><dd>未知</dd></div>
+              <div><dt>对端送达</dt><dd><button class="text-btn" data-check-current="${ui.esc(currentPath(folder,file))}">核验当前版本</button></dd></div>
             </dl>
           </section>
           ${bodySection}
@@ -642,6 +645,7 @@
     }
 
     function renderAll() {
+      global.notePreview.detach();
       const sp = getSpace();
       const folder = sp.folders.find(f => f.id === activeFolderId) || sp.folders[0];
       if (platform === 'web' && !webRole) {
@@ -659,6 +663,7 @@
           ${buildTopbarHtml()}
           <div class="browser-split">
             <aside class="browser-tree-col">
+              ${platform === 'pc' ? global.notePreview.button : ''}
               <div class="browser-pane-head">
                 <span class="card-title" style="font-size:12.5px;">路径文件夹</span>
                 <span class="kpi-sub mono">${sp.folders.length} 级</span>
@@ -725,7 +730,36 @@
       });
     }
 
+    function showIndex() {
+      const space = getSpace();
+      const dialog = ui.previewDialog({ title:'全局索引', bodyHtml:'<div data-index-content></div>' });
+      const body = dialog.querySelector('[data-index-content]');
+      function browse(id) {
+        const folder = space.folders.find(f => f.id === id);
+        const parent = space.folders.find(f => f.path === (folder.path.slice(0,folder.path.lastIndexOf('/')) || '/'));
+        const entries = space.entries[id] || [];
+        body.innerHTML = `<p class="preview-note">引擎索引可能包含尚未下载的文件。此处只读，每页最多 50 项。</p>
+          <div class="records-filter-row">${id !== 'root' ? `<button type="button" class="btn btn-sm" data-branch="${parent?.id || 'root'}">上一级</button>` : ''}
+            <strong>${ui.esc(space.name + folder.path)}</strong></div>
+          <dl class="records-facts">${entries.map(row => `<div><dt>${row.kind === 'dir' ?
+            `<button type="button" class="text-btn" data-branch="${row.target}">${ui.esc(row.name)}</button>` : ui.esc(row.name)}</dt>
+            <dd>${ui.esc(row.size || row.meta || '目录')}</dd></div>`).join('')}
+            ${id === 'root' ? '<div><dt>同步清单.txt</dt><dd>1.8 KB</dd></div>' : ''}</dl>`;
+      }
+      body.addEventListener('click', event => {
+        const button = event.target.closest('[data-branch]');
+        if (button) browse(button.dataset.branch);
+      });
+      browse(activeFolderId);
+    }
+
     host.addEventListener('click', event => {
+      if (event.target.closest('[data-global-index]')) showIndex();
+      if (event.target.closest('[data-scan-folder]')) ui.pushToast('已请求扫描当前目录 · 原型演示');
+      if (event.target.closest('[data-scan-file]')) ui.pushToast('已请求扫描当前文件 · 原型演示');
+      const check = event.target.closest('[data-check-current]');
+      if (check) global.checkCurrentVersion(check.dataset.checkCurrent, platform === 'web' ? 'HomeLab-Hub' : 'Office-PC-A');
+      if (platform === 'pc' && event.target.closest('[data-br-note]')) global.notePreview.open(getSpace(), host.querySelector('.browser-split'));
       if (event.target.closest('#btnBrowserOpenFolder')) ui.pushToast('本机目录样例 · ' + getSpace().pcRoot);
       if (event.target.closest('[data-web-upload]')) upload();
       if (event.target.closest('[data-web-signout]')) { webRole = ''; viewMode = 'preview'; renderAll(); }

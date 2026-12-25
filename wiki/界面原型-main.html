@@ -16,6 +16,7 @@
   <link rel="stylesheet" href="界面原型/prototype/view-settings.css" />
   <link rel="stylesheet" href="界面原型/prototype/view-activity-recovery.css" />
   <link rel="stylesheet" href="界面原型/prototype/view-archive-services.css" />
+  <link rel="stylesheet" href="界面原型/prototype/private-note.css" />
   <link rel="stylesheet" href="界面原型/prototype/motion.css" />
 </head>
 <body data-theme="light">
@@ -167,6 +168,7 @@
   </div>
 
   <!-- 可复用组件库与分页面脚本（兼容 file:// 直接打开） -->
+  <script>window.syncCatPreviewVersion = '0.7.23';</script>
   <script src="界面原型/prototype/components.js"></script>
   <script src="界面原型/prototype/service-preview.js"></script>
   <script src="界面原型/prototype/recovery-sample-images.js"></script>
@@ -180,7 +182,9 @@
   <script src="界面原型/prototype/network-topology.js"></script>
   <script src="界面原型/prototype/network-metrics.js"></script>
   <script src="界面原型/prototype/view-network.js"></script>
+  <script src="界面原型/prototype/native-archive.js"></script>
   <script src="界面原型/prototype/view-spaces.js"></script>
+  <script src="界面原型/prototype/private-note.js"></script>
   <script src="界面原型/prototype/view-browser.js"></script>
   <script src="界面原型/prototype/device-peers.js"></script>
   <script src="界面原型/prototype/device-proxy.js"></script>
@@ -345,6 +349,7 @@
       restart: services.pc.restart,
       quit: quitPreview,
       openView(view, spaceName) {
+        restoreFromTray();
         switchMainView(view);
         if (view === 'spaces' && spaceName) spacesPage.openSpace(spaceName);
         document.querySelector('[data-main-view="' + view + '"]').focus();
@@ -497,6 +502,8 @@
     let backgroundStopped = false;
     let pausedBeforeExit = false;
     function quitPreview() {
+      notePreview.lockAll();
+      restoreFromTray();
       overviewPage.closeNotifications();
       pausedBeforeExit = services.pc.getState().paused;
       if (!pausedBeforeExit) services.pc.togglePause();
@@ -507,6 +514,7 @@
       updateViewSampling();
     }
     document.getElementById('btnRestartAppPreview').addEventListener('click', event => {
+      if (!backgroundStopped) { restoreFromTray(); return; }
       backgroundStopped = false;
       appShell.classList.remove('hidden');
       trayButton.classList.toggle('hidden', activePlatform === 'web');
@@ -555,6 +563,7 @@
         const isWeb = btn.dataset.platform === 'web';
         const platformChanged = activePlatform !== btn.dataset.platform;
         if (platformChanged) {
+          restoreFromTray();
           modalLayer.querySelector('dialog[open]')?.close();
         }
         activePlatform = btn.dataset.platform;
@@ -583,6 +592,19 @@
     });
 
     const appShell = document.getElementById('appShell');
+    const reopen = document.getElementById('btnRestartAppPreview');
+    function restoreFromTray() {
+      if (!appShell.classList.contains('is-trayed')) return;
+      tray.close();
+      appShell.classList.remove('is-trayed');
+      reopen.classList.add('hidden');
+    }
+    document.querySelector('.caption-close').addEventListener('click', () => {
+      notePreview.lockAll();
+      appShell.classList.add('is-trayed');
+      reopen.classList.remove('hidden');
+      if (trayButton.getAttribute('aria-expanded') !== 'true') trayButton.click();
+    });
     if (CSS.supports('selector(select:open)')) {
       appShell.addEventListener('keydown', event => {
         // 先由浏览器收起选项，再由外层弹窗处理下一次 Escape。
@@ -670,6 +692,10 @@
     document.getElementById('btnVisualRules').addEventListener('click', () => {
       switchMainView(currentView === 'rules' ? lastContentView : 'rules');
     });
+    if (/^#note(?:-(?:edit|create|locked|clear))?$/.test(location.hash)) {
+      switchMainView('browser');
+      document.querySelector('[data-br-note]')?.click();
+    }
   </script>
 </body>
 </html>

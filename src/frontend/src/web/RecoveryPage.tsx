@@ -41,6 +41,8 @@ function useReview(url: string, writable: boolean, refresh: Selection['refresh']
 
 function VersionDetail({ space, item, refresh, writable }: Selection & { item: Version }) {
   const [confirm, setConfirm] = useState(false);
+  const [target, setTarget] = useState<string>();
+  const [backups, setBackups] = useState(false);
   const { review, notice, submit } = useReview(consoleURL('versions', { space, id: item.id, review: 'restore' }), writable, refresh);
   const params = { space, id: item.id, revision: review?.source };
   const link = consoleURL('version', params);
@@ -62,12 +64,16 @@ function VersionDetail({ space, item, refresh, writable }: Selection & { item: V
     <div className="console-actions">
       {!writable && <small>只读空间</small>}
       <a className="btn" href={link} download>导出版本</a>
-      <button className="btn primary" disabled={!review} onClick={() => setConfirm(true)}>恢复到原位置</button>
+      <button className="btn primary" disabled={!review} onClick={() => { setTarget(undefined); setConfirm(true); }}>恢复到原位置</button>
+      <button className="btn" disabled={!review} onClick={() => { setTarget(''); setConfirm(true); }}>恢复到其他位置</button>
     </div>
+    <button type="button" className="text-btn" aria-expanded={backups} onClick={() => setBackups(!backups)}>{backups ? '收起冷备快照' : '查询此文件的冷备快照'}</button>
+    {backups && <SpaceBackups key={item.path} space={space} file={item.path} />}
     {confirm && review && <VerifyDialog title="恢复历史版本" close={() => setConfirm(false)}
-      run={() => submit(consoleURL('version/restore', { space }), { id: item.id })}>
+      run={() => submit(consoleURL('version/restore', { space }), { id: item.id, target })} disabled={target !== undefined && !target.trim()}>
       <p className="archive-target">{item.path} · {archiveTime(item.archivedAt)} · {formatBytes(item.size)}</p>
-      <p>恢复会进入同步。{review.target === 'missing' ? '原位置没有文件，将新建文件。' : '将先归档当前文件，再替换为所选版本。'}</p></VerifyDialog>}
+      <p>恢复会进入同步。{target !== undefined ? '仅在当前空间已有目录中新建文件，不覆盖同名文件。' : review.target === 'missing' ? '原位置没有文件，将新建文件。' : '将先归档当前文件，再替换为所选版本。'}</p>
+      {target !== undefined && <label className="app-modal-field">目标相对路径<input required placeholder="例如 恢复副本.txt" value={target} onChange={event => setTarget(event.target.value)} /></label>}</VerifyDialog>}
   </Card>;
 }
 
@@ -320,7 +326,7 @@ export function RecoveryPage({ ws, target, initialView, initialPath, refreshConf
     <ResultNotice error={records.error} pending={!!space && !records.value} />
     {records.value?.policy === 'external' && <small>当前使用外部归档，请在对应归档工具中核对旧版。</small>}
     {['staggered', 'trashcan'].includes(records.value?.policy ?? '') && <small>当前同步归档采用{records.value?.policy === 'staggered' ? '阶梯保留' : '回收站'}。如需调整，请前往同步空间的基础设置。</small>}
-    {records.value?.engineError && <p className="muted" role="status">当前无法读取 Syncthing 同步归档。</p>}
+    {records.value?.engineError && <p className="muted" role="status">当前无法读取部分归档，请检查引擎及归档磁盘。</p>}
     {records.value && !selection.writable && <p className="muted" role="status">当前空间仅可查看和导出文件。</p>}
     {!space && <Card title="同步空间"><Blank title={chosen ? "原空间已不可用，请重新选择" : "暂无可查询空间"} /></Card>}
     {created.map((item, i) => item.space === space && records.value?.versions.some(v => v.id === item.id && v.path === item.path) &&

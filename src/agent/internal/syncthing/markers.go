@@ -39,7 +39,7 @@ func (m *Manager) markerSignature() string {
 func (m *Manager) reviewMarkers(ctx context.Context, folders []Space) {
 	for i := range folders {
 		space := &folders[i]
-		if space.MarkerName != legacyMarker && space.MarkerName != pendingMarker {
+		if space.Mode == "receiveencrypted" || space.MarkerName != legacyMarker && space.MarkerName != pendingMarker {
 			continue
 		}
 		if previous := m.markerReviews[space.ID]; time.Now().Before(previous.retryAfter) {
@@ -165,6 +165,9 @@ func (m *Manager) spaceIgnores(ctx context.Context, space Space, previous, updat
 }
 
 func (m *Manager) finishMarker(ctx context.Context, space *Space) error {
+	if space.Mode == "receiveencrypted" {
+		return nil
+	}
 	if space.MarkerName != legacyMarker && space.MarkerName != pendingMarker {
 		return nil
 	}

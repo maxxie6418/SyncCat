@@ -1,6 +1,7 @@
 /* 同一份归档数据的文件、时间和目录索引。 */
 (function (global) {
   const ui = global.SyncCatUI;
+  const origin = version => version.reason.startsWith('远端') ? '同步归档' : '应用归档';
   const layouts = { files: '文件清单', timeline: '归档时间线', folders: '目录索引' };
   const formats = { md: 'Markdown', txt: '纯文本', png: '图片', pdf: 'PDF', csv: 'CSV', json: 'JSON' };
   const pageSize = 8;
@@ -35,6 +36,7 @@
         <option value="">全部空间</option>
         ${initialPreview.spaces.map(space => `<option>${ui.esc(space)}</option>`).join('')}
       </select>
+      <select class="select-sm" name="origin" aria-label="按归档来源筛选"><option value="">全部来源</option><option>同步归档</option><option>应用归档</option></select>
       <select class="select-sm" name="format" aria-label="按文件格式筛选"><option value="">全部格式</option>${selectOptions}</select>
       <select class="select-sm" name="days" aria-label="按归档时间筛选">
         <option value="">全部归档时间</option><option value="7">近 7 天</option><option value="30">近 30 天</option>
@@ -61,7 +63,7 @@
       return preview.files
         .filter(file => (!space.value || file.space === space.value) &&
           (!format.value || extension(file) === format.value) && file.path.toLowerCase().includes(text))
-        .map(file => ({ file, saved: preview.getVersions(file.id).filter(version => version.archivedAt >= cutoff) }))
+        .map(file => ({ file, saved: preview.getVersions(file.id).filter(version => version.archivedAt >= cutoff && (!filters.elements.origin.value || filters.elements.origin.value === origin(version))) }))
         .filter(item => item.saved.length)
         .sort((a, b) => b.saved[0].archivedAt.localeCompare(a.saved[0].archivedAt));
     }
@@ -84,7 +86,7 @@
           ${versions.map(({ file, version }) => `<li><button type="button" data-archive-version="${version.id}" data-archive-file="${file.id}"
             aria-pressed="${file.id === fileId && version.id === versionId}">
             <span class="mono archive-tick">${version.archivedAt.slice(11, 16)}</span>
-            <span class="archive-row-text"><strong>${ui.esc(fileName(file))}</strong><small>${ui.esc(file.space)} · ${ui.esc(version.reason)}</small></span>
+            <span class="archive-row-text"><strong>${ui.esc(fileName(file))}</strong><small>${ui.esc(file.space)} · ${origin(version)} · ${ui.esc(version.reason)}</small></span>
           </button></li>`).join('')}`).join('')
         : pageItems.map(({ file, saved }) => `<li><button type="button" data-archive-file="${file.id}" aria-pressed="${file.id === fileId}">
             <span class="archive-row-text"><strong>${ui.esc(fileName(file))}</strong><small>${ui.esc(file.space)} / ${ui.esc(parentPath(file))}</small></span>
@@ -113,20 +115,24 @@
             <span class="records-path mono">${ui.esc(file.space)} / ${ui.esc(file.path)}</span>
           </div>
           <div class="header-actions">
-            ${canRestore?.(file, activeVersion) ? '<button type="button" class="btn btn-sm" data-archive-restore>原位恢复</button>' : ''}
+            ${canRestore?.(file, activeVersion) ? '<button type="button" class="btn btn-sm" data-archive-restore>恢复到原位置</button><button type="button" class="btn btn-sm" data-archive-copy>恢复到其他位置</button>' : ''}
             <button type="button" class="btn btn-primary btn-sm" data-export-file="${file.id}" data-export-version="${activeVersion.id}">${exportLabel}</button>
           </div>
         </div>
         <div class="archive-version-switch">
           <button type="button" class="btn btn-sm" data-archive-step="-1"${position === 0 ? ' disabled' : ''}>较新</button>
           <select class="select-sm mono" aria-label="选择归档版本" data-archive-revision>
-            ${saved.map(version => `<option value="${version.id}"${version.id === versionId ? ' selected' : ''}>${formatTime(version.archivedAt)} · ${ui.esc(version.reason)}</option>`).join('')}
+            ${saved.map(version => `<option value="${version.id}"${version.id === versionId ? ' selected' : ''}>${formatTime(version.archivedAt)} · ${origin(version)} · ${ui.esc(version.reason)}</option>`).join('')}
           </select>
           <button type="button" class="btn btn-sm" data-archive-step="1"${position + 1 === saved.length ? ' disabled' : ''}>较旧</button>
         </div>
         <div class="archive-metadata kpi-sub">
           <span>原修改 <time class="mono" datetime="${activeVersion.modifiedAt}">${formatTime(activeVersion.modifiedAt)}</time></span>
-          <span>来源 ${ui.esc(activeVersion.device)}</span><span class="mono">${activeVersion.size}</span>
+          <strong>${origin(activeVersion)}</strong><span>来源 ${ui.esc(activeVersion.device)}</span><span class="mono">${activeVersion.size}</span>
+        </div>
+        <div class="records-filter-row native-history-actions">
+          <button type="button" class="btn btn-sm" data-file-backup>查询此文件的冷备快照</button>
+          <button type="button" class="btn btn-sm" data-open-policy>版本保留设置</button>
         </div>
         <section class="archive-preview">
           <div class="archive-preview-head"><h3>归档预览</h3><span class="kpi-sub">${formats[extension(file)]} · 只读</span></div>
@@ -141,7 +147,7 @@
       if (!all.length) {
         const { query, space, days, format } = filters.elements;
         const disabled = space.value && getVersioning(space.value) === 'none';
-        const message = query.value || format.value || days.value ? '没有符合筛选条件的历史版本' : disabled ? '此空间未启用历史版本保留' : '暂无留存版本';
+        const message = query.value || format.value || days.value || filters.elements.origin.value ? '没有符合筛选条件的历史版本' : disabled ? '此空间未启用历史版本保留' : '暂无留存版本';
         result.innerHTML = `<div class="card records-empty">${message}
           ${disabled ? '<button type="button" class="btn btn-sm" data-open-versioning>查看空间设置</button>' : ''}
         </div>`;
@@ -224,6 +230,9 @@
       }
       if (button.hasAttribute('data-open-versioning')) openVersioning(filters.elements.space.value);
       if (data.exportVersion) exportVersion(activeFile.file, activeVersion);
+      if (button.hasAttribute('data-file-backup')) global.nativeBackup.query(activeFile.file.space, activeFile.file.path);
+      if (button.hasAttribute('data-open-policy')) global.nativeArchive(activeFile.file.space);
+      if (button.hasAttribute('data-archive-copy')) restoreVersion?.(activeFile.file, activeVersion, true);
       if (button.hasAttribute('data-archive-restore')) restoreVersion?.(activeFile.file, activeVersion);
     });
     return {

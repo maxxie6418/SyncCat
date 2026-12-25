@@ -47,6 +47,7 @@ type Manager struct {
 	scans                             map[string]*scanJob
 	signals                           *liveSignals
 	resourceUndo                      map[string]ResourceChange
+	networkUndo                       map[string]networkHistory
 	tailnetPath                       func(device, address string) bool
 	beforePeerRegistration            func(device string) error
 }

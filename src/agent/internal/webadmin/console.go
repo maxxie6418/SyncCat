@@ -20,6 +20,7 @@ import (
 
 // Console connects the authenticated browser to the service node's business operations.
 type Console struct {
+	notes        noteStore
 	Invites      *shareinvite.Service
 	UpdateSocket string
 	UpdateFeed   updatefeed.Client
@@ -71,6 +72,7 @@ func (a *webAdmin) consoleHandler(c *Console) http.Handler {
 	mux.HandleFunc("POST /api/console/backups/preflight", a.requireVerification(c.backupsPreflight))
 	mux.HandleFunc("POST /api/console/backups/action", a.requireVerification(c.backupsAction))
 	mux.HandleFunc("GET /api/console/backups/snapshots", c.backupsSnapshots)
+	mux.HandleFunc("GET /api/console/backups/file", c.backupFile)
 	mux.HandleFunc("GET /api/console/settings/limits", c.limits)
 	mux.HandleFunc("POST /api/console/settings/limits", a.requireVerification(c.limits))
 	mux.HandleFunc("GET /api/console/devices/policy", c.peerPolicy)
@@ -329,6 +331,7 @@ func (c *Console) spaceVersionSettings(w http.ResponseWriter, r *http.Request) {
 		var input struct {
 			Count, Days        *int
 			Strategy, Previous string
+			Archive            *string
 		}
 		if !readJSON(w, r, &input) {
 			return
@@ -337,7 +340,7 @@ func (c *Console) spaceVersionSettings(w http.ResponseWriter, r *http.Request) {
 			consoleError(w, http.StatusBadRequest, errors.New("请提供版本数量和保留天数。"))
 			return
 		}
-		update = &syncthing.VersionSettings{Count: *input.Count, Days: *input.Days, Strategy: input.Strategy, Previous: input.Previous}
+		update = &syncthing.VersionSettings{Count: *input.Count, Days: *input.Days, Strategy: input.Strategy, Previous: input.Previous, Archive: input.Archive}
 	}
 	c.withSpace(w, r, func(ctx context.Context, space string, _ *os.Root) {
 		if update != nil && !c.mayWrite(ctx, w, space) {

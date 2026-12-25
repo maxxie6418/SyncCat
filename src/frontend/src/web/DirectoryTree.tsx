@@ -13,14 +13,14 @@ export function listFiles(local: boolean, space: string, path: string, offset: n
 }
 
 type TreeProps = {
-  rootLabel: string;
+  rootLabel: string; noteOpen?: boolean;
   space: string; local: boolean; current: string; move: (path: string) => void;
   firstPage?: { value?: Listing; error?: string; refresh: () => void }; revision: number;
 };
 
 function Branch({ tree, path, label }: { tree: TreeProps; path: string; label: string }) {
   const { current, local, space } = tree;
-  const active = path === current;
+  const active = !tree.noteOpen && path === current;
   const ancestor = !path || current.startsWith(path + '/');
   const selected = useRef<HTMLButtonElement>(null);
   useEffect(() => {

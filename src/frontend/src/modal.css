@@ -44,5 +44,10 @@
 }
 .app-modal-field :is(input, select):focus { border-color: var(--brand); }
 .app-modal-problem { padding: 7px 10px; border-radius: var(--radius-sm); background: var(--red-soft); color: var(--red); font-size: 12px; }
-.app-modal .btn.confirm-danger { color: var(--bg-card); background: var(--red); border-color: var(--red); }
-.app-modal .btn.confirm-danger:hover:enabled { color: var(--red); background: var(--red-soft); }
+:is(.app-modal, .private-pane) .btn.confirm-danger { color: var(--bg-card); background: var(--red); border-color: var(--red); }
+:is(.app-modal, .private-pane) .btn.confirm-danger:hover:enabled { color: var(--red); background: var(--red-soft); }
+
+.note-body { display: grid; gap: 9px; min-width: 0; }
+.note-body small { color: var(--text-secondary); }
+.revert-entry { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:5px 0; border-bottom:1px solid var(--border); }
+.revert-entry .badge { flex:none; }

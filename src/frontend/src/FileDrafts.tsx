@@ -11,6 +11,7 @@ export type Draft = {
 };
 
 type DraftStore = {
+  setNoteGuard: (guard?: () => Promise<boolean>) => void;
   files: Draft[];
   protected: boolean;
   put: (draft: Draft) => void;
@@ -62,7 +63,9 @@ export function FileDrafts({ children, web, snapshot, reportError }: {
   const [files, setFiles] = useState<Draft[]>([]);
   const [activeSpace, setActiveSpace] = useState<string>();
   const dirty = files.some(file => file.dirty);
-  const editing = files.length > 0;
+  const [noteGuard, setGuard] = useState<() => Promise<boolean>>();
+  const setNoteGuard = useCallback((guard?: () => Promise<boolean>) => setGuard(() => guard), []);
+  const editing = files.length > 0 || !!noteGuard;
   const [guarded, setGuarded] = useState(false);
   const [closing, setClosing] = useState(false);
   const releasing = useRef(Promise.resolve());
@@ -112,7 +115,10 @@ export function FileDrafts({ children, web, snapshot, reportError }: {
     let active = true;
     const listening = getCurrentWindow().onCloseRequested(event => {
       event.preventDefault();
-      if (active) setClosing(true);
+      if (!active) return;
+      if (noteGuard) {
+        void noteGuard().then(ok => { if (ok) setClosing(true); });
+      } else setClosing(true);
     });
     void listening.then(() => { if (active) setGuarded(true); }, () => {
       if (active) {
@@ -125,7 +131,7 @@ export function FileDrafts({ children, web, snapshot, reportError }: {
       setGuarded(false);
       releasing.current = listening.then(stop => stop(), () => {});
     };
-  }, [editing, reportError, web]);
+  }, [editing, noteGuard, reportError, web]);
 
   useEffect(() => {
     if (!closing || dirty) return;
@@ -134,7 +140,7 @@ export function FileDrafts({ children, web, snapshot, reportError }: {
     void releasing.current.then(() => getCurrentWindow().close()).catch(() => reportError('无法将窗口收起到托盘。'));
   }, [closing, dirty, editing, reportError]);
 
-  return <DraftContext.Provider value={{ files, put, drop, revoke, setActiveSpace, protected: web || guarded }}>
+  return <DraftContext.Provider value={{ setNoteGuard, files, put, drop, revoke, setActiveSpace, protected: web || guarded }}>
     {children}
     {web && snapshot?.engineState === 'ready' && [...new Set(files.map(file => file.space))].map(space =>
       space !== activeSpace && <WatchAccess key={space} space={space} />)}

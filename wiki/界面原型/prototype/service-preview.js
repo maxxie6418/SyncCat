@@ -3,7 +3,7 @@
   const queue = [
     { status: 'running', lib: 'Eagle 资源库', libColor: 'amber', folder: 'images/', progress: 68, direction: 'upload' },
     { status: 'running', lib: '设计素材', libColor: 'purple', folder: '渲染缓存/', progress: 41, direction: 'download' },
-    { status: 'pending', lib: 'syncCat', libColor: 'blue', folder: 'ob/', meta: '排队中' },
+    { status: 'pending', lib: 'syncCat', libColor: 'blue', folder: 'ob/项目/交付清单.md', direction:'download', meta: '排队中' },
     { status: 'pending', lib: '工作资料', libColor: 'green', folder: '季度报表/', meta: '排队中' },
     { status: 'done', lib: '工作资料', libColor: 'green', folder: '财务归档/', meta: '10:38' },
     { status: 'done', lib: 'syncCat', libColor: 'blue', folder: 'ob/日记/', meta: '10:32' },

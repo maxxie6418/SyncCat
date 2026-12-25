@@ -158,6 +158,21 @@ impl Backend {
         self.exchange(session, request).await
     }
 
+    // Closing a WebView must not start a stopped agent. Queue after the
+    // in-flight exchange even if the command itself is near its timeout.
+    pub async fn lock_notes(&self) -> Result<(), String> {
+        let session = self.session.lock().await;
+        if session.is_none() || self.closing.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        self.exchange(
+            session,
+            serde_json::json!({"action":"private_note","note":{"op":"lock_all"}}),
+        )
+        .await
+        .map(|_| ())
+    }
+
     // Never queue behind a command or restart a stopped agent during an update.
     pub async fn tray_indicator(&self) -> Option<Value> {
         let session = self.session.try_lock().ok()?;

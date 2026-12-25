@@ -20,6 +20,9 @@ type Versioning struct {
 }
 
 type VersionSettings struct {
+	Archive *string `json:"archive,omitempty"`
+	HasNAS  bool    `json:"hasNAS,omitempty"`
+
 	Strategy string `json:"strategy,omitempty"`
 	Previous string `json:"previous,omitempty"`
 	Count    int    `json:"count"`
@@ -51,8 +54,26 @@ func (m *Manager) SpaceVersionSettings(ctx context.Context, id string, update *V
 		if err != nil {
 			return VersionSettings{}, err
 		}
-		if err = applyStrategy(&policy, *update); err != nil {
+		choice, known := m.archiveChoice(id, policy)
+		if !known || policy.revision() != update.Previous {
+			return VersionSettings{}, errPolicyChanged
+		}
+		if update.Archive != nil {
+			choice = *update.Archive
+		}
+		reviewed := *update
+		policy.FSPath = ""
+		reviewed.Previous = policy.revision()
+		if err = applyStrategy(&policy, reviewed); err != nil {
 			return VersionSettings{}, err
+		}
+		policy.FSPath, err = m.archiveLocation(ctx, id, choice, true)
+		if err != nil {
+			return VersionSettings{}, err
+		}
+		latest, e := m.Versioning(ctx, id)
+		if e != nil || latest.revision() != update.Previous {
+			return VersionSettings{}, errPolicyChanged
 		}
 		if err = m.rest(ctx, "PATCH", "config/folders/"+url.PathEscape(id), map[string]any{"versioning": policy}, nil); err != nil {
 			return VersionSettings{}, err
@@ -63,7 +84,10 @@ func (m *Manager) SpaceVersionSettings(ctx context.Context, id string, update *V
 		}
 	}
 	policy, err := m.Versioning(ctx, id)
-	view := VersionSettings{Editable: err == nil && policy.managedStrategy(), Strategy: policy.strategyName(), Previous: policy.revision()}
+	choice, known := m.archiveChoice(id, policy)
+	verified := policy
+	verified.FSPath = ""
+	view := VersionSettings{Archive: &choice, HasNAS: m.nasSpaceRoot != "", Editable: err == nil && known && verified.managedStrategy(), Strategy: policy.strategyName(), Previous: policy.revision()}
 	if policy.Type == "staggered" {
 		seconds, e := strconv.Atoi(policy.Params["maxAge"])
 		if e != nil {
@@ -85,7 +109,7 @@ func (m *Manager) SpaceVersionSettings(ctx context.Context, id string, update *V
 		}
 		view.Days, _ = strconv.Atoi(policy.Params["cleanoutDays"])
 	}
-	if err == nil && update != nil && update.Strategy != "" && (view.Strategy != update.Strategy || view.Count != update.Count || view.Days != update.Days) {
+	if err == nil && update != nil && update.Strategy != "" && (view.Strategy != update.Strategy || view.Count != update.Count || view.Days != update.Days || !known || update.Archive != nil && *update.Archive != choice) {
 		return VersionSettings{}, errPolicyChanged
 	}
 	return view, err

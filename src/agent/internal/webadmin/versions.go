@@ -45,11 +45,24 @@ func (c *Console) archiveRoot() (*os.Root, error) {
 	return os.OpenRoot(dir)
 }
 
+func (c *Console) operationRoot(ctx context.Context, space string) (*os.Root, error) {
+	if c.Manager != nil {
+		v, err := c.Manager.Versioning(ctx, space)
+		if err != nil {
+			return nil, err
+		}
+		if c.Manager.UsesManagedArchive(space, v) {
+			return c.Manager.OpenArchiveDirectory(ctx, space, v, true)
+		}
+	}
+	return c.archiveRoot()
+}
+
 // Only collect entries committed by this synchronous recovery request.
 type createdArchivesKey struct{}
 
 func (c *Console) archive(ctx context.Context, space, name, reason string, file *os.File, info fs.FileInfo) error {
-	root, err := c.archiveRoot()
+	root, err := c.operationRoot(ctx, space)
 	if err != nil {
 		return err
 	}
@@ -64,7 +77,10 @@ func (c *Console) archive(ctx context.Context, space, name, reason string, file 
 	if err != nil {
 		return err
 	}
-	_, copyErr := io.Copy(copyFile, file)
+	written, copyErr := io.Copy(copyFile, file)
+	if written != info.Size() && copyErr == nil {
+		copyErr = io.ErrUnexpectedEOF
+	}
 	syncErr := copyFile.Sync()
 	closeErr := copyFile.Close()
 	if err := errors.Join(copyErr, syncErr, closeErr); err != nil {
@@ -173,17 +189,28 @@ func (c *Console) listVersions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer root.Close()
-	entries, err := fs.ReadDir(root.FS(), ".")
-	if err != nil {
-		consoleError(w, http.StatusServiceUnavailable, errors.New("无法读取版本清单。"))
-		return
+	roots := []*os.Root{root}
+	if c.Manager.UsesManagedArchive(space, policy) {
+		if active, e := c.Manager.OpenArchiveDirectory(r.Context(), space, policy, true); e == nil {
+			defer active.Close()
+			roots = append(roots, active)
+		} else {
+			engineError = true
+		}
 	}
-	items := make([]versionEntry, 0, len(entries)/2)
-	items = append(items, engine...)
-	for _, entry := range entries {
-		if id, ok := strings.CutSuffix(entry.Name(), ".json"); ok && entry.Type().IsRegular() {
-			if version, err := readVersion(root, id, space); err == nil {
-				items = append(items, version)
+	items := append([]versionEntry{}, engine...)
+	for _, root := range roots {
+		entries, err := fs.ReadDir(root.FS(), ".")
+		if err != nil {
+			consoleError(w, http.StatusServiceUnavailable, errors.New("无法读取版本清单。"))
+			return
+		}
+
+		for _, entry := range entries {
+			if id, ok := strings.CutSuffix(entry.Name(), ".json"); ok && entry.Type().IsRegular() {
+				if version, err := readVersion(root, id, space); err == nil {
+					items = append(items, version)
+				}
 			}
 		}
 	}
@@ -208,6 +235,17 @@ func (c *Console) openVersion(ctx context.Context, root *os.Root, space, id stri
 	}
 	defer archive.Close()
 	version, err := readVersion(archive, id, space)
+	if err != nil && c.Manager != nil {
+		v, e := c.Manager.Versioning(ctx, space)
+		if e == nil && c.Manager.UsesManagedArchive(space, v) {
+			archive, err = c.Manager.OpenArchiveDirectory(ctx, space, v, true)
+			if err != nil {
+				return nil, nil, versionEntry{}, err
+			}
+			defer archive.Close()
+			version, err = readVersion(archive, id, space)
+		}
+	}
 	if err != nil {
 		return nil, nil, versionEntry{}, err
 	}
@@ -235,6 +273,7 @@ func (c *Console) getVersion(w http.ResponseWriter, r *http.Request) {
 func (c *Console) restoreVersion(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		ID     string         `json:"id"`
+		Target string         `json:"target"`
 		Review recoveryReview `json:"review"`
 	}
 	if !readJSON(w, r, &input) {
@@ -252,7 +291,18 @@ func (c *Console) restoreVersion(w http.ResponseWriter, r *http.Request) {
 		defer file.Close()
 		var created []versionEntry
 		ctx = context.WithValue(ctx, createdArchivesKey{}, &created)
-		if err := c.restoreFile(ctx, dest, space, version.Path, file, input.Review); err != nil {
+		if input.Target != "" {
+			version.Path, err = relativePath(input.Target, false)
+			if err != nil {
+				consoleError(w, http.StatusBadRequest, errPath)
+				return
+			}
+			input.Review.Target = missingTarget
+			err = c.replaceReviewed(ctx, dest, space, version.Path, file, input.Review, "restore", nil)
+		} else {
+			err = c.restoreFile(ctx, dest, space, version.Path, file, input.Review)
+		}
+		if err != nil {
 			consoleError(w, http.StatusConflict, err)
 			return
 		}

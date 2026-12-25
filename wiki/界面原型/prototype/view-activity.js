@@ -21,6 +21,19 @@
     </select>`;
   }
 
+  const target = node => node === 'HomeLab-Hub' ? 'Office-PC-A' : 'HomeLab-Hub';
+  global.checkCurrentVersion = (path,node) => {
+    const dialog = ui.previewDialog({ title: '当前版本核验', bodyHtml: `
+      <strong class="mono">${ui.esc(path)}</strong>
+      <dl class="records-facts"><div><dt>${target(node)}</dt><dd>${ui.statusBadge('持有当前版本','green')}</dd></div>
+      <div><dt>Old-NAS</dt><dd>离线，无法核验</dd></div></dl>
+      <p class="preview-note">按当前引擎索引核验，无法由此确定发送方或历史接收时间。</p>
+      <button type="button" class="btn btn-sm" data-recheck>重新核验</button> <small class="kpi-sub" role="status"></small>` });
+    const stamp = () => dialog.querySelector('[role=status]').textContent = '样例观测 · ' + new Date().toLocaleTimeString();
+    dialog.querySelector('[data-recheck]').onclick = stamp;
+    stamp();
+  };
+
   function renderActivityPage(hostId, initialPreview, { openConflict, openVersion }) {
     const host = document.getElementById(hostId);
     let preview = initialPreview;
@@ -29,11 +42,12 @@
     let queueHtml;
     let historyType = '';
     let queueStatus = '';
+    const priority = new Set();
     host.innerHTML = ui.pageHeader({
       title: '活动日志',
       tip: '查阅当前节点所有同步空间的活动。对端信息以观测证据为准，记录按天数与体积滚动保留。',
       rightHtml: '<div class="header-actions"><span class="records-scope" data-activity-scope></span><button type="button" class="btn btn-sm" data-activity-export>导出 CSV</button></div>'
-    }) + ui.previewTabs('activity', '活动日志分类', { history: '历史活动', queue: '当前队列' }) + `
+    }) + ui.previewTabs('activity', '活动日志分类', { history: '历史活动', batches:'同步记录', queue: '当前队列' }) + `
       <section class="records-pane" id="activity-pane-history" role="tabpanel" aria-labelledby="activity-tab-history">
         <div class="card">
           <form class="records-filters" aria-label="筛选历史活动">
@@ -48,6 +62,18 @@
             <span>留存上限 30 天 / 50 MB · 已用 14.2 MB · <span data-tip="样例记录在 15:05–15:08 存在采集缺口。">有采集缺口</span></span>
             <span data-activity-count role="status"></span>
           </div>
+        </div>
+      </section>
+      <section class="records-pane" id="activity-pane-batches" role="tabpanel" aria-labelledby="activity-tab-batches" hidden>
+        <div class="card">
+          <div class="records-filter-row"><strong>同步批次</strong><span class="kpi-sub">按目标设备核对，追平时间取自本机观测</span>
+            <button class="btn btn-sm" data-refresh-batches>刷新</button></div>
+          <div class="records-filter-row" data-batch-filter>
+            ${filterSelect('space','批次空间',[['','全部空间'],...preview.spaces.map(s => [s,s])])}
+            ${filterSelect('peer','批次目标设备',[['','全部目标设备'],['HomeLab-Hub','HomeLab-Hub'],['Old-NAS','Old-NAS']])}
+            <input class="select-sm" type="date" aria-label="最近观测起始日期" name="from">
+            <input class="select-sm" type="date" aria-label="最近观测截止日期" name="to">
+          </div><div data-batch-list></div>
         </div>
       </section>
       <section class="records-pane" id="activity-pane-queue" role="tabpanel" aria-labelledby="activity-tab-queue" hidden>
@@ -73,6 +99,26 @@
       refreshQueue(service);
     });
 
+    const batchFilter = host.querySelector('[data-batch-filter]');
+    function batches() {
+      const {space,peer,from,to} = Object.fromEntries([...batchFilter.querySelectorAll('[name]')].map(el => [el.name,el.value]));
+      const day = preview.events[0].at.slice(0,10);
+      const other = target(preview.node);
+      const data = [
+        ['Eagle 资源库',other,86,12,'14:21','14:28','待同步','blue'],
+        ['syncCat','Old-NAS',18,18,'09:50','10:11','待核验','amber'],
+        ['syncCat',other,18,0,'09:50','09:52','已追平','green']
+      ].filter(([s,p]) => (!space || space === s) && (!peer || peer === p) && (!from || day >= from) && (!to || day <= to));
+      host.querySelector('[data-batch-list]').innerHTML = data.length ? `<div class="records-table-scroll"><table class="records-table">
+        <thead><tr><th>同步空间</th><th>目标设备</th><th>待同步项</th><th>最近观测</th><th>状态</th></tr></thead>
+        <tbody>${data.map(([s,p,n,left,start,last,label,tone]) => `<tr><td>${s}</td><td>${p}</td>
+          <td>初始 ${n} 项 · 剩余 ${left} 项<br><small class="kpi-sub">待删除 0 项</small></td>
+          <td class="mono">${day} ${last}<br><small class="kpi-sub">开始于 ${start}</small></td>
+          <td>${ui.statusBadge(label,tone)}${tone==='amber' ? ' · 观测曾中断' : ''}</td></tr>`).join('')}</tbody></table></div>`
+        : `<p class="records-empty">${from && to && from > to ? '起始日期不能晚于截止日期' : '暂无符合条件的同步批次'}</p>`;
+    }
+    batchFilter.onchange = batches;
+    host.querySelector('[data-refresh-batches]').onclick = () => { batches(); ui.pushToast('同步批次已刷新 · 示例数据'); };
     function filteredHistory() {
       const filters = Object.fromEntries(new FormData(historyControls));
       const query = filters.query.trim().toLowerCase();
@@ -115,8 +161,7 @@
         <td><span class="records-space">${ui.esc(entry.space)}</span>${itemPath}</td>
         <td class="records-device">${ui.esc(entry.device)}</td>
         <td><div class="records-row-action">${entry.summary || resolved ? `<span class="kpi-sub">${ui.esc(entry.summary || '已处理')}</span>` : ''}
-          ${entry.delivery ? `<button type="button" class="btn btn-sm" data-delivery-record="${preview.events.indexOf(entry)}">送达证据</button>`
-            : ['add', 'modify', 'delete', 'transfer'].includes(entry.type) ? '<span class="kpi-sub">送达：未知</span>' : ''}${action}</div></td>
+          ${!entry.items && ['add','modify','transfer'].includes(entry.type) ? `<button type="button" class="btn btn-sm" data-check="${ui.esc(entry.path)}">核验当前版本</button>` : ''}${action}</div></td>
       </tr>`;
     }
 
@@ -138,11 +183,14 @@
         <thead><tr><th scope="col">同步空间 / 路径</th><th scope="col">方向</th><th scope="col">状态</th><th scope="col">进度</th><th scope="col">等待原因 / 操作</th></tr></thead>
         <tbody>${filtered.map(({ task, index, status }) => {
           const [label, tone, reason] = queueStates[status];
+          const blocks = task.direction === 'upload' && status === 'running' && global.syncCatPreviewPreference?.('remoteProgress') !== false;
+          const canPrioritize = task.direction === 'download' && status === 'pending' && !service.paused;
           return `<tr>
             <td><span class="records-space">${ui.esc(task.lib)}</span><span class="records-path mono">${ui.esc(task.folder)}</span></td>
-            <td>${directions[task.direction] || '未知'}</td><td>${ui.statusBadge(label, tone)}</td>
+            <td>${directions[task.direction] || '未知'}</td><td>${ui.statusBadge(blocks ? '对端下载中' : label, tone)}
+            ${blocks ? '<small title="数据也可能来自其他设备"> · 17 块</small>' : ''}</td>
             <td>${hasProgress(task) ? `<div class="records-task-progress"><span class="mono">${task.progress}%</span>${ui.progressBar(task.progress)}</div>` : '—'}</td>
-            <td><div class="records-row-action">${reason ? `<span class="kpi-sub">${reason}</span>` : ''}<button type="button" class="btn btn-sm" data-queue-task="${index}" aria-label="查看任务 ${ui.esc(task.folder)}">详情</button></div></td>
+            <td><div class="records-row-action">${reason ? `<span class="kpi-sub">${reason}</span>` : ''}${canPrioritize ? priority.has(task.lib + '/' + task.folder) ? '<small>已请求优先</small>' : `<button type="button" class="btn btn-sm" data-priority="${index}">优先下载</button>` : ''}<button type="button" class="btn btn-sm" data-queue-task="${index}" aria-label="查看任务 ${ui.esc(task.folder)}">详情</button></div></td>
           </tr>`;
         }).join('')}</tbody>
       </table></div>` : '<p class="records-empty">当前没有符合所选状态的任务</p>';
@@ -154,6 +202,10 @@
 
     function setPreview(nextPreview) {
       preview = nextPreview;
+      const other = target(preview.node);
+      batchFilter.querySelector('[name=peer]').replaceChildren(new Option('全部目标设备',''), new Option(other,other),new Option('Old-NAS','Old-NAS'));
+      priority.clear(); queueHtml = undefined;
+      batches();
       host.querySelector('[data-activity-scope]').textContent = `观测节点 · ${preview.node}`;
       historyControls.reset();
       const devices = [...new Set(preview.events.map(entry => entry.device))];
@@ -167,9 +219,9 @@
       if (event.target.matches('select')) renderHistory();
     });
     exportButton.addEventListener('click', () => {
-      const header = ['时间', '类型', '空间', '相对路径', '来源', '结果', '目标节点', '文件版本', '应用时间'];
+      const header = ['时间', '类型', '空间', '相对路径', '来源', '结果'];
       const records = filteredHistory().map(item => [item.at, types[activityType(item)][0], item.space, item.path, item.device,
-        item.summary ?? '', item.delivery?.node ?? '', item.delivery?.version ?? '', item.delivery?.at ?? '']);
+        item.summary ?? '']);
       const csv = [header, ...records].map(row => row.map(value => '"' + String(value).replace(/^[=+\-@\t\r]/, "'$&").replaceAll('"', '""') + '"').join(',')).join('\r\n');
       ui.downloadPreview('synccat-activity.csv', '\ufeff' + csv, 'text/csv;charset=utf-8');
     });
@@ -178,15 +230,19 @@
       const version = event.target.closest('[data-activity-version]');
       if (conflict) openConflict(conflict.dataset.activityConflict);
       if (version) openVersion(version.dataset.activityFile, version.dataset.activityVersion);
-      const delivery = event.target.closest('[data-delivery-record]');
-      if (delivery) {
-        const { node, version, at } = preview.events[Number(delivery.dataset.deliveryRecord)].delivery;
-        ui.previewDialog({ title: '送达证据', size: 's', bodyHtml: `<dl class="records-facts">
-          <div><dt>目标节点</dt><dd>${ui.esc(node)}</dd></div><div><dt>文件版本</dt><dd class="mono">${ui.esc(version)}</dd></div>
-          <div><dt>已应用时间</dt><dd class="mono">${ui.esc(at.replace('T', ' '))}</dd></div></dl>` });
-      }
+      const check = event.target.closest('[data-check]');
+      if (check) global.checkCurrentVersion(check.dataset.check,preview.node);
     });
     queueResults.addEventListener('click', event => {
+      const choice = event.target.closest('[data-priority]');
+      if (choice) {
+        const task = queue[choice.dataset.priority];
+        return ui.previewAction({title:'优先下载', actionLabel:'确认优先', bodyHtml:`<p>${ui.esc(task.folder)}</p><p class="preview-note">优先处理本机排队文件，已开始的传输继续。</p>`}, () => {
+          if (!queue.some(q => q.lib === task.lib && q.folder === task.folder && taskStatus(q) === 'pending') || service.paused) return ui.pushToast('任务状态已变化，请刷新。');
+          priority.add(task.lib + '/' + task.folder);
+          refreshQueue(service);
+        });
+      }
       const button = event.target.closest('[data-queue-task]');
       if (!button) return;
       const task = queue[button.dataset.queueTask];
@@ -201,6 +257,7 @@
         </dl>` });
     });
 
+    global.addEventListener('sync-cat-preview-preference', () => { if (service) refreshQueue(service); });
     setPreview(initialPreview);
     return {
       setPreview, refreshQueue, renderHistory,

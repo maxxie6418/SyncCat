@@ -87,7 +87,9 @@ func (m *Manager) spaces(ctx context.Context, withStatus bool) ([]Space, error) 
 				if ctx.Err() != nil {
 					break
 				}
-				m.reviewFolderIcon(ctx, folder)
+				if folder.Mode != "receiveencrypted" {
+					m.reviewFolderIcon(ctx, folder)
+				}
 			}
 		}
 	}
@@ -362,6 +364,9 @@ func (m *Manager) addSpace(ctx context.Context, path, label string) (string, boo
 	if err != nil {
 		return "", false, err
 	}
+	if err := m.checkArchiveOverlap(p); err != nil {
+		return "", false, err
+	}
 	folders, err := m.spaces(ctx, false)
 	if err != nil {
 		return "", false, err
@@ -422,7 +427,11 @@ func (m *Manager) Action(ctx context.Context, req Request) (any, error) {
 		}
 		return m.Snapshot(ctx), nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	timeout := 8 * time.Second
+	if action == "native" && req.Native != nil && req.Native.Kind == "revert" {
+		timeout = 12 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	if state, _ := m.status(ctx); state != "ready" {
 		return nil, errUnavailable
@@ -484,6 +493,9 @@ func (m *Manager) Action(ctx context.Context, req Request) (any, error) {
 	}
 	switch action {
 	case "space_path":
+		if space.Mode == "receiveencrypted" {
+			return nil, errSpaceMode
+		}
 		p, err := m.allowedDir(space.Path)
 		if err != nil {
 			return nil, err
@@ -571,3 +583,18 @@ func (m *Manager) Action(ctx context.Context, req Request) (any, error) {
 	}
 	return m.Snapshot(ctx), nil
 }
+
+// NoteLocation checks the live folder mode for every desktop note operation.
+func (m *Manager) NoteLocation(ctx context.Context, id string) (string, bool, error) {
+	s, err := m.find(ctx, id)
+	if err != nil || id == "" || s.MarkerName == pendingMarker || s.Paused || !supportedMode(s.Mode) {
+		return "", true, errPathNote
+	}
+	dir, err := m.allowedDir(s.Path)
+	if err != nil || !containsDir(dir, s.Path) || !containsDir(s.Path, dir) {
+		return "", true, errPathNote
+	}
+	return dir, s.Mode == modeReceive, nil
+}
+
+var errPathNote = errors.New("无法使用此空间的笔记。")

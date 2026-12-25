@@ -1,4 +1,5 @@
 import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { PrivateNote, leaveNote } from '../PrivateNote';
 import { IndexButton } from '../NativeTools';
 import { CheckFile } from '../SyncHistory';
 import { Badge, Blank, Card, Icon } from '../ui';
@@ -346,7 +347,11 @@ export function Directory({ space, writable, local = false, localRoot, initialPa
   const read = useCallback((signal: AbortSignal) => listFiles(local, space, directory, offset, query, signal),
     [directory, local, offset, query, space]);
   const listing = useResourceQuery(read);
+  const [noteSpace, setNoteSpace] = useState('');
+  const canNote = local && !ws.web && ws.snapshot?.spaces.some(item => item.id === space && item.type !== 'receiveencrypted');
+  const noteOpen = canNote && noteSpace === space;
   function move(next: string) {
+    setNoteSpace('');
     setTreeOpen(false);
     setDirectory(next);
     setOffset(0);
@@ -371,12 +376,16 @@ export function Directory({ space, writable, local = false, localRoot, initialPa
       <button type="button" className="btn" aria-label="刷新目录" title="刷新目录" onClick={() => { listing.refresh(); located.refresh(); setRevision(n => n + 1); }}><Icon name="refresh" /></button>
     </div>
     <div className={'console-two-columns browser-panes' + (wide ? ' wide' : treeOpen ? ' expanded' : '')}>
-    {(wide || treeOpen) && <Card title="路径文件夹" action={!wide && <button className="text-btn" onClick={() => setTreeOpen(false)}>收起</button>}>
-      <DirectoryTree rootLabel={rootLabel} local={local} space={space} current={directory} move={move} revision={revision}
+    {(wide || treeOpen || noteOpen) && <Card title="路径文件夹" action={!wide && !noteOpen && <button className="text-btn" onClick={() => setTreeOpen(false)}>收起</button>}>
+      {canNote && <button className="note-entry" type="button" aria-pressed={!!noteOpen} onClick={() => setNoteSpace(space)}>
+        <svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" aria-hidden="true"><rect x="4" y="8" width="12" height="10" rx="2"/><path d="M7 8V5a3 3 0 0 1 6 0v3M10 12v2"/></svg>加密笔记</button>}
+      <DirectoryTree noteOpen={noteOpen} rootLabel={rootLabel} local={local} space={space} current={directory} move={path => leaveNote(() => move(path))} revision={revision}
         firstPage={!offset && !query ? listing : undefined} />
     </Card>}
+    {noteOpen ? <PrivateNote key={space} space={space} label={rootLabel} report={ws.reportError} dismiss={() => setNoteSpace('')} /> : <>
     <section className="card browser-list">
       <nav aria-label="当前路径" className="console-actions">
+        {!wide && canNote && !treeOpen && <button className="btn" onClick={() => setNoteSpace(space)}>加密笔记</button>}
         {!wide && <button className="btn" aria-expanded={treeOpen} onClick={() => setTreeOpen(!treeOpen)}>目录树</button>}
         <button className="text-btn" title="根目录" onClick={() => move('')}>{rootLabel}</button>
         {directory ? directory.split('/').map((part, index, all) => <button className="text-btn" key={index} onClick={() => move(all.slice(0, index + 1).join('/'))}>{part}</button>) : null}
@@ -422,6 +431,7 @@ export function Directory({ space, writable, local = false, localRoot, initialPa
           <button className="btn" onClick={() => drop(missing)}>取消编辑</button>
         </>}
       </Card>}
+    </>}
     {upload && <VerifyDialog title="上传文件" close={() => setUpload(undefined)} run={sendFile}>
       <p>{upload.name} · {formatBytes(upload.size)}</p><p>单文件上限 32 MiB。同名文件须选其他目录或改名。</p>
     </VerifyDialog>}

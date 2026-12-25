@@ -1,4 +1,5 @@
 export interface Space {
+  devices?: {deviceID: string; encrypted?: boolean}[];
   errorCount?: number;
   watchFailed?: boolean;
   watchRecovered?: number;
@@ -152,6 +153,7 @@ export interface Invitation {
   deviceId: string;
   label: string;
   encrypted?: boolean;
+  remoteEncrypted?: boolean;
   receivedAt?: string;
 }
 

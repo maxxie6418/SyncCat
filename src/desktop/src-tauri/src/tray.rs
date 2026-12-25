@@ -157,7 +157,7 @@ async fn run_menu_action(app: &AppHandle, action: &str) -> CommandResult {
         "exit" => {
             if confirm(
                 "退出 SyncCat",
-                "退出后，未保存的文件草稿将丢失，本机后台同步会停止。重新打开 SyncCat 后继续同步。",
+                "退出后，所有加密笔记将锁定，未保存的笔记和文件草稿将丢失，本机后台同步会停止。重新打开 SyncCat 后继续同步。",
             )
             .await
             {

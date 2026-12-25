@@ -98,7 +98,7 @@
     function makeDevice(peer, alias = '') {
       const profile = Object.values(profiles).find(item => item.id === peer.id);
       const auto = peer.type !== 'native' && peer.status === '在线';
-      return { ...peer, key: peer.name, alias, auto,
+      return { ...peer, key: peer.name, alias, auto, compression: 'metadata',
         ...(profile && { deviceId: profile.deviceId, version: profile.engineVersion, lastConnected: '刚刚' }),
         binding: auto || peer.id === 'nas' ? peer.name : peer.id === 'mac' ? 'Mac-mini（已失效）' : '',
         get reportedName() { return profile?.name || peer.name; },
@@ -220,6 +220,8 @@
           ${selectField('上传上限', 'upload', limits)}
           ${selectField('下载上限', 'download', limits)}
         </div>
+        <div class="records-filter-row"><button type="button" class="btn btn-sm" data-peer-action="compression">设置传输压缩</button>
+          <span class="kpi-sub">${compression[peer.compression]}</span></div>
         <div class="records-filter-row"><span class="kpi-sub" data-tailnet-binding>${binding ? '绑定节点 · ' + ui.esc(binding) : '尚未绑定 Tailnet 节点'}</span>
           <button type="button" class="btn btn-sm" data-peer-action="bind">${binding ? '更换绑定' : '绑定 Tailnet 节点'}</button>
           ${binding ? '<button type="button" class="btn btn-sm" data-peer-action="unbind">解除绑定</button>' : ''}</div>
@@ -293,6 +295,27 @@
       updateNodes();
     }
 
+    const compression = { metadata: '仅元数据', always: '全部', never: '不压缩' };
+    function openCompression(peer) {
+      const dialog = ui.previewAction({
+        title: '设备传输压缩', actionLabel: '确认',
+        bodyHtml: `<p>${ui.esc(peer.name)}</p>
+          <label class="preview-field"><span>传输压缩</span><select name="compression">
+            ${Object.entries(compression).map(([key, value]) => `<option value="${key}"${peer.compression === key ? ' selected' : ''}>${value}</option>`).join('')}
+          </select></label>
+          <p class="preview-note">压缩文本可能节省带宽。图片和压缩包通常收益有限，可能增加 CPU 开销并触发重连。</p>
+          ${localId === 'hub' ? '<label class="preview-field"><span>管理员密码（示例）</span><input readonly placeholder="••••••••"></label>' : ''}`
+      }, form => {
+        peer.compression = form.elements.compression.value;
+        refreshPolicy(peer);
+        ui.pushToast('已更新设备压缩设置 · 样例');
+      });
+      const select = dialog.querySelector('select');
+      const confirm = dialog.querySelector('.btn-primary');
+      confirm.disabled = true;
+      select.addEventListener('change', () => { confirm.disabled = peer.compression === select.value; });
+    }
+
     function openDetails(peer) {
       const spaces = sharedSpaces?.(peer.key) || [];
       const dialog = ui.previewDialog({
@@ -304,6 +327,8 @@
           <div><dt>同步引擎版本</dt><dd>${ui.esc(peer.version ? 'Syncthing ' + peer.version : '暂无记录')}</dd></div>
           <div><dt>资料更新时间</dt><dd>${ui.esc(peer.versionAt || peer.lastConnected || '暂无记录')}</dd></div>
           <div><dt>最近连接</dt><dd>${ui.esc(peer.lastConnected || '暂无记录')}</dd></div>
+          ${peer.type === 'desktop' && peer.status === '在线' ? '<div><dt>局域网发现</dt><dd>今天 14:24:36</dd></div>' : ''}
+          ${peer.lastConnected ? `<div><dt>引擎最近见到</dt><dd>${ui.esc(peer.status === '在线' ? '刚刚' : peer.lastConnected)}</dd></div>` : ''}
           <div><dt>关联空间</dt><dd>${spaces.map(space =>
             `<button type="button" class="btn btn-sm" data-shared-space="${ui.esc(space.id)}">${ui.esc(space.name)}</button>`).join(' ') || '暂无关联空间'}</dd></div>
         </dl>`
@@ -382,6 +407,7 @@
       }
       else if (action === 'close-editor') closeEditor();
       else if (action === 'pair-window') changePairingWindow(!pairingUntil);
+      else if (action === 'compression') openCompression(openPeer);
       else if (action === 'bind') openBinding(openPeer);
       else if (action === 'unbind') {
         Object.assign(openPeer, { binding: '', auto: false, blocked: true, route: 'native' });

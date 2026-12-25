@@ -51,10 +51,10 @@ function usePlanCheck() {
   };
 }
 
-function TaskEditor({ ws, task, webdav, close, saved }: { ws: Workspace; task?: Task; webdav: boolean; close: () => void; saved: () => void }) {
+function TaskEditor({ ws, task, webdav, close, saved, scope }: { ws: Workspace; scope?: string; task?: Task; webdav: boolean; close: () => void; saved: () => void }) {
   const verifyAdministrator = useAdministratorVerification();
   const checkPlan = usePlanCheck();
-  const spaces = ws.snapshot?.spaces ?? [];
+  const spaces = (ws.snapshot?.spaces ?? []).filter(space => !scope || space.id === scope);
   const [backend, setBackend] = useState<Task['backend']>(task?.backend ?? 'local');
   const [busy, setBusy] = useState(false);
   const [probe, setProbe] = useState('');
@@ -121,7 +121,17 @@ function TaskEditor({ ws, task, webdav, close, saved }: { ws: Workspace; task?: 
   </Modal>;
 }
 
-function TaskDetails({ task, busy, run, verified }: { task: Task; busy: boolean; verified?: Verification;
+function SnapshotFileCheck({ task, snapshot, path }: { task: Task; snapshot: Snapshot; path: string }) {
+  const [check, setCheck] = useState(false);
+  const { value, error, refresh } = useConsoleQuery<{ found: boolean }>(check
+    ? consoleURL('backups/file', { id: task.id, space: task.space, snapshot: snapshot.id, path }) : null);
+  if (value) return <small role="status">{value.found ? '冷备中有此文件' : '此路径未找到'}</small>;
+  return <button type="button" className="btn" title={error || path} disabled={check && !error} onClick={() => check ? refresh() : setCheck(true)}>
+    {error ? '查询失败，重试' : check ? '查询中…' : '查询此文件'}
+  </button>;
+}
+
+function TaskDetails({ task, busy, run, verified, file }: { file?: string; task: Task; busy: boolean; verified?: Verification;
   run: (snapshot: Snapshot, kind: 'restore' | 'verify-snapshot') => void }) {
   const snapshots = useConsoleQuery<Snapshot[]>(consoleURL('backups/snapshots', { id: task.id }), busy ? undefined : 15000);
   const [query, setQuery] = useState('');
@@ -138,6 +148,7 @@ function TaskDetails({ task, busy, run, verified }: { task: Task; busy: boolean;
       <strong className="mono" title={snapshot.id}>{snapshot.id.slice(0, 12)}</strong><time className="mono">{new Date(snapshot.time).toLocaleString('zh-CN')}</time>
       <span className="mono" title="快照包含的文件总量，不代表去重后占用">{snapshot.summary?.total_bytes_processed == null
         ? '大小未知' : formatBytes(snapshot.summary.total_bytes_processed)}</span>
+      {file && <SnapshotFileCheck key={file} task={task} snapshot={snapshot} path={file} />}
       <button className="btn" disabled={busy} onClick={() => run(snapshot, 'verify-snapshot')}>校验快照</button>
       <button className="btn" disabled={busy} onClick={() => run(snapshot, 'restore')}>恢复到隔离目录</button>
       {verified?.id === snapshot.id && <small role="status">本次服务最近校验{resultLabel(verified)}</small>}
@@ -185,7 +196,7 @@ function exportSettings(ws: Workspace, state: BackupState) {
 
 // Mounted only while the recovery tab is active. Reuse the same verification,
 // snapshot and isolated restore flow as the backup management page.
-export function SpaceBackups({ space }: { space: string }) {
+export function SpaceBackups({ space, file }: { space: string; file?: string }) {
   const { value, error, refresh } = useConsoleQuery<BackupState>(consoleURL('backups'));
   const [selected, setSelected] = useState('');
   const [action, setAction] = useState<Action>();
@@ -194,16 +205,38 @@ export function SpaceBackups({ space }: { space: string }) {
   return <>
     <Card title="此空间的冷备" action={<button type="button" className="btn" onClick={refresh}>刷新</button>}>
       <ResultNotice error={error} pending={!value && !error} />
-      <small>冷备快照按计划保存，恢复到隔离目录。请在「容灾与备份」中管理计划。</small>
+      {file && <p className="archive-target">Restic 冷备 · {file}。按快照查询当前路径。恢复会提取整个快照到隔离目录。</p>}
+      <small>冷备快照按计划保存，恢复到隔离目录。可在「同步空间 → 版本与备份」中管理计划。</small>
       {value && !plans.length && <Blank title="此空间暂无关联的冷备计划" />}
       {plans.map(item => <div key={item.id} className="setting-row">
         <div><strong>{item.name}</strong><small>最近成功 · {item.lastSuccess ? timeLabel(item.lastSuccess) : '暂无记录'}</small></div>
         <button type="button" className="btn" disabled={!value || !available(value, item)} onClick={() => setSelected(item.id)}>查看快照</button>
       </div>)}
     </Card>
-    {task && value && available(value, task) && <TaskDetails key={task.id} task={task} busy={!!value.running} verified={value.verified?.[task.id]}
+    {task && value && available(value, task) && <TaskDetails key={task.id} file={file} task={task} busy={!!value.running} verified={value.verified?.[task.id]}
       run={(snapshot, kind) => setAction({ task, kind, snapshot })} />}
     {action && <BackupConfirmation action={action} close={() => setAction(undefined)} refresh={refresh} />}
+  </>;
+}
+
+export function SpaceBackupPlans({ ws, space, disabled }: { ws: Workspace; space: string; disabled: boolean }) {
+  const [open, setOpen] = useState(false);
+  const [editing, setEditing] = useState<Task | 'new'>();
+  const { value, error, refresh } = useConsoleQuery<BackupState>(open ? consoleURL('backups') : null);
+  const plans = value?.tasks.filter(task => task.space === space);
+  return <>
+    <button className="btn" disabled={disabled} onClick={() => setOpen(true)}>冷备计划</button>
+    {open && !editing && <Modal title="空间冷备计划" size="medium" busy={false} onSubmit={event => event.preventDefault()} onCancel={() => setOpen(false)}
+      actions={<button type="button" className="btn primary" disabled={!value?.restic} onClick={() => setEditing('new')}>新建备份计划</button>}>
+      <ResultNotice pending={!value} error={error} />
+      {value && !value.restic && <p>当前服务节点未安装 Restic。</p>}
+      {plans?.length === 0 && <p>此空间暂无冷备计划。</p>}
+      {plans?.map(task => <div className="console-actions" key={task.id}>
+        <strong>{task.name}</strong><span>{task.enabled ? '每 ' + task.everyHours + ' 小时' : '已暂停'} · 保留 {task.keep} 份</span>
+        <button type="button" className="btn" onClick={() => setEditing(task)}>编辑备份计划</button>
+      </div>)}
+    </Modal>}
+    {editing && <TaskEditor scope={space} ws={ws} task={editing === 'new' ? undefined : editing} webdav={!!value?.webdav} close={() => setEditing(undefined)} saved={refresh} />}
   </>;
 }
 
