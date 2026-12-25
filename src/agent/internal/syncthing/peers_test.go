@@ -94,10 +94,12 @@ func TestNativePeerLifecycle(t *testing.T) {
 		got, err := os.ReadFile(filepath.Join(dir, name))
 		return err == nil && string(got) == value
 	}
-	register := func(m, other *Manager, addr string) {
+	register := func(m, other *Manager) {
 		t.Helper()
 		action(m, Request{Action: "add_device", DeviceID: strings.ToLower(strings.ReplaceAll(other.device, "-", "")), Label: "对端"})
-		// Supply the loopback endpoint as a fixture after using the production pairing entry point.
+	}
+	setEndpoint := func(m, other *Manager, addr string) {
+		t.Helper()
 		if err := m.rest(ctx, "PATCH", "config/devices/"+url.PathEscape(other.device), map[string][]string{"addresses": {addr}}, nil); err != nil {
 			t.Fatal(err)
 		}
@@ -114,7 +116,9 @@ func TestNativePeerLifecycle(t *testing.T) {
 	if _, err := a.Action(ctx, addB); err == nil || len(a.Snapshot(ctx).Devices) != 0 {
 		t.Fatal("failed cleanup allowed a new pairing")
 	}
-	register(a, b, bAddr)
+	// Keep discovery off and withhold the endpoint until both peers are registered.
+	// A one-sided dial can briefly report connected before the remote rejects it.
+	register(a, b)
 	action(a, addB)
 	if guardCalls != 2 {
 		t.Fatal("re-registering an existing peer touched its binding")
@@ -141,7 +145,9 @@ func TestNativePeerLifecycle(t *testing.T) {
 		}
 		compression = v
 	}
-	register(b, a, aAddr)
+	register(b, a)
+	setEndpoint(a, b, bAddr)
+	setEndpoint(b, a, aAddr)
 	connected := func() bool {
 		snapshot := a.Snapshot(ctx)
 		return len(snapshot.Devices) == 1 && snapshot.Devices[0].Connected != nil && *snapshot.Devices[0].Connected && snapshot.Devices[0].Path == "tcp"
