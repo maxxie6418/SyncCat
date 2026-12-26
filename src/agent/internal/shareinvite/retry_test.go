@@ -126,6 +126,8 @@ func TestInviteRetriesFailedBinding(t *testing.T) {
 	}
 	if _, err := receiving.join(ctx, join); !errors.Is(err, errNetwork) || sent.Load() != 1 {
 		t.Fatalf("sender initial binding did not fail as injected: %v", err)
+	} else {
+		expectFailure(t, err, "claim", "sender", channelTS)
 	}
 	// The same signed claim arriving over LAN has no authenticated Tailnet IP.
 	// It must leave the sender's original binding pending for a later retry.
@@ -154,10 +156,14 @@ func TestInviteRetriesFailedBinding(t *testing.T) {
 	}
 	if _, err := receiving.join(ctx, join); !errors.Is(err, errNetwork) || received.Load() != 0 || len(receiver.Snapshot(ctx).Devices) != 0 {
 		t.Fatalf("an obsolete outgoing dialer registered a peer: %v", err)
+	} else {
+		expectFailure(t, err, "local_join", "tailnet", channelTS)
 	}
 	receiving.tailnet.Verify = validReceiver
 	if _, err := receiving.join(ctx, join); !errors.Is(err, failure) || received.Load() != 1 {
 		t.Fatalf("receiver initial binding did not fail as injected: %v", err)
+	} else {
+		expectFailure(t, err, "bind", "binding", channelTS)
 	}
 	for range 2 {
 		if got, err := receiving.join(ctx, join); err != nil || got != folder {

@@ -1,23 +1,25 @@
 import { useEffect, useState } from 'react';
-import type { Ref } from 'react';
+import type { ReactNode, Ref } from 'react';
 import type { Snapshot, SpaceStorage } from './model';
 import { Icon } from './ui';
 import { api } from './web/requests';
 
 type Listing = { names: string[]; selectable: boolean };
+type DirectoryFailure = { message: string; operation: 'list' | 'create'; started: number; ended: number };
 type Props = {
   value: SpaceStorage; onChange: (value: SpaceStorage) => void;
   directory: string; select: (path: string) => void;
   snapshot: Snapshot | null; disabled?: boolean; preview?: Ref<HTMLElement>;
+  renderError?: (failure: DirectoryFailure) => ReactNode;
 };
 
 const endpoint = '/api/console/nas/directories';
 const join = (parent: string, name: string) => [parent, name].filter(Boolean).join('/');
 
-function NASPicker({ directory, select, snapshot, disabled, preview }: Props) {
+function NASPicker({ directory, select, snapshot, disabled, preview, renderError }: Props) {
   const [current, setCurrent] = useState(directory);
   const [listing, setListing] = useState<Listing>();
-  const [error, setError] = useState('');
+  const [error, setError] = useState<DirectoryFailure>();
   const [name, setName] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [revision, setRevision] = useState(0);
@@ -26,10 +28,13 @@ function NASPicker({ directory, select, snapshot, disabled, preview }: Props) {
 
   useEffect(() => {
     const request = new AbortController();
-    setError('');
+    const started = Date.now();
+    setError(undefined);
     api<Listing>(endpoint, { directory: current }, request.signal).then(result => {
       if (!request.signal.aborted) setListing(result);
-    }).catch(reason => { if (!request.signal.aborted) setError(reason.message); });
+    }).catch(reason => {
+      if (!request.signal.aborted) setError({ operation: 'list', started, ended: Date.now(), message: reason.message });
+    });
     return () => request.abort();
   }, [current, revision]);
 
@@ -44,12 +49,13 @@ function NASPicker({ directory, select, snapshot, disabled, preview }: Props) {
   async function create() {
     if (locked || !name?.trim()) return;
     setSaving(true);
-    setError('');
+    const started = Date.now();
+    setError(undefined);
     try {
       await api<Listing>(endpoint, { directory: current, create: name });
       visit(join(current, name));
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : '新建文件夹失败。');
+      setError({ operation: 'create', started, ended: Date.now(), message: reason instanceof Error ? reason.message : '新建文件夹失败。' });
     } finally { setSaving(false); }
   }
 
@@ -63,11 +69,11 @@ function NASPicker({ directory, select, snapshot, disabled, preview }: Props) {
       </div>
       {name !== null && <div className="nas-tools">
         <input aria-label="新文件夹名称" autoFocus maxLength={120} placeholder="新文件夹名称" value={name}
-          onChange={e => setName(e.target.value)} onKeyDown={e => {
+          onChange={e => { setError(undefined); setName(e.target.value); }} onKeyDown={e => {
             if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); void create(); }
           }} />
         <button type="button" className="btn" disabled={!name.trim()} onClick={() => void create()}>创建</button>
-        <button type="button" className="text-btn" onClick={() => setName(null)}>取消新建</button>
+        <button type="button" className="text-btn" onClick={() => { setName(null); setError(undefined); }}>取消新建</button>
       </div>}
       <div className="nas-list">
         {listing?.names.map(child => <button type="button" key={child} onClick={() => visit(join(current, child))}>
@@ -75,7 +81,10 @@ function NASPicker({ directory, select, snapshot, disabled, preview }: Props) {
         {listing && !listing.names.length && <small>没有可浏览的子文件夹</small>}
         {!listing && !error && <small role="status">正在读取目录…</small>}
       </div>
-      {error && <div role="alert">{error} <button type="button" className="text-btn" onClick={() => visit(current)}>刷新</button></div>}
+      {error && <div>
+        {renderError ? renderError(error) : <span role="alert">{error.message}</span>}
+        {' '}<button type="button" className="text-btn" onClick={() => visit(current)}>刷新</button>
+      </div>}
       <div className="nas-tools">
         <small>{!current ? '请选择根目录下的文件夹' : listing && !listing.selectable ? '此目录包含已有空间' : ''}</small>
         <button type="button" className="btn" disabled={!listing?.selectable || name !== null} onClick={() => select(current)}>选择此目录</button>

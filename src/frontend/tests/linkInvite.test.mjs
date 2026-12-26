@@ -64,3 +64,71 @@ test('accept only the final result type for the submitted operation', async () =
   }
   assert.equal(await resolveInvite(async () => 'folder', join, new AbortController().signal), 'folder');
 });
+
+test('inspection uses connection evidence, including disconnects, without resetting its deadline', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const phases = [], deadlines = [];
+  const replies = [pending, { ...pending, phase: 'verifying' }, { ...pending, phase: 'connecting' }, { folderId: 'New' }];
+  const result = resolveInvite(async () => replies.shift(), inspect, new AbortController().signal, ({ phase, deadline }) => {
+    phases.push(phase);
+    deadlines.push(deadline);
+  });
+  await turn();
+  assert.equal(phases.at(-1), 'connecting');
+  for (const phase of ['verifying', 'connecting', 'verifying']) {
+    t.mock.timers.tick(750);
+    await turn();
+    assert.equal(phases.at(-1), phase);
+  }
+  assert.equal((await result).folderId, 'New');
+  assert.deepEqual([...new Set(deadlines)], [90_000]);
+});
+
+test('90 s covers the first response and blocked polls, and a late handle is cancelled once', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  for (const blocked of ['inspect', 'poll']) {
+    const actions = [], late = Promise.withResolvers();
+    let pollSignal;
+    const result = resolveInvite(async (request, signal) => {
+      actions.push(request);
+      if (request.action === 'poll') pollSignal = signal;
+      return request.action === blocked ? late.promise : pending;
+    }, inspect, new AbortController().signal);
+    await turn();
+    t.mock.timers.tick(750);
+    await turn();
+    t.mock.timers.tick(89_249);
+    await turn();
+    assert.deepEqual(actions, blocked === 'inspect' ? [inspect] : [inspect, { action: 'poll', ...pending }]);
+    t.mock.timers.tick(1);
+    await assert.rejects(result, /核验超时/);
+    if (blocked === 'poll') assert(pollSignal.aborted);
+    late.resolve(blocked === 'inspect' ? pending : { folderId: 'stale' });
+    await turn();
+    assert.deepEqual(actions.filter(a => a.action !== 'poll'), [inspect, { action: 'cancel_inspect', ...pending }]);
+  }
+});
+
+test('a delayed inspection after closing cannot open a preview or keep a pending job', async () => {
+  const control = new AbortController(), late = Promise.withResolvers(), actions = [];
+  const result = resolveInvite(async request => {
+    actions.push(request);
+    return late.promise;
+  }, inspect, control.signal);
+  control.abort();
+  await assert.rejects(result, /关闭/);
+  late.resolve(pending);
+  await turn();
+  assert.deepEqual(actions, [inspect, { action: 'cancel_inspect', ...pending }]);
+});
+
+test('format check accepts both link forms without sending malformed input to the owner', async () => {
+  const send = async () => ({ folderId: 'ok' });
+  for (const link of ['https://sync.example.com/#invite=sample', 'https://sync.example.com/#join=sample', inspect.link]) {
+    assert.equal((await resolveInvite(send, { ...inspect, link }, new AbortController().signal)).folderId, 'ok');
+  }
+  for (const link of ['broken', 'synccat://join/', 'https://sync.example.com/#join=']) {
+    await assert.rejects(resolveInvite(async () => assert.fail('unexpected inspect'),
+      { ...inspect, link }, new AbortController().signal), /有效的 SyncCat 空间邀请链接/);
+  }
+});

@@ -377,7 +377,11 @@ func (c *Console) linkInvite(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	result, err := c.Invites.Command(ctx, request)
 	if err != nil {
-		consoleError(w, http.StatusBadRequest, err)
+		body := map[string]any{"error": err.Error()}
+		if detail := shareinvite.FailureDetails(err); detail != nil {
+			body["inviteFailure"] = detail
+		}
+		writeJSON(w, http.StatusBadRequest, body)
 		return
 	}
 	writeJSON(w, http.StatusOK, result)

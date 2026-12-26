@@ -40,6 +40,74 @@ func awaitInvite(t *testing.T, s *Service, request Request) (any, error) {
 	}
 }
 
+func TestInspectProgressOverLoopback(t *testing.T) {
+	syncthing.OptInSync(t)
+	ctx := t.Context()
+	start := func() (*Service, *syncthing.InviteBridge) {
+		t.Helper()
+		node := syncthing.NewLoopbackPeer(t, false)
+		s := New(node.Manager, make(chan struct{}, 1), "", "", Tailnet{})
+		t.Cleanup(s.Close)
+		engine, err := node.NewIsolatedInviteBridge(ctx, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.runBridge(engine); err != nil {
+			t.Fatal(err)
+		}
+		return s, engine
+	}
+	send, source := start()
+	receive, client := start()
+	added, err := send.manager.Action(ctx, syncthing.Request{Action: "add_space", Path: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	folder := added.(syncthing.AddSpaceResult).SpaceID
+	issued, err := send.create(ctx, Request{Action: "create", Channel: channelST, Password: "0007", Mode: "sendreceive", FolderID: folder})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Let the isolated transports talk, but hold the sender's main gate
+	// so the PIN verification cannot return a final answer yet.
+	send.gate <- struct{}{}
+	defer func() { <-send.gate }()
+	if err := client.ConnectAt(ctx, source.ID(), []string{source.Address()}); err != nil {
+		t.Fatal(err)
+	}
+	result, err := receive.Command(ctx, Request{Action: "inspect", Link: issued.Link, Password: "0007"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := result.(*asyncInvite)
+	if first.Phase != "connecting" {
+		t.Fatal("configuring the transport was mistaken for a connection")
+	}
+	poll := Request{Action: "poll", PendingID: first.PendingID}
+	syncthing.AwaitLoopback(t, "connected verification request", 30*time.Second, 100*time.Millisecond, func() bool {
+		value, err := receive.Command(ctx, poll)
+		pending, ok := value.(*asyncInvite)
+		if err != nil || !ok || pending.PendingID != poll.PendingID {
+			t.Fatal("verification completed without a reply", err)
+		}
+		return pending.Phase == "verifying"
+	})
+	if _, err := receive.Command(ctx, Request{Action: "cancel_inspect", PendingID: first.PendingID}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-first.done:
+	case <-time.After(6 * time.Second):
+		t.Fatal("cancellation during verification did not release the worker")
+	}
+	if _, err := receive.Command(ctx, poll); err == nil {
+		t.Fatal("cancelled inspection still visible")
+	}
+	if _, pending, err := client.PollWithConnections(ctx, false); err != nil || len(pending) != 0 {
+		t.Fatal("cancelled inspection remained published", err)
+	}
+}
+
 func TestRetiredBridgeDropsOnlyItsOwnLinks(t *testing.T) {
 	syncthing.OptInSync(t)
 	parent := syncthing.NewLoopbackPeer(t, false)
@@ -144,7 +212,19 @@ func TestInviteOverPrivateRelay(t *testing.T) {
 	for _, action := range []string{"inspect", "join"} {
 		if _, err := stale.Command(ctx, Request{Action: action, Link: issued.Link, Password: create.Password}); !errors.Is(err, errExpired) {
 			t.Fatalf("offline expiry for %s: %v", action, err)
+		} else {
+			expectFailure(t, err, "link", "expired", channelST)
 		}
+	}
+	if _, err := receive.Command(ctx, Request{Action: "inspect", Link: issued.Link, Password: "7"}); !errors.Is(err, errPINFormat) {
+		t.Fatal("invalid code format accepted")
+	} else {
+		expectFailure(t, err, "link", "invalid_pin", channelST)
+	}
+	if _, err := awaitInvite(t, receive, Request{Action: "join", Link: issued.Link, Password: create.Password}); err == nil {
+		t.Fatal("joined without preview")
+	} else {
+		expectFailure(t, err, "verify", "preview_required", channelST)
 	}
 	extended := packet
 	extended.Expires = issued.Expires.Add(time.Hour)
@@ -168,6 +248,8 @@ func TestInviteOverPrivateRelay(t *testing.T) {
 	}
 	if _, err := parseLink(prefix + base64.RawURLEncoding.EncodeToString(modified)); err == nil {
 		t.Fatal("modified invitation accepted")
+	} else {
+		expectFailure(t, err, "link", "proof", "unknown")
 	}
 
 	spare, err := send.create(ctx, create)
@@ -178,6 +260,10 @@ func TestInviteOverPrivateRelay(t *testing.T) {
 	for i, want := range []error{errPassword, errPassword, errPassword, errPassword, errLimited} {
 		if _, err := awaitInvite(t, receive, request); !errors.Is(err, want) {
 			t.Fatalf("PIN submission %d: %v", i+1, err)
+		} else if i == 4 {
+			expectFailure(t, err, "verify", "limited", channelST)
+		} else {
+			expectFailure(t, err, "verify", "wrong_pin", channelST)
 		}
 	}
 	request.Password = create.Password

@@ -130,6 +130,7 @@ func (m *Manager) observeSpaceProgress(ctx context.Context, spaces []Space, conn
 	var jobs []job
 	for i := range spaces {
 		space := &spaces[i]
+		space.checkSources(m.device, connections)
 		space.Peers = make([]PeerProgress, 0, len(space.Members))
 		for _, member := range space.Members {
 			if member.DeviceID == m.device {

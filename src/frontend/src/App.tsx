@@ -267,8 +267,8 @@ export function App({ web = false, toolbar, sessionAction, initialInvite }: { we
           {unavailable ? '重启引擎' : '重试连接'}
         </button>
       </div> : null}
-      {pending ? <div className="live-feedback" role="status">{pending}</div> : null}
-      {data.notices.map(item => <div key={item.id} className={item.error ? 'feedback error' : 'live-feedback'} role={item.error ? 'alert' : 'status'}>{item.text}</div>)}
+      {pending ? <div className="live-feedback" role="status"><span>{pending}</span></div> : null}
+      {data.notices.map(item => <div key={item.id} className={item.error ? 'feedback error' : 'live-feedback'} role={item.error ? 'alert' : 'status'}><span>{item.text}</span></div>)}
     </div>
   </div>;
 }

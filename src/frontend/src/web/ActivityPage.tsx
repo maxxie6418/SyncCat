@@ -3,7 +3,7 @@ import { PriorityButton } from '../NativeTools';
 import { CheckFile, SyncHistory } from '../SyncHistory';
 import { createPortal } from 'react-dom';
 import { Fragment, useCallback, useDeferredValue, useState } from 'react';
-import { formatBytes, isQueuedSpace, spaceStatus } from '../model';
+import { formatBytes, isQueuedSpace, queueStates, spaceStatus } from '../model';
 import { pendingPeers, queueStatus } from '../spaceProgress';
 import { useConflicts } from '../useConflicts';
 import { Modal } from '../Modal';
@@ -177,29 +177,35 @@ function History({ tools, ws, recover, openFile, initialSpace = '', initialPath 
 
 export type FileQueue = {
   items: {
-    space: string; path: string; direction: 'receive' | 'send'; state: 'syncing' | 'sync-waiting';
+    space: string; path: string; direction: 'receive' | 'send'; state: keyof typeof queueStates;
     remoteBlocks?: number; device?: string; size?: number; done?: number; rate?: number; reason?: string;
   }[];
   partial: boolean;
   recent?: { space: string; path: string; at: string }[];
 };
 
-const queueStates = {
-  syncing: { tone: 'active', label: '传输中' },
-  'sync-waiting': { tone: 'warning', label: '等待中' },
-} as const;
 const queueReasons: Record<string, string> = {
+  'awaiting-device': '等待可提供此文件的设备，恢复后自动重试',
   'remote-progress': '对端下载中，数据可能来自其他设备', queued: '已进入接收队列', pending: '等待引擎排队', 'remote-need': '对端需要此文件，实际传输状态未知',
 };
 
 const queueURL = consoleURL('activity/queue');
 
-export function useFileQueue(web: boolean, enabled: boolean, scope = '', remote = false) {
+export function useFileQueue({ web, snapshot }: Workspace, enabled: boolean, scope = '', remote = false) {
   const read = useCallback((signal: AbortSignal) =>
     web ? api<FileQueue>(remote ? queueURL + '?remote=1' : queueURL, undefined, signal) : desktop.activityQueue<FileQueue>(remote), [web, scope, remote]);
   const result = useResourceQuery(enabled ? read : null, 5000);
   const current = useCurrentObservation(result.value);
-  return { ...result, value: current ? result.value : undefined };
+  const value = current ? result.value : undefined;
+  // The queue and snapshot refresh separately. Retire an old receive rate
+  // only if the entire space is waiting. A single waiting file can coexist
+  // with active transfers, including sends to other peers.
+  const waiting = new Set(snapshot?.spaces.filter(space => spaceStatus(space).tone === 'waiting').map(space => space.id));
+  if (!value || !waiting.size) return { ...result, value };
+  const items = value.items.map((file): FileQueue['items'][number] =>
+    file.direction === 'receive' && file.state === 'syncing' && waiting.has(file.space)
+      ? { ...file, state: 'source-waiting', reason: 'awaiting-device', done: undefined, rate: undefined } : file);
+  return { ...result, value: { ...value, items } };
 }
 
 function queueKey(file: FileQueue['items'][number]) {
@@ -212,7 +218,7 @@ function Queue({ ws, openSpace, initialSpace }: { ws: Workspace; openSpace: (id:
   const [space, setSpace] = useState(initialSpace ?? '');
   const [selected, setDetails] = useState<FileQueue['items'][number]>();
   const ready = snapshot?.engineState === 'ready' && (web || desktopConnected) && !ws.readError;
-  const queue = useFileQueue(web, ready, '', preference('remoteProgress'));
+  const queue = useFileQueue(ws, ready, '', preference('remoteProgress'));
   const pending = new Map(ready ? snapshot.spaces.map(item =>
     [item.id, pendingPeers(item, snapshot.devices, snapshot.observedAt)] as const) : []);
   const candidates = ready ? snapshot.spaces.filter(item => (isQueuedSpace(item) || pending.get(item.id)?.length)
@@ -234,7 +240,7 @@ function Queue({ ws, openSpace, initialSpace }: { ws: Workspace; openSpace: (id:
       </select>
       <select className="setting-select" disabled={!ready} aria-label="按队列状态筛选" value={status} onChange={event => {
         const value = event.target.value;
-        setStatus(value === 'paused' || value === 'syncing' || value === 'sync-waiting' ? value : '');
+        setStatus(value === 'paused' || value === 'syncing' || value === 'sync-waiting' || value === 'source-waiting' ? value : '');
       }}>
         <option value="">全部状态</option>
         <option value="paused">已暂停（{paused.length} 个空间）</option>
@@ -264,7 +270,7 @@ function Queue({ ws, openSpace, initialSpace }: { ws: Workspace; openSpace: (id:
         {file.done != null && file.size != null && file.size > 0 ? <div className="console-row">
           <progress aria-label={`${file.path} 接收进度`} value={file.done} max={file.size} />
           <span>{Math.floor(file.done * 100 / file.size)}%</span>
-          {file.rate == null ? null : <span>约 {formatBytes(file.rate)}/s</span>}
+          {file.state === 'syncing' && file.rate != null && <span>约 {formatBytes(file.rate)}/s</span>}
         </div> : <span className="muted">—</span>}
         <div className="console-row">
           {file.reason && queueReasons[file.reason] ? <span className="muted">{queueReasons[file.reason]}</span> : null}

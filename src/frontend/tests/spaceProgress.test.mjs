@@ -65,6 +65,20 @@ test('idle sender uses current peer observations even when the file queue is emp
   }
 });
 
+test('a partial peer observation cannot replace the local wait for a source', () => {
+  const state = { state: 'source-waiting' };
+  const snapshot = { deviceId: 'A', devices: [device], observedAt: at };
+  const space = { ...folder, ...state, peers: [{ ...peer, completion: 73, needItems: 1 }] };
+  assert.equal(spaceMeter(space, snapshot), undefined);
+  assert.equal(pendingPeers(space, snapshot.devices, at).length, 1);
+  assert.equal(check(state).label, '等待来源设备');
+  assert.match(check(state, {}, { connected: false }).reason, /未建立同步连接/);
+  assert.equal(check({ ...state, issue: '磁盘已满' }).tone, 'issue');
+  assert.equal(check({ errorsPending: true }).label, '证据不足');
+  assert.notEqual(spaceMeter({ ...folder, errorsPending: true }, snapshot)?.done, true);
+  assert.equal(check().label, '对端索引已追平');
+});
+
 test('space meters ignore self, reject stale or missing peers and never count pending deletes as complete', () => {
   const snapshot = { deviceId: 'A', devices: [device, { id: 'C', connected: true }], observedAt: at };
   const space = { ...folder, devices: [{ deviceID: 'A' }, { deviceID: 'B' }] };

@@ -3,6 +3,7 @@ export interface Space {
   priorityUntil?: number;
   devices?: {deviceID: string; encrypted?: boolean}[];
   errorCount?: number;
+  errorsPending?: boolean;
   watchFailed?: boolean;
   watchRecovered?: number;
   scan?: { current: number; total: number; rate: number };
@@ -470,9 +471,11 @@ export function nodeStatus(snapshot: Snapshot | null, readError: string, connect
   if (snapshot.transferPaused) {
     return { label: snapshot.spaces.some(space => !space.paused) ? '部分传输暂停' : '传输已暂停', tone: 'warning', accent: 'blue' };
   }
+  // An unrelated online peer does not make a missing source available.
+  const waiting = snapshot.spaces.some(space => !space.paused && space.state === 'source-waiting');
   const peers = snapshot.devices.filter(device => !device.paused);
-  if (peers.length && !peers.some(device => device.connected)) {
-    if (peers.some(device => device.connected == null)) return unknown;
+  if (waiting || peers.length && !peers.some(device => device.connected)) {
+    if (!waiting && peers.some(device => device.connected == null)) return unknown;
     return { label: '等待连接', tone: 'waiting', accent: 'waiting' };
   }
   return { label: '正常', tone: 'good', accent: 'blue' };
@@ -494,12 +497,19 @@ export function elapsedTime(start?: string, end?: string) {
   return hours < 24 ? `${hours} 小时 ${minutes % 60} 分` : `${Math.floor(hours / 24)} 天 ${hours % 24} 小时`;
 }
 
+export const queueStates = {
+  syncing: { tone: 'active', label: '传输中' },
+  'sync-waiting': { tone: 'warning', label: '等待中' },
+  'source-waiting': { tone: 'waiting', label: '等待来源设备' },
+} as const;
+
 const folderStates: Record<string, Status> = {
   idle: { label: '空闲', tone: 'good' },
   scanning: { label: '扫描中', tone: 'active' },
   'scan-waiting': { label: '等待扫描', tone: 'warning' },
   syncing: { label: '同步中', tone: 'active' },
   'sync-waiting': { label: '等待同步', tone: 'warning' },
+  'source-waiting': queueStates['source-waiting'],
   'sync-preparing': { label: '准备同步', tone: 'active' },
   cleaning: { label: '整理中', tone: 'active' },
   'clean-waiting': { label: '等待整理', tone: 'warning' },
@@ -515,7 +525,7 @@ export function spaceStatus(space: Space): Status {
 
 export function isQueuedSpace(space: Space) {
   const { tone } = spaceStatus(space);
-  return tone === 'active' || tone === 'warning' || tone === 'issue' || tone === 'error';
+  return tone === 'active' || tone === 'waiting' || tone === 'warning' || tone === 'issue' || tone === 'error';
 }
 
 const sizeNumber = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 1 });

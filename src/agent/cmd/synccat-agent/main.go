@@ -31,6 +31,17 @@ type response struct {
 	Error string `json:"error,omitempty"`
 }
 
+// The desktop command pipe rejects with a string. Carry the same optional
+// fields as the authenticated console without changing other command errors.
+func inviteError(err error) string {
+	if detail := shareinvite.FailureDetails(err); detail != nil {
+		if data, e := json.Marshal(map[string]any{"error": err.Error(), "inviteFailure": detail}); e == nil {
+			return string(data)
+		}
+	}
+	return err.Error()
+}
+
 type request struct {
 	Recovery webadmin.LocalRecoveryRequest `json:"recovery"`
 	Cloud    cloud.Request                 `json:"cloud"`
@@ -300,7 +311,11 @@ func run(ctx context.Context, manager *syncthing.Manager, network *tailnet.Manag
 					})
 				}
 				if err != nil {
-					result.Error = err.Error()
+					if req.Action == "link_invite" {
+						result.Error = inviteError(err)
+					} else {
+						result.Error = err.Error()
+					}
 				} else {
 					result.OK = true
 					result.Data = data

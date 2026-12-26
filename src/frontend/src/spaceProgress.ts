@@ -7,7 +7,7 @@ export function spaceAccent(index: number) {
 
 export function spaceMeter(space: Space, snapshot?: Pick<Snapshot, 'deviceId' | 'devices' | 'observedAt'> | null) {
   const { devices, observedAt, deviceId } = snapshot ?? {};
-  if (space.paused || space.issue) return;
+  if (space.paused || space.issue || space.state === 'source-waiting') return;
   const scan = space.scan;
   if (space.state === 'scanning' && scan && scan.total > 0 && scan.current >= 0) {
     return { label: '本机扫描', value: Math.min(100, 100 * scan.current / scan.total), done: false };
@@ -52,7 +52,7 @@ export function peerProgress(space: Space, peer: PeerProgress, device: Device | 
   if (!Number.isFinite(offset) || offset < 0 || offset >= 15000) return 'unknown';
   if (peer.state === 'notSharing') return 'invited';
   if (peer.state === 'paused') return 'paused';
-  if (space.issue || !space.state || space.state === 'error' || space.state === 'unknown') return 'unknown';
+  if (space.issue || space.errorsPending || !space.state || space.state === 'error' || space.state === 'unknown') return 'unknown';
   const { completion, needItems, needDeletes } = peer;
   if (peer.state !== 'valid' || completion == null || needItems == null || needDeletes == null ||
       !Number.isFinite(completion) || completion < 0 || completion > 100 ||
@@ -121,6 +121,9 @@ export function syncCheck(space: Space, target: string, devices: Device[] | null
   const progress = peerProgress(space, peer, device, observedAt);
   if (progress === 'invited') return waiting('请在目标设备接受此空间的分享。');
   if (progress === 'paused') return waiting('目标设备已暂停此空间。');
+  if (space.state === 'source-waiting') {
+    return { label: '等待来源设备', tone: 'waiting', reason: '本机仍有内容等待接收，暂时无法确认是否已追平。' };
+  }
   if (!space.state || space.state === 'unknown') return unknown('本机空间状态尚未读到。');
   if (progress === 'unknown') return unknown('缺少本轮有效进度，请重新检测。');
   if (space.state !== 'idle') return waiting('本机空间仍在处理变更，完成后将自动更新。');

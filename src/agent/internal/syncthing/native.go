@@ -143,19 +143,7 @@ func (api engineAPI) nativePage(ctx context.Context, space Space, q NativeReques
 	}
 	switch q.Kind {
 	case "errors":
-		var result struct {
-			Errors []struct{ Path, Error string }
-		}
-		if err := api.rest(ctx, "GET", "folder/errors?"+args.Encode(), nil, &result); err != nil {
-			return page, err
-		}
-		page.More = len(result.Errors) >= nativePageSize
-		for _, e := range result.Errors {
-			if len(page.Items) >= nativePageSize {
-				break
-			}
-			add(nativeItem{Path: filepath.ToSlash(e.Path), Detail: errorCategory(e.Error)})
-		}
+		return api.fileErrorPage(ctx, space.ID, q.Page)
 	case "changes":
 		if space.Mode != "receiveonly" {
 			return page, errNative
@@ -204,6 +192,48 @@ func (api engineAPI) nativePage(ctx context.Context, space Space, q NativeReques
 		return page, errNative
 	}
 	return page, nil
+}
+
+// Count visible failures before paginating. Otherwise a group of interrupted
+// downloads can push the only actionable error behind several empty pages.
+func (api engineAPI) fileErrorPage(ctx context.Context, folder string, index int) (NativePage, error) {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	const batch = 512
+	args := url.Values{"folder": {folder}, "perpage": {strconv.Itoa(batch)}}
+	page := NativePage{Items: []nativeItem{}}
+	skip := index * nativePageSize
+	for n := 1; ; n++ {
+		args.Set("page", strconv.Itoa(n))
+		var result struct {
+			Errors []struct{ Path, Error string }
+		}
+		if err := api.rest(ctx, "GET", "folder/errors?"+args.Encode(), nil, &result); err != nil {
+			return NativePage{}, err
+		}
+		for _, entry := range result.Errors {
+			name := filepath.ToSlash(entry.Path)
+			if !visibleName(name) {
+				page.Filtered = true
+				continue
+			}
+			if strings.TrimSpace(entry.Error) == "" || waitingForSource(entry.Error) {
+				continue
+			}
+			if skip > 0 {
+				skip--
+				continue
+			}
+			if len(page.Items) == nativePageSize {
+				page.More = true
+				return page, nil
+			}
+			page.Items = append(page.Items, nativeItem{Path: name, Detail: errorCategory(entry.Error)})
+		}
+		if len(result.Errors) < batch {
+			return page, nil
+		}
+	}
 }
 
 func errorCategory(reason string) string {

@@ -86,6 +86,18 @@ func (need neededFiles) tasks(space string, filesOnly bool) []QueueFile {
 	return tasks
 }
 
+func (need neededFiles) receiveTasks(space Space, filesOnly bool) []QueueFile {
+	tasks := need.tasks(space.ID, filesOnly)
+	// db/need may still have entries in Progress after a connection closes.
+	// Keep pending work visible, without attributing live traffic to it.
+	if space.State == sourceWaiting {
+		for i := range tasks {
+			tasks[i].State, tasks[i].Reason = sourceWaiting, "awaiting-device"
+		}
+	}
+	return tasks
+}
+
 func (file neededFile) isTransfer() bool {
 	if file.Deleted || file.Invalid || file.Ignored {
 		return false
@@ -205,7 +217,7 @@ func (m *Manager) QueueWithProgress(ctx context.Context, allow func(context.Cont
 				need, err := m.need(ctx, space.ID)
 				queue.Partial = queue.Partial || err != nil || space.needItems > queuePageSize
 				if err == nil {
-					queue.Items = append(queue.Items, need.tasks(space.ID, true)...)
+					queue.Items = append(queue.Items, need.receiveTasks(space, true)...)
 				}
 			}
 		}

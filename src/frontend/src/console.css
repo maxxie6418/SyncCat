@@ -184,7 +184,7 @@
   .activity-history--table .activity-space { grid-area: space; color: var(--text-muted); font-size: 11px; }
   .activity-history--table .activity-device { grid-area: device; }
   .activity-history--table .activity-result { grid-area: result; }
-  .activity-view .queue-columns { display: grid; grid-template-columns: minmax(0,1fr) 16% 12% 19% 20%; align-items: center; padding: 8px; gap: 8px; font-size: 12px; }
+  .activity-view .queue-columns { display: grid; grid-template-columns: minmax(0,1fr) 16% minmax(96px, 12%) 19% 20%; align-items: center; padding: 8px; gap: 8px; font-size: 12px; }
   .activity-view .queue-head { color: var(--text-muted); border-bottom: 1px solid var(--border); }
 }
 @media (max-width: 780px) {

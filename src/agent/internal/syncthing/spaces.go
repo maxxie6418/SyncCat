@@ -25,6 +25,7 @@ type Space struct {
 	PriorityCandidate  bool           `json:"priorityCandidate,omitempty"`
 	ReceiveOnlyChanged *int64         `json:"receiveOnlyChanged,omitempty"`
 	ErrorCount         int            `json:"errorCount,omitempty"`
+	ErrorsPending      bool           `json:"errorsPending,omitempty"`
 	WatchFailed        bool           `json:"watchFailed,omitempty"`
 	WatchRecovered     int64          `json:"watchRecovered,omitempty"`
 	Scan               *ScanSample    `json:"scan,omitempty"`
@@ -45,6 +46,7 @@ type Space struct {
 	Watcher            *bool          `json:"fsWatcherEnabled,omitempty"`
 	ScanEvery          *int           `json:"rescanIntervalS,omitempty"`
 	needItems          int64
+	needFiles          bool
 }
 
 type Request struct {
@@ -200,19 +202,20 @@ func checkFolderPath(ctx context.Context, path string) string {
 
 func (m engineAPI) readFolderStatus(ctx context.Context, f *Space) {
 	var status struct {
-		State, Error, WatchError string
-		Errors                   int
-		LocalFiles, LocalBytes   *int64
-		NeedTotalItems           int64
-		ReceiveOnlyTotalItems    *int64
+		State, Error, WatchError  string
+		Errors                    int
+		LocalFiles, LocalBytes    *int64
+		NeedTotalItems, NeedFiles int64
+		ReceiveOnlyTotalItems     *int64
 	}
 	if err := m.rest(ctx, "GET", "db/status?folder="+url.QueryEscape(f.ID), nil, &status); err == nil {
 		f.LocalFiles, f.LocalBytes = status.LocalFiles, status.LocalBytes
 		f.needItems = status.NeedTotalItems
+		f.needFiles = status.NeedFiles > 0
 		if f.Mode == "receiveonly" {
 			f.ReceiveOnlyChanged = status.ReceiveOnlyTotalItems
 		}
-		f.ErrorCount = status.Errors
+		waiting := m.classifyErrors(ctx, f, status.Errors)
 		f.WatchFailed = status.WatchError != ""
 		if status.State != "" {
 			f.State = status.State
@@ -223,10 +226,17 @@ func (m engineAPI) readFolderStatus(ctx context.Context, f *Space) {
 				f.Issue = "空间标记缺失，请确认当前目录和磁盘。"
 			case status.Error != "" || status.State == "error":
 				f.Issue = "引擎报告空间运行异常，请检查目录并重新扫描。"
-			case status.Errors > 0:
-				f.Issue = fmt.Sprintf("引擎报告 %d 项文件处理错误。", status.Errors)
+			case f.ErrorCount > 0:
+				f.Issue = fmt.Sprintf("引擎报告 %d 项文件处理错误。", f.ErrorCount)
+				if f.ErrorsPending {
+					f.Issue = "已确认部分文件处理失败，请查看文件状态。"
+				}
 			case status.WatchError != "":
 				f.Issue = "引擎报告文件监听异常，请检查目录访问权限。"
+			case waiting && (f.State == "idle" || f.State == "sync-waiting" || f.State == "unknown"):
+				f.State = sourceWaiting
+			case f.ErrorsPending && f.State == "idle":
+				f.State = "sync-waiting"
 			}
 		}
 	}

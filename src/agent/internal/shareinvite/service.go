@@ -197,12 +197,12 @@ func (s *Service) Command(ctx context.Context, request Request) (any, error) {
 			return nil, err
 		}
 		if packet.Version == 2 && !validPassword(request.Password) {
-			return nil, errPINFormat
+			return nil, failed(errPINFormat, packet.Channel, "link", "invalid_pin")
 		}
 		// A retired bridge cannot answer discovery. Report expiry without
 		// opening a connection. The sender still enforces its own deadline.
 		if packet.Version == 2 && !packet.Expires.After(s.now()) {
-			return nil, errExpired
+			return nil, failed(errExpired, packet.Channel, "link", "expired")
 		}
 		if packet.Channel == channelST {
 			return s.jobs.start(request.Action == "inspect", func(ctx context.Context) (any, error) { return s.execute(ctx, request) })
@@ -231,10 +231,13 @@ func (s *Service) execute(ctx context.Context, request Request) (any, error) {
 		}
 		rec := s.receipts.get(remote.link)
 		if rec.done {
-			return nil, errUsed
+			return nil, failed(errUsed, remote.link.Channel, "verify", "used")
 		}
 		info, _, err := remote.preview(ctx, request.Password, rec.nonce != "")
 		if err == nil {
+			if remote.link.Channel == channelST && ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
 			s.receipts.remember(remote.link, info, time.Now())
 		}
 		return info, err
@@ -246,10 +249,10 @@ func (s *Service) execute(ctx context.Context, request Request) (any, error) {
 		if packet.Version == 2 {
 			rec := s.receipts.get(packet)
 			if rec.done {
-				return nil, errUsed
+				return nil, failed(errUsed, packet.Channel, "claim", "used")
 			}
 			if rec.nonce == "" {
-				return nil, errors.New("请先查看邀请并确认来源设备。")
+				return nil, failed(errors.New("请先查看邀请并确认来源设备。"), packet.Channel, "verify", "preview_required")
 			}
 		}
 		return s.join(ctx, request)
@@ -425,7 +428,7 @@ func (s *Service) join(ctx context.Context, request Request) (string, error) {
 			receipt = s.receipts.get(remote.link)
 		}
 		if receipt.info != info {
-			return "", errProof
+			return "", failed(errProof, remote.link.Channel, "verify", "response")
 		}
 	}
 	req := syncthing.Request{ID: info.FolderID, DeviceID: remote.link.Issuer, Mode: info.Mode, Label: info.Label, Path: request.Path}
@@ -435,10 +438,13 @@ func (s *Service) join(ctx context.Context, request Request) (string, error) {
 		ctx = remote.capture(ctx, ip)
 	}
 	var proof claim
+	stage, reason := "destination", "busy"
 	err = s.Local(ctx, func() error {
 		if bindTailnet && s.tailnet.Verify != nil && !s.tailnet.Verify(ctx, ip) {
+			stage, reason = "verify", "tailnet"
 			return errNetwork
 		}
+		reason = "directory"
 		if s.spaces != "" {
 			var err error
 			req.Path, err = s.manager.PrepareServiceSpace(ctx, request.Storage, request.Directory)
@@ -449,6 +455,7 @@ func (s *Service) join(ctx context.Context, request Request) (string, error) {
 		if _, err := s.manager.CheckLinkDestination(ctx, req); err != nil {
 			return err
 		}
+		stage, reason = "claim", "identity"
 		device, pair, err := s.manager.InviteIdentity(ctx)
 		if err != nil {
 			return err
@@ -462,28 +469,32 @@ func (s *Service) join(ctx context.Context, request Request) (string, error) {
 		return proof.sign(remote.link.Issuer, pair)
 	})
 	if err != nil {
-		return "", err
+		return "", failed(err, remote.link.Channel, stage, reason)
 	}
 	granted, err := remote.claim(ctx, endpoint, proof)
 	if err != nil {
 		return "", err
 	}
 	if granted != info {
-		return "", errProof
+		return "", failed(errProof, remote.link.Channel, "claim", "response")
 	}
 	var addresses []string
 	if !bindTailnet && info.Port != 0 && remote.link.Channel != channelST {
 		origin, _ := url.Parse(endpoint.Origin)
 		addresses = []string{"tcp://" + net.JoinHostPort(origin.Hostname(), strconv.Itoa(int(info.Port))), "dynamic"}
 	}
+	stage, reason = "local_join", "busy"
 	err = s.Local(ctx, func() error {
 		if bindTailnet && s.tailnet.Verify != nil && !s.tailnet.Verify(ctx, ip) {
+			reason = "tailnet"
 			return errNetwork
 		}
+		reason = "registration"
 		if s.receipts.get(remote.link).done {
 			if err := s.checkGrant(ctx, info, req.DeviceID); err != nil {
 				return err
 			}
+			stage, reason = "destination", "directory"
 			_, err := s.manager.CheckLinkDestination(ctx, req)
 			return err
 		}
@@ -503,6 +514,7 @@ func (s *Service) join(ctx context.Context, request Request) (string, error) {
 			}
 			// The local destination may have changed during the remote claim.
 			if _, err := s.manager.CheckLinkDestination(ctx, req); err != nil {
+				stage, reason = "destination", "directory"
 				return err
 			}
 		} else {
@@ -512,6 +524,7 @@ func (s *Service) join(ctx context.Context, request Request) (string, error) {
 				return err
 			}
 		}
+		stage, reason = "bind", "binding"
 		if !bindTailnet {
 			if retry {
 				return errBinding
@@ -528,7 +541,10 @@ func (s *Service) join(ctx context.Context, request Request) (string, error) {
 		return nil
 	})
 	if err != nil {
-		return "", err
+		if errors.Is(err, errExpired) {
+			reason = "expired"
+		}
+		return "", failed(err, remote.link.Channel, stage, reason)
 	}
 	return info.FolderID, nil
 }

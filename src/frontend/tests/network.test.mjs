@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { nodeStatus, deviceEvidence, linkCounters, scopedTransfers } from '../src/model.ts';
+import { nodeStatus, deviceEvidence, linkCounters, scopedTransfers, spaceStatus, isQueuedSpace, queueStates } from '../src/model.ts';
 
 const at = Date.parse('2026-12-12T04:00:00Z');
 const time = offset => new Date(at + offset).toISOString();
@@ -77,6 +77,25 @@ test('a selected peer only includes attributable queue items, never local applic
   const applied = [{ path: 'applied' }];
   assert.deepEqual(scopedTransfers(queued, applied, 'A'), { items: [queued[0]], recent: [], localCount: 2 });
   assert.deepEqual(scopedTransfers(queued, applied), { items: queued, recent: applied, localCount: 2 });
+});
+
+test('waiting for a source keeps the receive queue visible without declaring a space or node failure', () => {
+  const space = { state: 'source-waiting', errorsPending: true };
+  const offline = { id: 'B', connected: false, tailnetOnline: true };
+  const state = { ...snapshot, networkState: 'online', spaces: [space], devices: [offline] };
+  assert.deepEqual(spaceStatus(space), { label: '等待来源设备', tone: 'waiting' });
+  assert.deepEqual(queueStates[space.state], spaceStatus(space));
+  assert.equal(isQueuedSpace(space), true);
+  assert.equal(nodeStatus(state, '', true).label, '等待连接');
+  const mixed = { ...state, devices: [device, offline] };
+  assert.deepEqual(nodeStatus(mixed, '', true), { label: '等待连接', tone: 'waiting', accent: 'waiting' });
+  assert.equal(nodeStatus({ ...mixed, spaces: [space, { issue: '目录不可读' }] }, '', true).label, '1 异常');
+  assert.equal(nodeStatus({ ...mixed, transferPaused: true }, '', true).label, '部分传输暂停');
+  assert.equal(nodeStatus({ ...mixed, spaces: [{ ...space, paused: true }] }, '', true).label, '正常');
+  assert.equal(nodeStatus({ ...mixed, spaces: [{ ...space, state: 'syncing' }] }, '', true).label, '正常');
+  assert.equal(spaceStatus({ ...space, paused: true }).label, '已暂停');
+  assert.equal(spaceStatus({ ...space, issue: '目录不可读' }).tone, 'issue');
+  assert.equal(spaceStatus({ ...space, state: 'sync-waiting' }).label, '等待同步');
 });
 
 test('node health separates local connectivity, engine readiness and peers', () => {

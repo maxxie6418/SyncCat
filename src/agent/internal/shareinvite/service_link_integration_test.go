@@ -63,6 +63,8 @@ func TestServiceLinkInvitation(t *testing.T) {
 				req := Request{Action: "join", Link: link, Password: pin, Storage: invalid.storage, Directory: invalid.name}
 				if _, err := receiver.Command(ctx, req); err == nil {
 					t.Fatalf("accepted invalid %s destination %q", invalid.storage, invalid.name)
+				} else {
+					expectFailure(t, err, "destination", "directory", channelTS)
 				}
 			}
 			if len(a.Snapshot(ctx).Devices) != 0 || len(b.Snapshot(ctx).Spaces) != 0 {

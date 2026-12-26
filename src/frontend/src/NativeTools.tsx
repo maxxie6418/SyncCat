@@ -48,7 +48,9 @@ export function NativeList({ ws, space, kind, initial = '', close }: {
   function move(next: string) { setPage(0); setPath(next); }
   if (reverting && kind === 'changes') return <RevertDialog ws={ws} space={space}
     back={() => { setReverting(false); result.refresh(); }} close={close} />;
-  const title = { errors: '文件错误', changes: '检查本地改动', browse: '全局索引' }[kind];
+  const folder = ws.snapshot?.spaces.find(s => s.id === space);
+  const checking = kind === 'errors' && folder?.errorsPending;
+  const title = { errors: checking ? '核对文件状态' : '文件错误', changes: '检查本地改动', browse: '全局索引' }[kind];
   return <Modal title={title} size="medium" busy={false} onCancel={close} onSubmit={event => { event.preventDefault(); close(); }}
     actions={<>
       {kind === 'changes' && data && !data.readOnly && <button type="button" className="btn" onClick={() => setReverting(true)}>预览整空间撤销</button>}
@@ -60,9 +62,9 @@ export function NativeList({ ws, space, kind, initial = '', close }: {
     <div className="console-actions">
       {kind === 'browse' && <button type="button" className="btn" disabled={!path} onClick={() => move(path.split('/').slice(0, -1).join('/'))}>上一级</button>}
       <button type="button" className="btn" onClick={result.refresh}>刷新</button>
-      <small>{path || ws.snapshot?.spaces.find(s => s.id === space)?.label || space}</small>
+      <small>{path || folder?.label || space}</small>
     </div>
-    <small>{kind === 'browse' ? '只读索引，文件可能尚未下载到本机。' : kind === 'changes'
+    <small>{checking ? '文件状态尚未核对完整，仅列出已确认的本机扫描或接收错误。' : kind === 'browse' ? '只读索引，文件可能尚未下载到本机。' : kind === 'changes'
       ? '这里只列出只接收空间的本地差异。撤销会影响整个空间，先检查全部影响。' : '仅列出本机扫描或接收错误。请先处理原因，再扫描仍存在的文件。'}</small>
     <ResultNotice pending={!data && !result.error} error={result.error} />
     {data?.filtered && <small>已过滤不可展示的路径。</small>}

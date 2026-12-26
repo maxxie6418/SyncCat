@@ -43,7 +43,7 @@ function IssueLink({ issues, open }: { issues: Space[], open: GoToSpace }) {
 }
 
 function Tasks({ spaces, ws, title, showQueue }: { spaces: Space[] | null; ws: Workspace; title: string; showQueue: (space?: string) => void }) {
-  const queue = useFileQueue(ws.web, ws.connected && spaces != null);
+  const queue = useFileQueue(ws, ws.connected && spaces != null);
   const filesBySpace = new Map<string, NonNullable<typeof queue.value>['items']>();
   for (const file of queue.value?.items ?? []) {
     const files = filesBySpace.get(file.space);
@@ -64,7 +64,7 @@ function Tasks({ spaces, ws, title, showQueue }: { spaces: Space[] | null; ws: W
         <span className={`indicator tone-${status.tone}`} /><strong>{space.label || space.id}</strong><Badge status={status} />
         {space.scan && <small className="muted">{scanProgress(space)}</small>}
         {peers.map(peer => <small key={peer.id} className="muted">{peer.text}</small>)}
-        {files.length > 0 && <small className="muted">传输中 {active.length} · 等待中 {files.length - active.length}
+        {files.length > 0 && <small className="muted">{active.length > 0 && `传输中 ${active.length} · `}等待中 {files.length - active.length}
           {progress?.done != null && progress.size ? ` · ${Math.floor(progress.done * 100 / progress.size)}%` : ''}
           {progress?.rate != null ? ` · 约 ${formatBytes(progress.rate)}/s` : ''}</small>}
       </button>;

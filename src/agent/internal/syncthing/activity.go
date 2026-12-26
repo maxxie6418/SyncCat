@@ -139,6 +139,11 @@ func (api engineAPI) activity(ctx context.Context, current, engine int64, after 
 		if event.Type == "ItemFinished" {
 			name, action = event.Data.Item, "applied"
 			if event.Data.Error != nil && *event.Data.Error != "" {
+				// A stopped pull can resume. Consume its event without recording
+				// either a failed file or a completed transfer.
+				if waitingForSource(*event.Data.Error) {
+					continue
+				}
 				action = "failed"
 			}
 		} else {

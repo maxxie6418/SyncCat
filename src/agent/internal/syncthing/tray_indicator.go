@@ -8,7 +8,8 @@ import (
 )
 
 // WatchTray runs only in the desktop agent. Copy the engine generation under
-// the command gate, then sample outside it. Never query file lists or paths.
+// the command gate, then sample outside it. No queue scans. For nonzero
+// error totals the shared status reader decodes reasons only, never paths.
 func WatchTray(ctx context.Context, m *Manager, local func(context.Context, func() error) error, updates chan<- string) {
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
@@ -23,6 +24,7 @@ func WatchTray(ctx context.Context, m *Manager, local func(context.Context, func
 		var source observe.Source
 		if local(ctx, func() error {
 			api = m.engineAPI
+			monitor.local = m.device
 			source = m.CaptureObservation()
 			return nil
 		}) != nil {
@@ -46,10 +48,11 @@ func WatchTray(ctx context.Context, m *Manager, local func(context.Context, func
 }
 
 type trayMonitor struct {
-	previous      observe.Reading
-	checked       time.Time
-	issue, paused bool
-	failures      int
+	local                  string
+	previous               observe.Reading
+	checked                time.Time
+	issue, paused, waiting bool
+	failures               int
 }
 
 func (t *trayMonitor) sample(ctx context.Context, api engineAPI, source observe.Source) string {
@@ -68,10 +71,19 @@ func (t *trayMonitor) sample(ctx context.Context, api engineAPI, source observe.
 		}
 		return "unknown"
 	}
-	if reading.Engine != t.previous.Engine || time.Since(t.checked) >= 8*time.Second {
+	if reading.Engine != t.previous.Engine {
+		t.checked = time.Time{}
+		t.issue, t.paused, t.waiting = false, false, false
+	}
+	if time.Since(t.checked) >= 8*time.Second {
 		var folders []Space
 		if api.rest(ctx, "GET", "config/folders", nil, &folders) == nil {
-			active, issue, complete := false, false, true
+			// Use the existing connection sample even before the first pull.
+			connected := make(map[string]peerConnection, len(reading.Links))
+			for _, link := range reading.Links {
+				connected[link.Device] = peerConnection{Connected: true}
+			}
+			active, issue, waiting, complete := false, false, false, true
 			for i := range folders {
 				f := &folders[i]
 				if f.Paused || f.MarkerName == pendingMarker {
@@ -79,6 +91,8 @@ func (t *trayMonitor) sample(ctx context.Context, api engineAPI, source observe.
 				}
 				active = true
 				api.readFolderStatus(ctx, f)
+				f.checkSources(t.local, connected)
+				waiting = waiting || f.State == sourceWaiting
 				if f.Issue != "" {
 					issue = true
 					break
@@ -89,7 +103,7 @@ func (t *trayMonitor) sample(ctx context.Context, api engineAPI, source observe.
 				}
 			}
 			if complete {
-				t.paused, t.issue, t.checked = !active, issue, time.Now()
+				t.paused, t.issue, t.waiting, t.checked = !active, issue, waiting, time.Now()
 			}
 		}
 	}
@@ -107,6 +121,9 @@ func (t *trayMonitor) update(current observe.Reading) string {
 		return "waiting"
 	}
 	if t.paused || before.Engine != current.Engine {
+		if t.waiting {
+			return "waiting"
+		}
 		return "idle"
 	}
 	// Ignore small control/keepalive frames. Baseline each peer separately
@@ -138,6 +155,8 @@ func (t *trayMonitor) update(current observe.Reading) string {
 		return "upload"
 	case download:
 		return "download"
+	case t.waiting:
+		return "waiting"
 	default:
 		return "idle"
 	}

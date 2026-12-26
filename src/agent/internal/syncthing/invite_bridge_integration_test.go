@@ -128,6 +128,9 @@ func testInviteBridge(t *testing.T, relay string) {
 		return offer
 	}
 	request := send(b, a)
+	if _, connected, err := b.PollWithConnections(ctx, false); err != nil || len(connected) != 0 {
+		t.Fatal("configured but unaccepted peer reported as connected", err)
+	}
 	if err := b.Offer(ctx, a.ID(), strings.Repeat("a", 32), request.Label+"X"); err == nil {
 		t.Fatal("oversized offer")
 	}
@@ -147,6 +150,10 @@ func testInviteBridge(t *testing.T, relay string) {
 		})
 	}
 	wait(a, request)
+	AwaitLoopback(t, "active destination for published request", 10*time.Second, 100*time.Millisecond, func() bool {
+		_, connected, err := b.PollWithConnections(ctx, false)
+		return err == nil && connected[id] == a.ID()
+	})
 	reply := send(a, b)
 	wait(b, reply)
 	for _, bridge := range []*InviteBridge{a, b} {
@@ -204,6 +211,9 @@ func testInviteBridge(t *testing.T, relay string) {
 	}
 	if err := b.Withdraw(ctx, id); err != nil {
 		t.Fatal(err)
+	}
+	if _, connected, err := b.PollWithConnections(ctx, false); err != nil || len(connected) != 0 {
+		t.Fatal("withdrawn request retained progress", err)
 	}
 	AwaitLoopback(t, "withdrawn offer", 10*time.Second, 100*time.Millisecond, func() bool {
 		got, err := a.engine.invitations(ctx)

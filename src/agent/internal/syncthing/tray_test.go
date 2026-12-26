@@ -26,7 +26,7 @@ func TestTrayFilesSeparateActiveFromWaiting(t *testing.T) {
 		{Space: "local+space", Path: "next.txt", State: "sync-waiting"},
 		{Space: "local+space", Path: "later.txt", State: "sync-waiting"},
 	}
-	if got := manager.trayFiles(context.Background(), "local+space"); !slices.Equal(got, want) {
+	if got := manager.trayFiles(context.Background(), Space{ID: "local+space"}); !slices.Equal(got, want) {
 		t.Fatalf("tray queue = %+v, want %+v", got, want)
 	}
 }

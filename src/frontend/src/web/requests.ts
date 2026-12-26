@@ -5,7 +5,7 @@ import type { LinkInviteRequest } from '../linkInvite';
 export const sessionExpired = 'synccat:session-expired';
 
 export class RequestError extends Error {
-  constructor(message: string, readonly status: number, readonly lockedUntil?: number) {
+  constructor(message: string, readonly status: number, readonly lockedUntil?: number, readonly inviteFailure?: unknown) {
     super(message);
   }
 }
@@ -22,7 +22,7 @@ export async function request(path: string, options?: RequestInit) {
       window.dispatchEvent(new Event(sessionExpired));
     }
     const error = await response.json().catch(() => ({}));
-    throw new RequestError(error.error ?? '请求失败，请重试。', response.status, error.lockedUntil);
+    throw new RequestError(error.error ?? '请求失败，请重试。', response.status, error.lockedUntil, error.inviteFailure);
   }
   return response;
 }
@@ -66,7 +66,7 @@ export const webCommands = {
   add: (directory?: string, storage?: SpaceStorage, label?: string) => action<AddSpaceResult>('add_space', { directory, storage, label }),
   accept: (id: string, deviceId: string, mode: string, directory?: string, storage?: SpaceStorage) => action('accept_space', { id, deviceId, mode, directory, storage }),
   peer: ({ action: name, ...params }: PeerRequest) => action(name, params),
-  linkInvite: <T>(body: LinkInviteRequest) => api<T>('/api/console/invites', body),
+  linkInvite: <T>(body: LinkInviteRequest, signal?: AbortSignal) => api<T>('/api/console/invites', body, signal),
   setSpaceMode: (id: string, mode: string) => action('set_space_mode', { id, mode }),
   setPaused: (id: string, paused: boolean) => action('set_paused', { id, paused }),
   rename: (id: string, label: string) => action('rename_space', { id, label }),

@@ -1,3 +1,5 @@
+@import './selection.css';
+
 /* TP02 main prototype color, typography and surface tokens. */
 :root {
   color-scheme: light;

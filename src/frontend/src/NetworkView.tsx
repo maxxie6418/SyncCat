@@ -2,7 +2,7 @@ import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { RateChart, SpeedReadings, trafficRates } from './EngineActivity';
 import type { useTrafficHistory } from './EngineActivity';
-import { deviceEvidence, displayTime, elapsedTime, engineStatus, engineUptime, exitLabel, formatBytes, isCurrentExitObservation, scopedTransfers } from './model';
+import { deviceEvidence, displayTime, elapsedTime, engineStatus, engineUptime, exitLabel, formatBytes, isCurrentExitObservation, queueStates, scopedTransfers } from './model';
 import type { ExitCheck, ObservationRecord } from './model';
 import { ObservationHistory, observationReason } from './ObservationHistory';
 import { peerName, Topology } from './Topology';
@@ -44,7 +44,7 @@ function NetworkTable({ columns, empty, rows, visible = columns.length }: {
 
 function useRecentFiles(ws: Workspace, enabled: boolean, deviceId?: string) {
   const snapshot = ws.snapshot;
-  const queue = useFileQueue(ws.web, enabled && ws.connected && snapshot?.engineState === 'ready');
+  const queue = useFileQueue(ws, enabled && ws.connected && snapshot?.engineState === 'ready');
   const [search, setSearch] = useState('');
   const [space, setSpace] = useState('');
   const [status, setStatus] = useState('');
@@ -60,7 +60,7 @@ function useRecentFiles(ws: Workspace, enabled: boolean, deviceId?: string) {
         item.direction === 'receive' ? '接收' : '发送',
         item.size == null ? '未知' : formatBytes(item.size),
         item.done != null && item.size ? `${Math.floor(item.done * 100 / item.size)}%` : '未知',
-        item.state === 'syncing' ? '传输中' : '等待中', '—'],
+        item.state === 'source-waiting' ? <Badge status={queueStates[item.state]} /> : queueStates[item.state].label, '—'],
     })),
     ...scope.recent.filter(item => match(item.path, item.space, 'complete')).map(item => ({
       id: `${item.space}/complete/${item.path}`,
@@ -75,7 +75,9 @@ function useRecentFiles(ws: Workspace, enabled: boolean, deviceId?: string) {
       <option value="">全部空间</option>{Array.from(names, ([id, label]) => <option key={id} value={id}>{label}</option>)}
     </select>
     <select className="setting-select" aria-label="筛选传输状态" value={status} onChange={event => setStatus(event.target.value)}>
-      <option value="">全部状态</option><option value="syncing">传输中</option><option value="sync-waiting">等待中</option><option value="complete">本机完成</option>
+      <option value="">全部状态</option>
+      {Object.entries(queueStates).map(([id, state]) => <option key={id} value={id}>{state.label}</option>)}
+      <option value="complete">本机完成</option>
     </select>
     <button type="button" className="btn" onClick={queue.refresh}>刷新</button>
   </div>;

@@ -10,9 +10,13 @@ const browser = await chromium.launch(process.env.SYNCCAT_TEST_CHROME
 const origin = 'https://fixture.invalid';
 const space = id => ({ id, label: id, path: id, type: 'sendreceive', state: 'idle', paused: false });
 
-async function exercise(web) {
+async function exercise(web, timeoutOnly = false) {
   const page = await browser.newPage();
   page.setDefaultTimeout(10000);
+  if (timeoutOnly) {
+    await page.setViewportSize({ width: 320, height: 568 });
+    await page.clock.install();
+  }
   const errors = [], requests = [];
   page.on('pageerror', error => errors.push(error.message));
   const snapshot = { nasStorage: web, nasHostRoot: '/vol1/1000/Sync', engineState: 'ready', deviceId: 'LOCAL', devices: [], invitations: [], spaces: [space('Old')] };
@@ -59,7 +63,7 @@ async function exercise(web) {
   const released = [], picks = [];
   const second = 'synccat://join/second';
   const cancelling = Promise.withResolvers();
-  let initial = issued.link, joinAttempts = 0, inspections = 0;
+  let initial = issued.link, joinAttempts = 0, inspections = 0, failNASRead = false;
   function invite(request) {
     requests.push(request);
     if (request.action === 'create') {
@@ -67,14 +71,21 @@ async function exercise(web) {
       return { ...issued, channel: request.channel, code: request.channel, link: 'synccat://join/' + request.channel };
     }
     if (request.action === 'revoke') return null;
-    if (request.action === 'cancel_inspect') return null;
+    if (request.action === 'cancel_inspect') { cancelling.resolve(); return null; }
     if (request.action === 'poll') {
+      if (request.pendingId === 'timeout') return { pendingId: 'timeout', phase: 'verifying' };
       if (request.pendingId === 'cancel') { cancelling.resolve(); return { pendingId: 'cancel' }; }
       if (request.pendingId === 'inspect') return ++inspections === 1 ? { pendingId: 'inspect' } : details;
       if (request.pendingId === 'join') return 'New';
       throw new Error('暂时无法连接发送方。');
     }
     if (request.password !== '0007') throw new Error('邀请识别码不正确。');
+    if (request.action === 'inspect' && /\/(refused|slow)$/.test(request.link)) {
+      const inviteFailure = { stage: 'connect', reason: request.link.endsWith('/slow') ? 'timeout' : 'refused', channel: 'lan' };
+      if (web) throw Object.assign(new Error('暂时无法连接发送方。'), { inviteFailure });
+      throw new Error(JSON.stringify({ inviteFailure }));
+    }
+    if (timeoutOnly && request.action === 'inspect') return ++inspections === 1 ? { pendingId: 'timeout', phase: 'connecting' } : details;
     if (request.action === 'join') return { pendingId: ++joinAttempts === 1 ? 'offline' : 'join' };
     if (request.link.endsWith('/expired')) return { ...details, expiresAt: new Date(Date.now() + 700).toISOString() };
     if (request.link.endsWith('/pending')) return { pendingId: 'cancel' };
@@ -88,7 +99,12 @@ async function exercise(web) {
       return route.fulfill({ path: join(web ? webDir : desktopDir, pathname) });
     }
     if (pathname.endsWith('/nas/directories')) {
-      const { directory } = route.request().postDataJSON();
+      if (failNASRead) {
+        failNASRead = false;
+        return route.fulfill({ status: 400, json: { error: 'NAS error /vol1/1000/Sync/资料/收件箱' } });
+      }
+      const { directory, create } = route.request().postDataJSON();
+      if (create) return route.fulfill({ status: 400, json: { error: '该名称已存在。' } });
       return route.fulfill({ json: { names: !directory ? ['资料'] : directory === '资料' ? ['收件箱'] : [], selectable: !!directory } });
     }
     if (pathname.includes('/native/')) {
@@ -98,7 +114,7 @@ async function exercise(web) {
     if (pathname.endsWith('/file/availability')) return route.fulfill({ json: availability() });
     if (pathname.endsWith('/invites')) {
       try { return route.fulfill({ json: invite(route.request().postDataJSON()) }); }
-      catch (error) { return route.fulfill({ status: 400, json: { error: error.message } }); }
+      catch ({ message: error, inviteFailure }) { return route.fulfill({ status: 400, json: { error, inviteFailure } }); }
     }
     if (pathname.endsWith('/workspace')) return route.fulfill({ json: workspace(route.request().postDataJSON()) });
     if (pathname.endsWith('/activity/conflicts')) return route.fulfill({ json: conflicts });
@@ -123,7 +139,7 @@ async function exercise(web) {
   });
   await page.addInitScript(web => {
     window.copies = [];
-    Object.defineProperty(navigator, 'clipboard', { value: { writeText: text => {
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: async text => {
       if (window.refuseClipboard) throw new Error('clipboard unavailable');
       window.copies.push(text);
     } } });
@@ -145,6 +161,71 @@ async function exercise(web) {
     await click('选择此目录');
   };
   const disabled = name => dialog.getByRole('button', { name, exact: true }).isDisabled();
+  const failure = dialog.locator('.invite-failure-log');
+  const log = dialog.getByRole('log');
+  const logButton = name => dialog.getByRole('button', { name, exact: true });
+  const selection = locator => locator.evaluate(el => getComputedStyle(el).userSelect);
+  const failureCleared = async () => {
+    await failure.waitFor({ state: 'hidden' });
+    assert.equal(await dialog.getByRole('button', { name: /^(查看|收起|复制)日志$/ }).count(), 0);
+  };
+  const checkFailure = async (...expected) => {
+    const show = logButton('查看日志'), hide = logButton('收起日志'), copy = logButton('复制日志');
+    assert.equal(await show.getAttribute('aria-expanded'), 'false');
+    const count = requests.length;
+    assert.equal(await selection(dialog.getByRole('alert')), 'text');
+    assert.equal(await selection(show), 'none');
+    assert(!await failure.isVisible());
+    await show.click();
+    assert.equal(await hide.getAttribute('aria-expanded'), 'true');
+    await failure.waitFor();
+    assert.equal(await selection(log), 'text');
+    assert.equal(await selection(copy), 'none');
+    const timestamps = text => text.match(/\b(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d\.\d{3}\b/g) ?? [];
+    const times = timestamps(await log.innerText());
+    assert(times.length >= 2, '日志须包含带时间戳的过程和结果');
+    // Equal timestamps are valid for a fast reply. Allow a run across midnight.
+    const milliseconds = times.map(time => Date.parse('1970-01-01T' + time + 'Z'));
+    const offsets = milliseconds.map(time => (time - milliseconds[0] + 86400000) % 86400000);
+    assert.deepEqual(offsets, offsets.toSorted((a, b) => a - b));
+    assert(offsets.at(-1) <= 100000);
+    const before = await page.evaluate(() => window.copies.length);
+    if (timeoutOnly) {
+      assert.equal(offsets.at(-1), 90000);
+      await page.evaluate(() => { window.refuseClipboard = true; });
+      await copy.click();
+      await dialog.getByText('请手动选中日志复制。').waitFor();
+      assert.equal(await page.evaluate(() => window.copies.length), before);
+      assert(await log.evaluate(el => [el, el.closest('.invite-failure-log'), el.closest('.app-modal-body')]
+        .every(node => node.scrollWidth <= node.clientWidth + 1 && node.getBoundingClientRect().right <= innerWidth + 1)));
+      const selected = await log.evaluate(el => {
+        const selection = getSelection();
+        selection.selectAllChildren(el);
+        const text = selection.toString();
+        selection.removeAllRanges();
+        return text;
+      });
+      assert.match(selected, /双向通信/);
+      await page.evaluate(() => { window.refuseClipboard = false; });
+    }
+    await copy.click();
+    await dialog.getByText('已复制', { exact: true }).waitFor();
+    const copies = await page.evaluate(start => window.copies.splice(start), before);
+    assert.equal(copies.length, 1);
+    for (const text of [await failure.innerText(), copies[0]]) {
+      assert.deepEqual(timestamps(text), times);
+      for (const pattern of [/用时/, /建议/, ...expected]) assert.match(text, pattern);
+      for (const secret of ['synccat://', '0007', '9999', details.sourceDeviceId, details.sourceName, 'C:\\同步目录', '资料/收件箱', '/vol1/1000/Sync', 'NAS error']) {
+        assert(!text.includes(secret), '邀请失败日志包含敏感信息');
+      }
+    }
+    await hide.click();
+    await failure.waitFor({ state: 'hidden' });
+    assert.equal(await show.getAttribute('aria-expanded'), 'false');
+    await show.click(); // The next edit or explicit retry must clear the expanded log.
+    await failure.waitFor();
+    assert.equal(requests.length, count, '展开、复制或收起日志不应重新提交邀请');
+  };
   const invalidCodes = async action => {
     for (const invalid of ['', '007', '00076', 'a0*7', '１２３４']) {
       await field('识别码').fill(invalid);
@@ -155,7 +236,68 @@ async function exercise(web) {
   await field('识别码').waitFor();
   assert.equal(await field('邀请链接').inputValue(), issued.link);
   assert(await disabled('核验邀请'));
+  assert.equal(await selection(field('邀请链接')), 'text');
+  assert.equal(await selection(field('识别码')), 'text');
+  assert.equal(await selection(dialog.getByText('检查格式', { exact: true })), 'none');
+  assert.equal(await selection(dialog.getByRole('button', { name: '取消', exact: true })), 'none');
   assert.equal(requests.length, 0);
+  if (timeoutOnly) {
+    // Keep virtual time out of the later expiry and sync freshness checks.
+    const progress = async (step, seconds) => {
+      const bar = dialog.getByRole('progressbar', { name: '邀请核验进度', exact: true });
+      await bar.and(page.locator(`[aria-valuenow="${step}"]`)).waitFor();
+      assert.equal(await bar.getAttribute('aria-valuemax'), '3');
+      assert((await dialog.getByRole('status').innerText()).trim());
+      const text = await dialog.innerText();
+      assert.doesNotMatch(text, /请向发送方单独获取|正在联系发送方，请保持双方在线/);
+      assert.match(text, new RegExp(`${step ? '剩余' : '最长'}\\s*${seconds}\\s*秒`));
+      assert(await dialog.evaluate(el => el.getBoundingClientRect().left >= 0 && el.getBoundingClientRect().right <= innerWidth &&
+        [el, ...el.querySelectorAll('.app-modal-body, footer, [role="progressbar"]')].every(node => node.scrollWidth <= node.clientWidth + 1)));
+    };
+    await field('识别码').fill('0007');
+    await progress(0, 90);
+    await field('邀请链接').fill(second);
+    assert.equal(await field('识别码').inputValue(), '');
+    assert(await disabled('核验邀请'));
+    await field('邀请链接').fill(issued.link);
+    await field('识别码').fill('0007');
+    await page.clock.pauseAt(new Date(Date.now() + 1000));
+    await click('核验邀请');
+    await progress(2, 90);
+    // The first IPC/HTTP response runs on a real clock. Allow it to arrive
+    // before requiring a poll on the page's virtual 750 ms timer.
+    let elapsed = 0;
+    do {
+      await page.clock.runFor(1000);
+      elapsed++;
+    } while (!requests.some(request => request.action === 'poll') && elapsed < 5);
+    await progress(3, 90 - elapsed);
+    await page.clock.runFor((89 - elapsed) * 1000);
+    await progress(3, 1);
+    await page.clock.runFor(1000);
+    await dialog.getByText(/核验超时/).waitFor();
+    await Promise.race([cancelling.promise, page.waitForTimeout(2000)]);
+    assert.equal(await field('邀请链接').inputValue(), issued.link);
+    assert.equal(await field('识别码').inputValue(), '0007');
+    assert(!await disabled('核验邀请'));
+    const polls = requests.filter(item => item.action === 'poll');
+    assert(polls.length && polls.every(item => item.pendingId === 'timeout'));
+    await page.clock.runFor(3000);
+    assert.equal(requests.filter(item => item.action === 'poll').length, polls.length);
+    assert.deepEqual(requests.filter(item => item.action !== 'poll'), [
+      { action: 'inspect', link: issued.link, password: '0007' }, { action: 'cancel_inspect', pendingId: 'timeout' },
+    ]);
+    await checkFailure(/核验邀请/, /双向通信/);
+    await click('核验邀请');
+    await dialog.getByText('办公室电脑').waitFor();
+    await failureCleared();
+    assert.equal(inspections, 2);
+    assert.equal(joinAttempts, 0);
+    assert.equal(await dialog.getByRole('progressbar').count(), 0);
+    assert.deepEqual(errors, []);
+    await page.close();
+    return;
+  }
   await click('取消');
   const buttonShare = () => page.getByRole('button', { name: '分享', exact: true }).isVisible();
   await click('同步空间');
@@ -238,12 +380,24 @@ async function exercise(web) {
   await dialog.getByText('邀请识别码不正确。', { exact: false }).waitFor();
   assert.equal(await field('识别码').inputValue(), '');
   assert.equal(await dialog.locator('time').count(), 0);
+  await checkFailure(/核验邀请/, /识别码不正确/);
+  await field('识别码').fill('1');
+  await failureCleared();
   assert.deepEqual(requests.filter(item => item.action === 'inspect'), [{ action: 'inspect', link: issued.link, password: '9999' }]);
   const inspect = async link => {
     await field('邀请链接').fill(link);
     await field('识别码').fill('0007');
     await click('核验邀请');
   };
+  await inspect('synccat://join/refused');
+  await checkFailure(/本地网络/, /联系发送方/, /拒绝/);
+  await inspect('synccat://join/slow');
+  await dialog.getByRole('alert').filter({ hasText: '核验超时' }).waitFor();
+  assert.equal(await field('识别码').inputValue(), '0007');
+  await checkFailure(/本地网络/, /时限/);
+  await field('邀请链接').fill('');
+  assert.equal(await field('识别码').inputValue(), '');
+  await failureCleared();
   await inspect('synccat://join/pending');
   await dialog.getByRole('status').waitFor();
   await Promise.race([cancelling.promise, page.waitForTimeout(3000)]);
@@ -306,6 +460,18 @@ async function exercise(web) {
   assert.equal(inspections, 2);
   if (web) {
     assert.equal(await field('服务器目录名').inputValue(), '');
+    failNASRead = true;
+    await field('存储位置').selectOption('nas');
+    await checkFailure(/读取 NAS 目录/, /读取权限/);
+    await dialog.getByRole('button', { name: '刷新', exact: true }).click();
+    await failureCleared();
+    await click('＋ 新建文件夹');
+    await field('新文件夹名称').fill('资料');
+    await click('创建');
+    await checkFailure(/新建 NAS 文件夹/, /该名称已存在/);
+    await field('新文件夹名称').fill('另一个目录');
+    await failureCleared();
+    await click('取消新建');
     await chooseNAS();
     await click('更改目录');
     assert(await disabled('确认加入'));
@@ -334,7 +500,9 @@ async function exercise(web) {
   assert.match(await dialog.innerText(), /接收端仅接收/);
   assert.match(await dialog.innerText(), /在线状态待核实/);
   assert.equal(joinAttempts, 1);
+  await checkFailure(/确认加入|加入空间/, /暂时无法连接发送方/);
   await click('确认加入');
+  await failureCleared();
   await page.getByText('已加入，正在读取空间').waitFor();
   const joinRequest = { action: 'join', link: second, password: '0007',
     ...(web ? { storage: 'nas', directory: '资料/收件箱' } : { selectionId: 4 }) };
@@ -477,6 +645,8 @@ async function exercise(web) {
 }
 
 try {
+  await exercise(true, true);
+  await exercise(false, true);
   await exercise(true);
   await exercise(false);
   console.log('Web and desktop invitations, sharing and sync checks passed.');

@@ -50,7 +50,7 @@ func (m *Manager) TrayState(ctx context.Context) (TrayState, error) {
 			if space.Paused || space.Issue != "" || (space.State == "syncing") != active {
 				continue
 			}
-			waiting := space.State == "sync-waiting" || space.State == "sync-preparing"
+			waiting := space.State == "sync-waiting" || space.State == "sync-preparing" || space.State == sourceWaiting
 			needsFiles := space.needItems > 0 && space.Mode != "sendonly"
 			if !active && !waiting && !needsFiles {
 				continue
@@ -58,11 +58,11 @@ func (m *Manager) TrayState(ctx context.Context) (TrayState, error) {
 			var files []TrayTask
 			if remaining > 0 && ctx.Err() == nil && (needsFiles || active && space.Mode != "sendonly") {
 				remaining--
-				files = m.trayFiles(ctx, space.ID)
+				files = m.trayFiles(ctx, space)
 			}
 			if len(files) == 0 {
 				status := "sync-waiting"
-				if active || space.State == "sync-preparing" {
+				if active || space.State == "sync-preparing" || space.State == sourceWaiting {
 					status = space.State
 				}
 				files = []TrayTask{{Space: space.ID, State: status}}
@@ -73,13 +73,13 @@ func (m *Manager) TrayState(ctx context.Context) (TrayState, error) {
 	return state, nil
 }
 
-func (m *Manager) trayFiles(ctx context.Context, space string) []TrayTask {
-	need, err := m.need(ctx, space)
+func (m *Manager) trayFiles(ctx context.Context, space Space) []TrayTask {
+	need, err := m.need(ctx, space.ID)
 	if err != nil {
 		return nil
 	}
 	var tasks []TrayTask
-	for _, file := range need.tasks(space, false) {
+	for _, file := range need.receiveTasks(space, false) {
 		tasks = append(tasks, TrayTask{Space: file.Space, Path: file.Path, State: file.State})
 	}
 	return tasks

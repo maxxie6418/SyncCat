@@ -104,25 +104,33 @@ func (b *InviteBridge) withdraw(ctx context.Context, id string) error {
 // Poll admits a bounded number of untrusted candidates only when accept is
 // set. Returned offers are snapshots and may repeat. They grant no authority.
 func (b *InviteBridge) Poll(ctx context.Context, accept bool) ([]InviteOffer, error) {
+	offers, _, err := b.PollWithConnections(ctx, accept)
+	return offers, err
+}
+
+// PollWithConnections also reports each published local offer ID whose
+// destination was connected in this poll. This is transport evidence only,
+// not proof that the peer received or accepted the offer.
+func (b *InviteBridge) PollWithConnections(ctx context.Context, accept bool) ([]InviteOffer, map[string]string, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if err := b.active(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := b.dropExpired(ctx); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if accept {
 		if err := b.admit(ctx); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	if len(b.peers) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	conns, err := b.engine.connections(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	online := make(map[string]bool)
 	for id := range b.peers {
@@ -131,11 +139,11 @@ func (b *InviteBridge) Poll(ctx context.Context, accept bool) ([]InviteOffer, er
 		}
 	}
 	if len(online) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	offers, err := b.engine.invitations(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	// Cap each untrusted candidate separately. A flood of unrelated
 	// folders must not prevent another peer's invitation from arriving.
@@ -145,13 +153,24 @@ func (b *InviteBridge) Poll(ctx context.Context, accept bool) ([]InviteOffer, er
 			counts[o.DeviceID]++
 			if counts[o.DeviceID] > bridgeOffers*bridgeParts {
 				if err := b.forget(ctx, o.DeviceID); err != nil {
-					return nil, err
+					return nil, nil, err
 				}
 				delete(online, o.DeviceID)
 			}
 		}
 	}
-	return bridgeAssemble(offers, online), nil
+	connected := make(map[string]string)
+	for id, offer := range b.sent {
+		// Syncthing 2.1.7 can briefly report Connected after Hello even
+		// when the other end has not admitted this device. Require a
+		// started primary session with traffic in both directions.
+		peer := conns.Connections[offer.Peer]
+		session := peer.mainConnection()
+		if online[offer.Peer] && !peer.Paused && !session.StartedAt.IsZero() && session.InBytes > 0 && session.OutBytes > 0 {
+			connected[id] = offer.Peer
+		}
+	}
+	return bridgeAssemble(offers, online), connected, nil
 }
 
 func bridgeAssemble(in []Invitation, online map[string]bool) []InviteOffer {

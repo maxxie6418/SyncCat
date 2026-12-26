@@ -12,13 +12,17 @@ import (
 )
 
 type offerRef struct{ peer, id string }
+type pendingOffer struct {
+	reply    chan string
+	progress *inspectProgress
+}
 type invitationBridge struct {
 	engine  *syncthing.InviteBridge
 	private hpke.PrivateKey
 	cancel  context.CancelFunc
 	done    chan struct{}
 	mu      sync.Mutex
-	waiting map[offerRef]chan string
+	waiting map[offerRef]pendingOffer
 	lastUse time.Time
 }
 
@@ -48,7 +52,7 @@ func (s *Service) runBridge(engine *syncthing.InviteBridge) (*invitationBridge, 
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	b := &invitationBridge{engine: engine, private: private, cancel: cancel, done: make(chan struct{}), waiting: make(map[offerRef]chan string), lastUse: time.Now()}
+	b := &invitationBridge{engine: engine, private: private, cancel: cancel, done: make(chan struct{}), waiting: make(map[offerRef]pendingOffer), lastUse: time.Now()}
 	s.bridge = b
 	go b.serve(ctx, s)
 	return b, nil
@@ -121,8 +125,15 @@ func (b *invitationBridge) serve(ctx context.Context, s *Service) {
 			}
 		}
 		poll, stop := context.WithTimeout(ctx, 4*time.Second)
-		offers, err := b.engine.Poll(poll, accept)
+		offers, connected, err := b.engine.PollWithConnections(poll, accept)
 		stop()
+		b.mu.Lock()
+		for ref, pending := range b.waiting {
+			if pending.progress != nil {
+				pending.progress.verifying.Store(connected[ref.id] == ref.peer)
+			}
+		}
+		b.mu.Unlock()
 		if err != nil {
 			continue
 		}
@@ -131,7 +142,7 @@ func (b *invitationBridge) serve(ctx context.Context, s *Service) {
 			key := offerRef{o.Peer, o.ID}
 			visible[key] = true
 			b.mu.Lock()
-			ch := b.waiting[key]
+			ch := b.waiting[key].reply
 			b.mu.Unlock()
 			if ch != nil {
 				select {
@@ -199,21 +210,24 @@ func (b *invitationBridge) answer(ctx context.Context, s *Service, o syncthing.I
 	return err == nil && b.engine.Offer(ctx, o.Peer, o.ID, label) == nil
 }
 
-func (r remoteInvite) exchangeOffer(ctx context.Context, action string, proof claim) (Info, error) {
+func (r remoteInvite) exchangeOffer(ctx context.Context, action string, proof claim) (_ Info, err error) {
+	defer func() { err = r.exchangeFailure(action, err) }()
 	var b *invitationBridge
+	reason := "busy"
 	if err := r.service.Local(ctx, func() error {
 		var err error
+		reason = "engine"
 		b, err = r.service.ensureBridge(ctx)
 		return err
 	}); err != nil {
-		return Info{}, err
+		return Info{}, failed(err, channelST, "connect", reason)
 	}
 	peer := r.link.BridgeID
 	if peer == b.engine.ID() {
 		return Info{}, errProof
 	}
 	if err := b.engine.Connect(ctx, peer); err != nil {
-		return Info{}, errNetwork
+		return Info{}, failed(errNetwork, channelST, "connect", "session")
 	}
 	key, err := inviteKEM.GenerateKey()
 	if err != nil {
@@ -226,8 +240,9 @@ func (r remoteInvite) exchangeOffer(ctx context.Context, action string, proof cl
 	}
 	wait := make(chan string, 1)
 	ref := offerRef{peer, proof.Attempt}
+	progress, _ := ctx.Value(inspectProgressKey{}).(*inspectProgress)
 	b.mu.Lock()
-	b.waiting[ref] = wait
+	b.waiting[ref] = pendingOffer{reply: wait, progress: progress}
 	b.mu.Unlock()
 	defer func() {
 		remove, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -239,16 +254,16 @@ func (r remoteInvite) exchangeOffer(ctx context.Context, action string, proof cl
 		b.mu.Unlock()
 	}()
 	if err = b.engine.Offer(ctx, peer, ref.id, label); err != nil {
-		return Info{}, errNetwork
+		return Info{}, failed(errNetwork, channelST, "verify", "publish")
 	}
 	select {
 	case <-ctx.Done():
-		return Info{}, errNetwork
+		return Info{}, failed(errNetwork, channelST, "connect", networkReason(ctx.Err()))
 	case <-b.done:
-		return Info{}, errNetwork
+		return Info{}, failed(errNetwork, channelST, "connect", "session")
 	case data := <-wait:
 		if b.engine.Retired() {
-			return Info{}, errNetwork
+			return Info{}, failed(errNetwork, channelST, "connect", "session")
 		}
 		var result offerReply
 		reply := envelopeContext{"reply", peer, b.engine.ID(), ref.id}
@@ -270,9 +285,11 @@ func (r remoteInvite) exchangeOffer(ctx context.Context, action string, proof cl
 			if r.validInfo(result.Info) {
 				return result.Info, nil
 			}
-			return Info{}, errProof
+			return Info{}, failed(errProof, channelST, "verify", "response")
+		case "network":
+			return Info{}, failed(errNetwork, channelST, "verify", "sender")
 		default:
-			return Info{}, errNetwork
+			return Info{}, failed(errNetwork, channelST, "verify", "response")
 		}
 	}
 }

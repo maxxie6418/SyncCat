@@ -209,7 +209,9 @@ function Details({ space, ws, change, openBrowser, openActivity, showConflict, o
     {space.watchFailed && <div className="sp-inline-issue">监听异常。{space.rescanIntervalS ? '定期扫描已启用。' : '请检查扫描设置。'}
       <button className="text-btn" disabled={disabled || space.paused} onClick={() => void ws.scan(space.id)}>手动扫描</button></div>}
     {!!space.watchRecovered && <small className="muted">监听已恢复 · {new Date(space.watchRecovered).toLocaleString()}</small>}
-    {!!space.errorCount && <button className="text-btn" onClick={() => change({ kind: 'errors', space })}>查看 {space.errorCount} 项文件错误</button>}
+    {(space.errorsPending || !!space.errorCount) && <button className="text-btn" onClick={() => change({ kind: 'errors', space })}>
+      {space.errorsPending ? '核对文件状态' : `查看 ${space.errorCount} 项文件错误`}
+    </button>}
     {(matches.length > 0 || conflicts.error || conflicts.value?.partial) && <Card title="近期冲突" tip="近 30 天内记录且仍存在的冲突副本。">
       <ul className="space-conflicts">{matches.map(item => <li key={item.id}>
         <button type="button" className="text-btn" onClick={() => showConflict(item)}>{item.path}</button>

@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { FormEvent, SyntheticEvent } from 'react';
 import { Modal } from './Modal';
-import { dockerInviteLink, inviteChannels, resolveInvite } from './linkInvite';
-import type { CreatedLinkInvite, InviteChannel, InviteFolder, LinkInviteInfo } from './linkInvite';
+import { describeInviteFailure } from './inviteFailure';
+import type { InviteAttempt } from './inviteFailure';
+import { dockerInviteLink, inspectionLimitSeconds, inviteChannels, resolveInvite } from './linkInvite';
+import type { CreatedLinkInvite, InspectionProgress, InviteChannel, InviteFolder, LinkInviteInfo } from './linkInvite';
 import type { SpaceStorage } from './model';
 import { desktop } from './runtime';
 import { SpaceStorageSelect } from './SpaceStorageSelect';
@@ -51,13 +53,13 @@ function InviteSummary({ info, recipient, unconfirmed }: {
   return <div className="link-summary">
     <p><strong>{info.label || info.folderId}</strong> · {info.mode === 'receiveonly' ? '接收端仅接收' : '双向同步'}</p>
     {recipient && <>
-      <p>来源设备　<strong>{info.sourceName || info.sourceDeviceId || '未知'}</strong>
+      <p data-copyable>来源设备　<strong>{info.sourceName || info.sourceDeviceId || '未知'}</strong>
         {' · '}{unconfirmed || info.sourceOnline == null ? '在线状态待核实' : info.sourceOnline ? '核验时在线' : '核验时离线'}</p>
       {info.sourceDeviceId && info.sourceName && <code>{info.sourceDeviceId}</code>}
     </>}
     <small>{inviteChannels[info.channel] || '旧版邀请'} · {Number.isFinite(expires.getTime())
       ? <time className="mono" dateTime={info.expiresAt}>{expires.toLocaleString('zh-CN')} 到期</time> : '到期时间未知'}</small>
-    {info.mode === 'receiveonly' && <small>仅接收由接收端执行，加入后同步模式锁定。</small>}
+    {info.mode === 'receiveonly' && <small data-copyable>仅接收由接收端执行，加入后同步模式锁定。</small>}
   </div>;
 }
 
@@ -65,6 +67,63 @@ function Problem({ text }: { text: string }) {
   const element = useRef<HTMLParagraphElement>(null);
   useEffect(() => { element.current?.scrollIntoView({ block: 'nearest' }); }, [text]);
   return <p ref={element} className="app-modal-problem" role="alert">{text}</p>;
+}
+
+type Failure = ReturnType<typeof describeInviteFailure>;
+
+function InviteLog({ id, failure }: { id: string; failure: Failure }) {
+  const [copy, setCopy] = useState<'idle' | 'done' | 'manual'>('idle');
+  const entries = useRef<HTMLDivElement>(null);
+  const { channel, elapsed, log, advice } = failure;
+  const method = channel === 'legacy' ? '旧版邀请' : channel && inviteChannels[channel];
+  const duration = elapsed < 1000 ? elapsed + ' 毫秒' : +(elapsed / 1000).toFixed(1) + ' 秒';
+  const header = [method, '用时 ' + duration].filter(Boolean).join(' · ');
+  useEffect(() => {
+    const list = entries.current;
+    if (list) list.scrollTop = list.scrollHeight;
+  }, []);
+
+  async function copyLog() {
+    const lines = log.map(line => line.time + ' [' + line.level + '] ' + line.message);
+    try {
+      await navigator.clipboard.writeText([header, ...lines, '建议　' + advice].join('\n'));
+      setCopy('done');
+    } catch {
+      setCopy('manual');
+    }
+  }
+
+  return <div className="invite-failure-log" id={id} data-copyable>
+    <div className="invite-log-head">
+      <span>{header}</span>
+      <button type="button" className="text-btn" aria-label="复制日志" onClick={() => void copyLog()}>
+        {copy === 'done' ? '已复制' : '复制日志'}
+      </button>
+    </div>
+    {copy === 'manual' && <small role="status">请手动选中日志复制。</small>}
+    <div className="invite-log-entries" role="log" aria-label="本次邀请日志" ref={entries} tabIndex={0}>
+      {log.map(({ time, level, message }, index) =>
+        <div key={index} data-level={level}>
+          <span className="mono">{time}</span> <b>[{level}]</b> <span>{message}</span>
+        </div>)}
+    </div>
+    <p><strong>建议</strong>　{advice}</p>
+  </div>;
+}
+
+function InviteFailure({ failure }: { failure: Failure }) {
+  const [expanded, setExpanded] = useState(false);
+  const id = useId();
+  const element = useRef<HTMLDivElement>(null);
+  useEffect(() => { element.current?.scrollIntoView({ block: 'nearest' }); }, [expanded, failure.summary]);
+  return <div ref={element} className="invite-failure">
+    <div className="app-modal-problem">
+      <span role="alert">{failure.summary}</span>
+      <button className="text-btn" type="button" aria-expanded={expanded} aria-controls={expanded ? id : undefined}
+        onClick={() => setExpanded(open => !open)}>{expanded ? '收起日志' : '查看日志'}</button>
+    </div>
+    {expanded && <InviteLog id={id} failure={failure} />}
+  </div>;
 }
 
 type SendProps = { folderId: string; ws: Workspace; disabled: boolean };
@@ -213,6 +272,45 @@ function DiscoveryNotice({ web }: { web: boolean }) {
       : '请与发送方核对全局发现设置，或请对方在 Web 端配置本机的固定同步地址。'}</small>;
 }
 
+const inspectionSteps = [
+  { phase: 'format', label: '检查格式' },
+  { phase: 'connecting', label: '联系发送方' },
+  { phase: 'verifying', label: '核验邀请' },
+];
+
+function InspectionMeter({ progress, running }: { progress?: InspectionProgress; running: boolean }) {
+  const deadline = running ? progress?.deadline : undefined;
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (!deadline) return;
+    const tick = () => setNow(Date.now());
+    tick();
+    const timer = window.setInterval(tick, 1000);
+    document.addEventListener('visibilitychange', tick);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', tick);
+    };
+  }, [deadline]);
+  const seconds = deadline == null ? null : Math.min(inspectionLimitSeconds, Math.max(0, Math.ceil((deadline - now) / 1000)));
+  const step = inspectionSteps.findIndex(item => item.phase === progress?.phase) + 1;
+  const status = !step ? '等待核验' : running ? '正在' + inspectionSteps[step - 1].label : '核验未完成';
+  return <div className="invite-meter">
+    <div className="invite-meter-heading">
+      <span role="status">{status} <span>{step} / {inspectionSteps.length}</span></span>
+      <span>{seconds != null ? `剩余 ${seconds} 秒` : !step && `最长 ${inspectionLimitSeconds} 秒`}</span>
+    </div>
+    <div className="invite-meter-steps" role="progressbar" aria-label="邀请核验进度"
+      aria-valuemin={0} aria-valuemax={inspectionSteps.length} aria-valuenow={step}
+      aria-valuetext={step ? `第 ${step} 步，共 ${inspectionSteps.length} 步，${inspectionSteps[step - 1].label}` : '等待核验，共 3 步'}>
+      {inspectionSteps.map(({ phase, label }, index) =>
+        <span key={phase} data-state={index + 1 < step ? 'done' : index + 1 > step ? 'pending' : running ? 'active' : 'failed'}>
+          {label}
+        </span>)}
+    </div>
+  </div>;
+}
+
 export function JoinLinkInvite({ initial, ws, onClose, onJoined }: {
   initial: string; ws: Workspace; onClose: () => void; onJoined: (folderId: string) => void;
 }) {
@@ -222,7 +320,8 @@ export function JoinLinkInvite({ initial, ws, onClose, onJoined }: {
   const [directory, setDirectory] = useState('');
   const [storage, setStorage] = useState<SpaceStorage>('default');
   const [folder, setFolder] = useState<InviteFolder>();
-  const [error, setError] = useState('');
+  const [progress, setProgress] = useState<InspectionProgress>();
+  const [failure, setFailure] = useState<Failure>();
   const [operation, setOperation] = useState<'inspect' | 'pick' | 'join'>();
   const current = useRef<AbortController | null>(null);
   const preview = useRef<HTMLElement>(null);
@@ -241,6 +340,18 @@ export function JoinLinkInvite({ initial, ws, onClose, onJoined }: {
     if (directory || folder) preview.current?.scrollIntoView({ block: 'nearest' });
   }, [directory, folder]);
 
+  function resetInspection() {
+    setProgress(undefined);
+    setFailure(undefined);
+  }
+
+  function editLink(next: string) {
+    // Retry the same invitation without sending its code to another owner.
+    if (link.trim() && next.trim() !== link.trim()) setPassword('');
+    setLink(next);
+    resetInspection();
+  }
+
   function changeLink() {
     setLink('');
     setInfo(undefined);
@@ -248,7 +359,7 @@ export function JoinLinkInvite({ initial, ws, onClose, onJoined }: {
     setDirectory('');
     setStorage('default');
     setFolder(undefined);
-    setError('');
+    resetInspection();
   }
 
   async function pick() {
@@ -256,13 +367,14 @@ export function JoinLinkInvite({ initial, ws, onClose, onJoined }: {
     const task = new AbortController();
     current.current = task;
     setOperation('pick');
-    setError('');
+    setFailure(undefined);
+    const started = Date.now();
     try {
       const selection = await desktop.pickInviteFolder(link.trim());
       if (selection && task.signal.aborted) await desktop.releaseInviteFolder(selection.selectionId);
       else if (selection) setFolder(selection);
     } catch (reason) {
-      if (!task.signal.aborted) setError(message(reason, link.trim(), password));
+      if (!task.signal.aborted) setFailure(describeInviteFailure(reason, { action: 'pick', started, channel: info.channel }));
     } finally {
       current.current = null;
       setOperation(undefined);
@@ -275,21 +387,31 @@ export function JoinLinkInvite({ initial, ws, onClose, onJoined }: {
     const task = new AbortController();
     current.current = task;
     const credentials = { link: link.trim(), password };
-    setError('');
-    setOperation(info ? 'join' : 'inspect');
+    const attempt: InviteAttempt = { action: info ? 'join' : 'inspect', started: Date.now(), channel: info?.channel, events: [] };
+    setFailure(undefined);
+    setOperation(attempt.action);
     try {
       if (!info) {
-        const confirmed = await resolveInvite<LinkInviteInfo>(commands.linkInvite, { action: 'inspect', ...credentials }, task.signal);
+        const confirmed = await resolveInvite<LinkInviteInfo>(
+          commands.linkInvite, { action: 'inspect', ...credentials }, task.signal, next => {
+            attempt.progress = next;
+            setProgress(next);
+          }, attempt.events,
+        );
         if (!task.signal.aborted) setInfo(confirmed);
       } else {
         const destination = web ? { directory, storage } : { selectionId: folder!.selectionId };
-        const id = await resolveInvite<string>(commands.linkInvite, { action: 'join', ...credentials, ...destination }, task.signal);
+        const id = await resolveInvite<string>(
+          commands.linkInvite, { action: 'join', ...credentials, ...destination }, task.signal, undefined, attempt.events,
+        );
         if (!task.signal.aborted) onJoined(id);
       }
     } catch (reason) {
       if (task.signal.aborted) return;
-      if (!info) setPassword('');
-      setError(message(reason, credentials.link, password));
+      const problem = describeInviteFailure(reason, attempt);
+      if (!info && problem.reason !== 'timeout') setPassword('');
+      if (attempt.progress && problem.phase) setProgress({ ...attempt.progress, phase: problem.phase });
+      setFailure(problem);
     } finally {
       current.current = null;
       setOperation(undefined);
@@ -308,17 +430,20 @@ export function JoinLinkInvite({ initial, ws, onClose, onJoined }: {
   </>}>
     {!info ? <>
       <label className="app-modal-field">邀请链接
-        <input value={link} onChange={event => { setLink(event.target.value); setError(''); }} maxLength={9216} required
+        <input value={link} onChange={event => editLink(event.target.value)} maxLength={9216} required
           data-dialog-focus={!initial ? '' : undefined} autoComplete="off" spellCheck={false} placeholder="粘贴 SyncCat 邀请链接" disabled={busy} />
       </label>
-      <CodeField value={password} change={value => { setPassword(value); setError(''); }} disabled={busy} focus={!!initial} />
-      <small>请向发送方单独获取 4 位识别码。累计输错 5 次，链接将失效。</small>
+      <CodeField value={password} change={value => { setPassword(value); resetInspection(); }} disabled={busy} focus={!!initial} />
+      <InspectionMeter progress={progress} running={operation === 'inspect'} />
     </> : <>
-      <InviteSummary info={info} recipient unconfirmed={!!error} />
+      <InviteSummary info={info} recipient unconfirmed={!!failure} />
       {info.channel === 'syncthing' && !expired && <DiscoveryNotice web={web} />}
       {web ? <>
         <SpaceStorageSelect value={storage} onChange={setStorage} snapshot={ws.snapshot} disabled={busy || expired}
-          directory={directory} select={setDirectory} preview={preview} />
+          renderError={({ message, started, ended, operation }) => <InviteFailure failure={describeInviteFailure(message, {
+            action: 'pick', channel: info.channel, started, ended, operation,
+          })} />}
+          directory={directory} select={value => { setFailure(undefined); setDirectory(value); }} preview={preview} />
         {directory && !validDirectory && <Problem text={storage === 'nas' ? 'NAS 存储位置暂不可用。' : '请输入普通目录名，不能以点开头或包含路径分隔符和首尾空格。'} />}
       </> : <div className="link-folder">
         <div><strong>本地存储目录</strong>
@@ -328,7 +453,8 @@ export function JoinLinkInvite({ initial, ws, onClose, onJoined }: {
       </div>}
       {!expired && <small>请选择空文件夹或新建文件夹。确认后将登记来源设备并加入该空间。</small>}
     </>}
-    {(operation === 'inspect' || operation === 'join') && <small role="status">正在联系发送方，请保持双方在线，最长约 90 秒。</small>}
-    {expired ? <Problem text="邀请已到期，请向发送方索取新链接。" /> : error ? <Problem text={error} /> : null}
+    {operation === 'join' && <small role="status">正在加入空间，请保持双方在线。</small>}
+    {expired && <Problem text="邀请已到期，请向发送方索取新链接。" />}
+    {failure && <InviteFailure failure={failure} />}
   </Modal>;
 }

@@ -6,7 +6,7 @@ import { CheckFile } from '../SyncHistory';
 import { Badge, Blank, Card, Icon } from '../ui';
 import type { Workspace } from '../useWorkspace';
 import { filePeerStatus, peerProgress, progressText } from '../spaceProgress';
-import { formatBytes } from '../model';
+import { formatBytes, queueStates } from '../model';
 import { api, request, RequestError } from './requests';
 import { consoleURL, errorMessage, ResultNotice, useResourceQuery, VerifyDialog } from './consoleState';
 import { desktop } from '../runtime';
@@ -112,7 +112,7 @@ function FileFacts({ item, space, ws, dirty }: { item: Entry; space: string; ws:
   const observedAt = currentObservation ? snapshot?.observedAt : undefined;
   const progress = folder && peer ? peerProgress(folder, peer, device, observedAt) : 'unknown';
   const scope = JSON.stringify([space, item.path, item.modifiedAt, target, device?.connected, device?.paused, peer?.state, peer?.stale]);
-  const queue = useFileQueue(ws.web, currentObservation && !!folder && !folder.paused && !folder.issue, scope);
+  const queue = useFileQueue(ws, currentObservation && !!folder && !folder.paused && !folder.issue, scope);
   const incoming = queue.value?.items.find(entry => entry.space === space && entry.path === item.path && entry.direction === 'receive');
   const status = folder && target && filePeerStatus(folder, target, device, observedAt, item.path, queue.value);
   const observed = Date.parse(peer?.observedAt ?? '');
@@ -122,7 +122,7 @@ function FileFacts({ item, space, ws, dirty }: { item: Entry; space: string; ws:
     <div><dt>修改时间</dt><dd>{dateTime.format(item.modifiedAt)}</dd></div>
     <div><dt>创建时间</dt><dd>{item.createdAt ? dateTime.format(item.createdAt) : '未知'}</dd></div>
     <div><dt>本机接收队列</dt><dd>{folder?.paused ? '已暂停' : incoming
-      ? incoming.state === 'syncing' ? '接收中' : '等待接收'
+      ? incoming.state === 'source-waiting' ? <Badge status={queueStates[incoming.state]} /> : incoming.state === 'syncing' ? '接收中' : '等待接收'
       : queue.value ? queue.value.partial ? '队列不完整' : '未列出' : '未知'}
       {incoming?.state === 'syncing' && <>
         {incoming.done != null && incoming.size != null && incoming.size > 0 &&

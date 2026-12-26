@@ -161,7 +161,8 @@ func decodeToken(token string) ([32]byte, bool) {
 }
 
 func parseLink(input string) (link, error) {
-	fail := errors.New("请输入有效的 SyncCat 空间邀请链接。")
+	invalid := errors.New("请输入有效的 SyncCat 空间邀请链接。")
+	fail := failed(invalid, "unknown", "link", "invalid_link")
 	raw := strings.TrimSpace(input)
 	if len(raw) > maxCode+1024 {
 		return link{}, fail
@@ -191,7 +192,7 @@ func parseLink(input string) (link, error) {
 		return link{}, fail
 	}
 	if parsed.Version == 2 && (!syncthing.CertificateMatchesDevice(parsed.Certificate, parsed.Issuer) || !verifySignature(parsed.Certificate, parsed.proof(), parsed.Signature)) {
-		return link{}, fail
+		return link{}, failed(invalid, "unknown", "link", "proof")
 	}
 	return parsed, nil
 }
@@ -370,7 +371,7 @@ func (s *Service) remote(ctx context.Context, input string) (remoteInvite, error
 			return nil
 		})
 	}
-	return remote, err
+	return remote, failed(err, link.Channel, "connect", "busy")
 }
 
 func (r remoteInvite) preview(ctx context.Context, password string, resume bool) (Info, endpoint, error) {
@@ -378,7 +379,7 @@ func (r remoteInvite) preview(ctx context.Context, password string, resume bool)
 		return r.call(ctx, "inspect", claim{Password: password})
 	}
 	if !validPassword(password) {
-		return Info{}, endpoint{}, errPINFormat
+		return Info{}, endpoint{}, failed(errPINFormat, r.link.Channel, "link", "invalid_pin")
 	}
 	c := claim{Token: r.link.Token, Password: password, Operation: "inspect", Attempt: randomID()}
 	if resume {
@@ -394,7 +395,7 @@ func (r remoteInvite) preview(ctx context.Context, password string, resume bool)
 			return c.sign(r.link.Issuer, pair)
 		})
 		if err != nil {
-			return Info{}, endpoint{}, err
+			return Info{}, endpoint{}, failed(err, r.link.Channel, "verify", "identity")
 		}
 	}
 	return r.call(ctx, c.Operation, c)
@@ -406,6 +407,7 @@ func (r remoteInvite) call(ctx context.Context, action string, proof claim) (Inf
 		info, err := r.exchangeOffer(ctx, action, proof)
 		return info, endpoint{}, err
 	}
+	last := errNetwork
 	for _, address := range r.link.Endpoints {
 		r.usedTailnet = new(atomic.Bool)
 		info, err := r.exchange(ctx, address, action, proof)
@@ -413,8 +415,9 @@ func (r remoteInvite) call(ctx context.Context, action string, proof claim) (Inf
 			address.viaTailnet = r.usedTailnet.Load()
 			return info, address, err
 		}
+		last = err
 	}
-	return Info{}, endpoint{}, errNetwork
+	return Info{}, endpoint{}, last
 }
 
 func (r remoteInvite) claim(ctx context.Context, address endpoint, proof claim) (Info, error) {
@@ -437,7 +440,11 @@ func (r remoteInvite) dialAddress(ctx context.Context, network, address string) 
 	}
 	addrs, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
 	if err != nil {
-		return nil, errNetwork
+		return nil, failed(errNetwork, r.link.Channel, "connect", networkReason(err))
+	}
+	reason := "network"
+	if r.requireTailnet && r.dial == nil {
+		reason = "tailnet"
 	}
 	for _, ip := range addrs {
 		if !permittedIP(ip) {
@@ -450,13 +457,15 @@ func (r remoteInvite) dialAddress(ctx context.Context, network, address string) 
 					peer, err := netip.ParseAddrPort(connection.RemoteAddr().String())
 					if err != nil || peer.Addr().Unmap() != ip.Unmap() {
 						_ = connection.Close()
-						return nil, errNetwork
+						return nil, failed(errNetwork, r.link.Channel, "connect", "tailnet")
 					}
 				}
 				if r.usedTailnet != nil {
 					r.usedTailnet.Store(true)
 				}
 				return connection, nil
+			} else {
+				reason = networkReason(err)
 			}
 		}
 		if r.requireTailnet {
@@ -465,12 +474,15 @@ func (r remoteInvite) dialAddress(ctx context.Context, network, address string) 
 		dialer := net.Dialer{Timeout: 1100 * time.Millisecond}
 		if connection, err := dialer.DialContext(ctx, network, target); err == nil {
 			return connection, nil
+		} else {
+			reason = networkReason(err)
 		}
 	}
-	return nil, errNetwork
+	return nil, failed(errNetwork, r.link.Channel, "connect", reason)
 }
 
-func (r remoteInvite) exchange(ctx context.Context, address endpoint, action string, proof claim) (Info, error) {
+func (r remoteInvite) exchange(ctx context.Context, address endpoint, action string, proof claim) (_ Info, err error) {
+	defer func() { err = r.exchangeFailure(action, err) }()
 	tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12}
 	if address.Pinned {
 		// Direct private addresses have generated certificates whose fingerprint is the issuer ID.
@@ -501,14 +513,16 @@ func (r remoteInvite) exchange(ctx context.Context, address endpoint, action str
 	request.Header.Set("Content-Type", "application/json")
 	response, err := client.Do(request)
 	if err != nil {
-		return Info{}, errNetwork
+		return Info{}, failed(errNetwork, r.link.Channel, "connect", networkReason(err))
 	}
 	defer response.Body.Close()
 	switch response.StatusCode {
 	case http.StatusOK:
 		var info Info
-		if json.NewDecoder(io.LimitReader(response.Body, 8192)).Decode(&info) != nil || !r.validInfo(info) {
-			return Info{}, errProof
+		if err := json.NewDecoder(io.LimitReader(response.Body, 8192)).Decode(&info); err != nil && networkReason(err) == "timeout" {
+			return Info{}, failed(errProof, r.link.Channel, "verify", "timeout")
+		} else if err != nil || !r.validInfo(info) {
+			return Info{}, failed(errProof, r.link.Channel, "verify", "response")
 		}
 		return info, nil
 	case http.StatusNotFound:
@@ -522,7 +536,11 @@ func (r remoteInvite) exchange(ctx context.Context, address endpoint, action str
 	case http.StatusTooManyRequests:
 		return Info{}, errLimited
 	default:
-		return Info{}, errNetwork
+		reason := "response"
+		if response.StatusCode >= 500 {
+			reason = "sender"
+		}
+		return Info{}, failed(errNetwork, r.link.Channel, "verify", reason)
 	}
 }
 

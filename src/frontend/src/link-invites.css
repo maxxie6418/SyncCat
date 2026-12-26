@@ -11,7 +11,58 @@
   display: block; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text;
 }
 .link-invite code { font: 12px/1.5 var(--font-mono); }
+.invite-meter { display: grid; gap: 10px; margin-top: 8px; font-variant-numeric: tabular-nums; }
+.invite-meter-heading {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 4px;
+  color: var(--text-secondary);
+}
+.invite-meter-heading [role="status"] { font-weight: 600; color: var(--text-primary); }
+.invite-meter-heading [role="status"] > span { margin-left: 4px; color: var(--text-muted); font-weight: 400; }
+.invite-meter-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.invite-meter-steps > span { color: var(--text-secondary); text-align: center; }
+.invite-meter-steps > span::before {
+  content: ''; display: block; height: 6px; border-radius: 3px; margin-bottom: 6px;
+  background: var(--border);
+}
+.invite-meter-steps [data-state="done"]::before { background: var(--brand); }
+.invite-meter-steps [data-state="active"] { font-weight: 600; color: var(--brand); }
+.invite-meter-steps [data-state="active"]::before {
+  background: linear-gradient(var(--brand), var(--brand)) 0 0 / 40% 100% no-repeat,
+    color-mix(in srgb, var(--brand) 20%, var(--bg-card));
+  animation: invite-wait 1.2s ease-in-out infinite alternate;
+}
+.invite-meter-steps [data-state="failed"]::before { background: var(--red); }
+.invite-failure { scroll-margin-block: 16px; }
+.invite-failure .app-modal-problem {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-block: 4px;
+}
+.invite-failure .text-btn { min-height: 26px; font-size: 12px; }
+.invite-failure .text-btn:hover { text-decoration: underline; }
+.invite-failure-log {
+  margin-top: 6px; padding: 3px 10px 8px; border-radius: var(--radius-sm);
+  background: var(--bg-subtle); font-variant-numeric: tabular-nums;
+}
+.invite-log-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  color: var(--text-secondary);
+}
+.invite-log-entries {
+  max-height: 160px; overflow: auto; margin-block: 3px 7px;
+  line-height: 1.75; white-space: pre-wrap;
+}
+.invite-log-entries > div { display: grid; grid-template-columns: max-content max-content 1fr; gap: 7px; }
+.invite-log-entries .mono, .invite-log-entries b { color: var(--text-secondary); }
+.invite-log-entries b { font-weight: 500; }
+.invite-log-entries [data-level="失败"] :not(.mono) { color: var(--red); }
+.invite-log-entries [data-level="警告"] b { color: var(--amber); }
+.invite-failure-log p { border-top: 1px solid var(--border); padding-top: 7px; color: var(--text-secondary); }
+@keyframes invite-wait { to { background-position: 100% 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .invite-meter-steps [data-state="active"]::before { animation: none; }
+}
 @media (max-width: 480px) {
+  .invite-log-entries > div { display: block; }
+  .invite-log-entries .mono { font-size: 11px; }
   .link-options { grid-template-columns: minmax(0, 1fr); gap: 10px; }
   .link-invite .app-modal-frame > footer { gap: 5px; padding-inline: 8px; }
   .link-invite .app-modal-frame > footer .btn { padding-inline: 6px; font-size: 12px; }

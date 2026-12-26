@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import type { Status } from './model';
@@ -38,7 +38,15 @@ export function Card({ title, action, children, tip }: { title: string, action?:
 export function Tip({ text, children }: { text: ReactNode; children?: ReactNode }) {
   const id = useId();
   const [position, setPosition] = useState<{ left: number; top: number; above: boolean } | null>(null);
+  const closing = useRef<number | undefined>(undefined);
+  function keepOpen() { window.clearTimeout(closing.current); }
+  function hideSoon() {
+    // Allow time to cross the gap between the trigger and the selectable tooltip.
+    keepOpen();
+    closing.current = window.setTimeout(() => setPosition(null), 250);
+  }
   function show(element: HTMLElement) {
+    keepOpen();
     const rect = element.getBoundingClientRect();
     const above = rect.bottom + 104 > window.innerHeight;
     setPosition({
@@ -57,6 +65,7 @@ export function Tip({ text, children }: { text: ReactNode; children?: ReactNode 
     window.addEventListener('resize', hide);
     window.addEventListener('keydown', escape);
     return () => {
+      keepOpen();
       window.removeEventListener('scroll', hide, true);
       window.removeEventListener('resize', hide);
       window.removeEventListener('keydown', escape);
@@ -65,9 +74,10 @@ export function Tip({ text, children }: { text: ReactNode; children?: ReactNode 
 
   return <>
     <span className={children ? undefined : 'tip-icon'} aria-label={children ? undefined : '帮助'} aria-describedby={visible ? id : undefined} tabIndex={0}
-      onPointerEnter={event => show(event.currentTarget)} onPointerLeave={() => setPosition(null)}
-      onFocus={event => show(event.currentTarget)} onBlur={() => setPosition(null)}>{children ?? '?'}</span>
+      onPointerEnter={event => show(event.currentTarget)} onPointerLeave={hideSoon}
+      onFocus={event => show(event.currentTarget)} onBlur={event => { if (event.relatedTarget?.id !== id) setPosition(null); }}>{children ?? '?'}</span>
     {position && createPortal(<span id={id} className="global-tooltip" role="tooltip" data-above={position.above}
+      tabIndex={-1} onPointerEnter={keepOpen} onPointerLeave={hideSoon}
       style={{ left: position.left, top: position.top }}>{text}</span>, document.body)}
   </>;
 }

@@ -105,7 +105,8 @@ function TrayMenu() {
     [space.id, pendingPeers(space, snapshot.devices, snapshot.observedAt).map(peer => peer.text).join(' / ')] as const) : []);
   const otherSpaces = ready ? spaces.filter(space => !taskSpaces.has(space.id)
     && (isQueuedSpace(space) || pending.get(space.id))) : [];
-  const current = [...tasks.filter(task => task.state !== 'sync-waiting'), ...tasks.filter(task => task.state === 'sync-waiting')];
+  const waiting = (task: QueueTask) => task.state === 'sync-waiting' || task.state === 'source-waiting';
+  const current = [...tasks.filter(task => !waiting(task)), ...tasks.filter(waiting)];
   const recent = ready ? snapshot.recent?.filter(item => byId.has(item.space)) ?? [] : [];
   const tab = selectedTab ?? (current.length || otherSpaces.length || !recent.length ? 'queue' : 'recent');
   useLayoutEffect(() => {

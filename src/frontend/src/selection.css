@@ -1,0 +1,24 @@
+/* Modal dialogs have their own browser selection default. Reset it alongside the shell. */
+:where(body, dialog, button, .btn, [role="button"], select, option) {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* Mark exceptional message or data text with data-copyable, not its surrounding panel. */
+:where(
+  input, textarea, [contenteditable]:not([contenteditable="false"]),
+  [data-copyable], [role="alert"], [role="status"], [role="tooltip"], [role="log"],
+  .app-modal-problem, .app-modal-body > :is(p, small), .app-modal-field > small,
+  .nas-tools small, .blank p, .web-gate p, .setting-row > div > small,
+  .feature-placeholder, p.muted, .identity-popover footer small,
+  .overview-notice-empty, .space-invitation-status, .sp-inline-issue, .cloud-failure,
+  code, pre, .file-preview-text, .archive-diff,
+  .sp-location dd small, .sp-focus > span, .storage-preview, .archive-target:not(button *),
+  .cloud-path, .cloud-task p, .revert-entry > .mono, .device-tailnet-facts dd.mono,
+  .activity-path, .activity-history, .space-history-scroll li,
+  .signin-table tbody, .connection-history, .recent-transfers li, .observation-history tbody,
+  .topo-details dd
+) {
+  -webkit-user-select: text;
+  user-select: text;
+}

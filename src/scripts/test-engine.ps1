@@ -22,9 +22,9 @@ $required = @(
     'TestTransferPauseOnlyResumesOwnedSpaces', 'TestInviteJoinsAnUnpairedDeviceAndSyncs',
     'TestInviteRetriesFailedBinding', 'TestInviteRetryHonorsRemovedGrant',
     'TestInviteBridgeTCP', 'TestInviteBridgeInheritsOnlyAuthorizedNetwork', 'TestInviteBridgeNetworkChange',
-    'TestLinkInvitationRules', 'TestServiceLinkInvitation', 'TestPeerSessionRoundTrip',
+    'TestLinkInvitationRules', 'TestServiceLinkInvitation', 'TestInspectProgressOverLoopback', 'TestPeerSessionRoundTrip',
     'TestProbePairedEngines', 'TestDesktopRecoveryPeers', 'TestFocusLifecycle', 'TestScopedScan',
-    'TestFocusedScanAndFileEvidence'
+    'TestFocusedScanAndFileEvidence', 'TestSourceWaitAfterRestart'
 )
 if ($IsWindows) { $required += 'TestExplicitProxyExit' }
 else { $required += 'TestDirectoryResolverRefusesInternalPathsAndLinks' }
