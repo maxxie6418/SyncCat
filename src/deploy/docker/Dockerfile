@@ -55,6 +55,8 @@ RUN set -eu; \
     program="$(jq -er --arg key "$key" '.assets[$key].executableSha256' rclone.lock.json)"; \
     test "$archive" = "rclone-$version-linux-amd64.zip"; \
     curl --fail --location --silent --show-error --retry 3 --connect-timeout 20 \
+      --output /tmp/rclone.zip "https://github.com/rclone/rclone/releases/download/$version/$archive" || \
+    curl --fail --location --silent --show-error --retry 3 --connect-timeout 20 \
       --output /tmp/rclone.zip "https://downloads.rclone.org/$version/$archive"; \
     printf '%s  /tmp/rclone.zip\n' "$digest" | sha256sum -c -; \
     unzip -p /tmp/rclone.zip "rclone-$version-linux-amd64/rclone" > /out/rclone; \

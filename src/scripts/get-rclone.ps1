@@ -11,12 +11,20 @@ $asset = $lock.assets[$Target]
 if (!$asset) { throw "No locked rclone asset for $Target." }
 $cache = (New-Item -ItemType Directory -Force (Join-Path $PSScriptRoot '.cache')).FullName
 
-function Get-VerifiedRcloneFile([string]$Uri, [string]$Name, [string]$Digest) {
+function Get-VerifiedRcloneFile([string]$Uri, [string]$Name, [string]$Digest, [string]$Fallback) {
     $path = Join-Path $cache $Name
     if (!(Test-Path -LiteralPath $path -PathType Leaf)) {
         $part = Join-Path $cache ([guid]::NewGuid().ToString() + '.part')
         try {
-            Invoke-WebRequest -Uri $Uri -OutFile $part -MaximumRetryCount 3
+            try {
+                Invoke-WebRequest -Uri $Uri -OutFile $part -MaximumRetryCount 3
+            } catch {
+                if (!$Fallback) { throw }
+                [IO.File]::Delete($part)
+                Write-Warning "Download failed for $Name. Trying the second official source."
+                Invoke-WebRequest -Uri $Fallback -OutFile $part -MaximumRetryCount 3
+            }
+            # A mismatched digest is fatal, even if another source is available.
             if ((Get-FileHash -LiteralPath $part -Algorithm SHA256).Hash -ne $Digest) {
                 throw "Downloaded file failed SHA256 verification: $Name"
             }
@@ -31,8 +39,9 @@ function Get-VerifiedRcloneFile([string]$Uri, [string]$Name, [string]$Digest) {
     return $path
 }
 
-$url = "https://downloads.rclone.org/$($lock.version)/$($asset.archive)"
-$archive = Get-VerifiedRcloneFile $url $asset.archive $asset.sha256
+$url = "https://github.com/rclone/rclone/releases/download/$($lock.version)/$($asset.archive)"
+$mirror = "https://downloads.rclone.org/$($lock.version)/$($asset.archive)"
+$archive = Get-VerifiedRcloneFile $url $asset.archive $asset.sha256 $mirror
 $license = Get-VerifiedRcloneFile $lock.license "rclone-$($lock.version)-COPYING" $lock.licenseSha256
 $root = (New-Item -ItemType Directory -Force $Destination).FullName
 $exe = Join-Path $root 'rclone.exe'
