@@ -32,6 +32,9 @@ RUN set -eu; \
     printf 'Official unmodified Syncthing %s (MPL-2.0)\nCorresponding source: https://github.com/syncthing/syncthing/tree/%s\nOfficial release: %s\nArchive SHA-256: %s\n' "$version" "$version" "$url" "$digest" > /out/notices/SOURCE.txt; \
     rm -rf /tmp/engine /tmp/engine.tar.gz
 
+# Preserve the exact upstream notices even when raw.githubusercontent.com
+# is unavailable. Restic source: https://github.com/restic/restic/blob/v0.19.1/LICENSE
+COPY scripts/licenses/*.txt ./licenses/
 RUN set -eu; \
     version=0.19.1; \
     archive="restic_${version}_linux_amd64.bz2"; \
@@ -41,8 +44,8 @@ RUN set -eu; \
     printf '%s  %s\n' "$digest" /tmp/restic.bz2 | sha256sum -c -; \
     bzip2 -dc /tmp/restic.bz2 > /out/restic; \
     chmod 0755 /out/restic; \
-    curl --fail --location --silent --show-error --retry 3 --connect-timeout 20 \
-      --output /out/restic-license.txt "https://raw.githubusercontent.com/restic/restic/v$version/LICENSE"; \
+    cp "licenses/restic-v$version.txt" /out/restic-license.txt; \
+    printf '%s  /out/restic-license.txt\n' 6f08a01a9fab5b24e139a09f15cc24a73087c7bc09e3bacf099fdf2d767bf897 | sha256sum -c -; \
     rm /tmp/restic.bz2
 
 # Keep WebDAV backup transport aligned with the tested redirect behavior.
@@ -62,8 +65,7 @@ RUN set -eu; \
     unzip -p /tmp/rclone.zip "rclone-$version-linux-amd64/rclone" > /out/rclone; \
     printf '%s  /out/rclone\n' "$program" | sha256sum -c -; \
     chmod 0755 /out/rclone; \
-    curl --fail --location --silent --show-error --retry 3 --connect-timeout 20 \
-      --output /out/rclone-license.txt "$(jq -er '.license' rclone.lock.json)"; \
+    cp "licenses/rclone-$version.txt" /out/rclone-license.txt; \
     printf '%s  /out/rclone-license.txt\n' "$(jq -er '.licenseSha256' rclone.lock.json)" | sha256sum -c -; \
     rm /tmp/rclone.zip
 

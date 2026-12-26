@@ -42,7 +42,10 @@ function Get-VerifiedRcloneFile([string]$Uri, [string]$Name, [string]$Digest, [s
 $url = "https://github.com/rclone/rclone/releases/download/$($lock.version)/$($asset.archive)"
 $mirror = "https://downloads.rclone.org/$($lock.version)/$($asset.archive)"
 $archive = Get-VerifiedRcloneFile $url $asset.archive $asset.sha256 $mirror
-$license = Get-VerifiedRcloneFile $lock.license "rclone-$($lock.version)-COPYING" $lock.licenseSha256
+$license = Join-Path $PSScriptRoot "licenses/rclone-$($lock.version).txt"
+if ((Get-FileHash -LiteralPath $license -Algorithm SHA256).Hash -ne $lock.licenseSha256) {
+    throw "The license must match the pinned rclone release: $($lock.license)"
+}
 $root = (New-Item -ItemType Directory -Force $Destination).FullName
 $exe = Join-Path $root 'rclone.exe'
 # Extract only the pinned executable, including on a warm build.

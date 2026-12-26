@@ -32,6 +32,8 @@
 !frontend/src/
 !frontend/src/**
 !scripts/
+!scripts/licenses/
+!scripts/licenses/*.txt
 !scripts/rclone.lock.json
 !scripts/syncthing.lock.json
 !scripts/desktop-update-public-key.txt

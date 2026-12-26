@@ -1,0 +1,3 @@
+# The pinned rclone notice includes a final blank line. Keep upstream bytes intact.
+*.txt text eol=lf
+rclone-v1.76.1.txt whitespace=-blank-at-eof
