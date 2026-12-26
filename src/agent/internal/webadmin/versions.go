@@ -38,14 +38,27 @@ type conflictEntry struct {
 }
 
 func (c *Console) archiveRoot() (*os.Root, error) {
-	dir := filepath.Join(c.State, "web-file-versions")
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return nil, err
+	if !filepath.IsAbs(c.State) {
+		return nil, errPath
 	}
-	return os.OpenRoot(dir)
+	state, err := os.OpenRoot(c.State)
+	if err != nil {
+		return nil, errPath
+	}
+	defer state.Close()
+	const dir = "web-file-versions"
+	if err := state.Mkdir(dir, 0700); err != nil && !errors.Is(err, fs.ErrExist) {
+		return nil, errPath
+	}
+	return openDirectory(state, dir)
 }
 
 func (c *Console) operationRoot(ctx context.Context, space string) (*os.Root, error) {
+	release, err := c.lockRecoveryEngine(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	if c.Manager != nil {
 		v, err := c.Manager.Versioning(ctx, space)
 		if err != nil {
@@ -60,6 +73,18 @@ func (c *Console) operationRoot(ctx context.Context, space string) (*os.Root, er
 
 // Only collect entries committed by this synchronous recovery request.
 type createdArchivesKey struct{}
+
+type recoveryReader struct {
+	ctx    context.Context
+	source io.Reader
+}
+
+func (r recoveryReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.source.Read(p)
+}
 
 func (c *Console) archive(ctx context.Context, space, name, reason string, file *os.File, info fs.FileInfo) error {
 	root, err := c.operationRoot(ctx, space)
@@ -77,7 +102,7 @@ func (c *Console) archive(ctx context.Context, space, name, reason string, file 
 	if err != nil {
 		return err
 	}
-	written, copyErr := io.Copy(copyFile, file)
+	written, copyErr := io.Copy(copyFile, recoveryReader{ctx, file})
 	if written != info.Size() && copyErr == nil {
 		copyErr = io.ErrUnexpectedEOF
 	}
@@ -87,7 +112,15 @@ func (c *Console) archive(ctx context.Context, space, name, reason string, file 
 		_ = root.Remove(id + ".data")
 		return err
 	}
-	if err := root.WriteFile(id+".json", data, 0600); err != nil {
+	metadata, err := root.OpenFile(id+".json", os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		_ = root.Remove(id + ".data")
+		return err
+	}
+	_, writeErr := metadata.Write(data)
+	syncErr = metadata.Sync()
+	closeErr = metadata.Close()
+	if err := errors.Join(writeErr, syncErr, closeErr); err != nil {
 		_ = root.Remove(id + ".data")
 		_ = root.Remove(id + ".json")
 		return err
@@ -104,8 +137,16 @@ func readVersion(root *os.Root, id, space string) (versionEntry, error) {
 	if bytes, err := hex.DecodeString(id); err != nil || len(bytes) != 16 {
 		return version, errPath
 	}
-	data, err := root.ReadFile(id + ".json")
-	if err != nil || json.Unmarshal(data, &version) != nil || version.ID != id || version.Space != space {
+	file, info, err := openRegular(root, id+".json")
+	if err != nil {
+		return version, errPath
+	}
+	defer file.Close()
+	if info.Size() > 64<<10 {
+		return version, errPath
+	}
+	data, err := io.ReadAll(io.LimitReader(file, (64<<10)+1))
+	if err != nil || len(data) > 64<<10 || json.Unmarshal(data, &version) != nil || version.ID != id || version.Space != space {
 		return version, errPath
 	}
 	if _, err := relativePath(version.Path, false); err != nil {
@@ -176,22 +217,32 @@ func (c *Console) listVersions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer authorized.Close()
-	if view == "conflicts" {
-		items := conflicts(r.Context(), authorized)
-		if r.Context().Err() == nil {
-			writeJSON(w, http.StatusOK, map[string]any{"conflicts": items})
-		}
+	output, err := c.recoveryListing(r.Context(), authorized, space, view, engine, policy, writable, engineError)
+	if r.Context().Err() != nil {
 		return
+	}
+	if err != nil {
+		consoleError(w, http.StatusServiceUnavailable, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, output)
+}
+
+// Shared listing runs outside the Web command gate. All engine reads and
+// permission checks are made by the caller before the directory traversal.
+func (c *Console) recoveryListing(ctx context.Context, authorized *os.Root, space, view string, engine []versionEntry, policy syncthing.Versioning, writable, engineError bool) (map[string]any, error) {
+	if view == "conflicts" {
+		items := conflicts(ctx, authorized)
+		return map[string]any{"conflicts": items}, ctx.Err()
 	}
 	root, err := c.archiveRoot()
 	if err != nil {
-		consoleError(w, http.StatusServiceUnavailable, errors.New("版本存储不可用。"))
-		return
+		return nil, errors.New("版本存储不可用。")
 	}
 	defer root.Close()
 	roots := []*os.Root{root}
-	if c.Manager.UsesManagedArchive(space, policy) {
-		if active, e := c.Manager.OpenArchiveDirectory(r.Context(), space, policy, true); e == nil {
+	if c.Manager != nil && c.Manager.UsesManagedArchive(space, policy) {
+		if active, e := c.Manager.OpenArchiveDirectory(ctx, space, policy, true); e == nil {
 			defer active.Close()
 			roots = append(roots, active)
 		} else {
@@ -202,11 +253,13 @@ func (c *Console) listVersions(w http.ResponseWriter, r *http.Request) {
 	for _, root := range roots {
 		entries, err := fs.ReadDir(root.FS(), ".")
 		if err != nil {
-			consoleError(w, http.StatusServiceUnavailable, errors.New("无法读取版本清单。"))
-			return
+			return nil, errors.New("无法读取版本清单。")
 		}
 
 		for _, entry := range entries {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
 			if id, ok := strings.CutSuffix(entry.Name(), ".json"); ok && entry.Type().IsRegular() {
 				if version, err := readVersion(root, id, space); err == nil {
 					items = append(items, version)
@@ -218,14 +271,19 @@ func (c *Console) listVersions(w http.ResponseWriter, r *http.Request) {
 	// Older clients expect both lists in a single response.
 	var found []conflictEntry
 	if view != "versions" {
-		found = conflicts(r.Context(), authorized)
+		found = conflicts(ctx, authorized)
 	}
 	kind, count, editable := policyInfo(policy)
-	writeJSON(w, http.StatusOK, map[string]any{"versions": items, "conflicts": found, "policy": kind,
-		"keep": count, "writable": writable, "policyEditable": writable && editable && !engineError, "engineError": engineError})
+	return map[string]any{"versions": items, "conflicts": found, "policy": kind,
+		"keep": count, "writable": writable, "policyEditable": writable && editable && !engineError, "engineError": engineError}, ctx.Err()
 }
 
 func (c *Console) openVersion(ctx context.Context, root *os.Root, space, id string) (*os.File, fs.FileInfo, versionEntry, error) {
+	release, err := c.lockRecoveryEngine(ctx)
+	if err != nil {
+		return nil, nil, versionEntry{}, err
+	}
+	defer release()
 	if strings.HasPrefix(id, "engine-") {
 		return c.openEngineVersion(ctx, root, space, id)
 	}
@@ -250,6 +308,10 @@ func (c *Console) openVersion(ctx context.Context, root *os.Root, space, id stri
 		return nil, nil, versionEntry{}, err
 	}
 	file, info, err := openRegular(archive, version.ID+".data")
+	if err == nil && info.Size() != version.Size {
+		file.Close()
+		return nil, nil, version, errChanged
+	}
 	return file, info, version, err
 }
 
@@ -283,32 +345,47 @@ func (c *Console) restoreVersion(w http.ResponseWriter, r *http.Request) {
 		if !c.mayWrite(ctx, w, space) || !input.Review.required(w) {
 			return
 		}
-		file, _, version, err := c.openVersion(ctx, dest, space, input.ID)
-		if err != nil {
-			consoleError(w, http.StatusConflict, errChanged)
-			return
-		}
-		defer file.Close()
-		var created []versionEntry
-		ctx = context.WithValue(ctx, createdArchivesKey{}, &created)
 		if input.Target != "" {
-			version.Path, err = relativePath(input.Target, false)
-			if err != nil {
+			if _, err := relativePath(input.Target, false); err != nil {
 				consoleError(w, http.StatusBadRequest, errPath)
 				return
 			}
-			input.Review.Target = missingTarget
-			err = c.replaceReviewed(ctx, dest, space, version.Path, file, input.Review, "restore", nil)
-		} else {
-			err = c.restoreFile(ctx, dest, space, version.Path, file, input.Review)
 		}
+		result, err := c.commitRestore(ctx, dest, space, input.ID, input.Target, input.Review)
 		if err != nil {
 			consoleError(w, http.StatusConflict, err)
 			return
 		}
-		c.logFileAction(ctx, space, version.Path, "restore")
-		writeJSON(w, http.StatusOK, map[string]any{"path": version.Path, "archives": created})
+		writeJSON(w, http.StatusOK, result)
 	})
+}
+
+func (c *Console) commitRestore(ctx context.Context, dest *os.Root, space, id, target string, review recoveryReview) (map[string]any, error) {
+	if review.Source == "" || review.Target == "" {
+		return nil, errChanged
+	}
+	file, _, version, err := c.openVersion(ctx, dest, space, id)
+	if err != nil {
+		return nil, errChanged
+	}
+	defer file.Close()
+	var created []versionEntry
+	ctx = context.WithValue(ctx, createdArchivesKey{}, &created)
+	if target != "" {
+		version.Path, err = relativePath(target, false)
+		if err != nil {
+			return nil, errPath
+		}
+		review.Target = missingTarget
+		err = c.replaceReviewed(ctx, dest, space, version.Path, file, review, "restore", nil)
+	} else {
+		err = c.restoreFile(ctx, dest, space, version.Path, file, review)
+	}
+	if err != nil {
+		return nil, err
+	}
+	c.logFileAction(ctx, space, version.Path, "restore")
+	return map[string]any{"path": version.Path, "archives": created}, nil
 }
 
 func (c *Console) restoreFile(ctx context.Context, dest *os.Root, space, name string, file *os.File, review recoveryReview) error {
@@ -316,9 +393,25 @@ func (c *Console) restoreFile(ctx context.Context, dest *os.Root, space, name st
 		return errChanged
 	}
 	if review.Target == missingTarget && path.Dir(name) != "." {
-		if err := dest.MkdirAll(path.Dir(name), 0700); err != nil {
+		// Walk each component without following links, including when the
+		// original parent was removed after the version was archived.
+		dir, err := dest.OpenRoot(".")
+		if err != nil {
 			return errPath
 		}
+		for _, part := range strings.Split(path.Dir(name), "/") {
+			if err = dir.Mkdir(part, 0700); err != nil && !errors.Is(err, fs.ErrExist) {
+				dir.Close()
+				return errPath
+			}
+			next, e := openDirectory(dir, part)
+			dir.Close()
+			if e != nil {
+				return errPath
+			}
+			dir = next
+		}
+		dir.Close()
 	}
 	return c.replaceReviewed(ctx, dest, space, name, file, review, "restore", nil)
 }
@@ -351,15 +444,29 @@ func (c *Console) resolveConflict(w http.ResponseWriter, r *http.Request) {
 		if !c.mayWrite(ctx, w, space) || !input.Review.required(w) {
 			return
 		}
-		var created []versionEntry
-		ctx = context.WithValue(ctx, createdArchivesKey{}, &created)
-		if err := c.resolveReviewedConflict(ctx, root, space, name, original, input.Keep, input.Review); err != nil {
+		result, err := c.commitConflict(ctx, root, space, name, original, input.Keep, input.Review)
+		if err != nil {
 			consoleError(w, http.StatusConflict, err)
 			return
 		}
-		c.logFileAction(ctx, space, original, "conflict")
-		writeJSON(w, http.StatusOK, map[string]any{"path": original, "archives": created})
+		writeJSON(w, http.StatusOK, result)
 	})
+}
+
+func (c *Console) commitConflict(ctx context.Context, root *os.Root, space, name, original, keep string, review recoveryReview) (map[string]any, error) {
+	if review.Source == "" || review.Target == "" {
+		return nil, errChanged
+	}
+	if keep != "original" && keep != "conflict" {
+		return nil, errPath
+	}
+	var created []versionEntry
+	ctx = context.WithValue(ctx, createdArchivesKey{}, &created)
+	if err := c.resolveReviewedConflict(ctx, root, space, name, original, keep, review); err != nil {
+		return nil, err
+	}
+	c.logFileAction(ctx, space, original, "conflict")
+	return map[string]any{"path": original, "archives": created}, nil
 }
 
 func (c *Console) resolveReviewedConflict(ctx context.Context, root *os.Root, space, name, original, keep string, review recoveryReview) error {
@@ -401,6 +508,9 @@ func (c *Console) resolveReviewedConflict(ctx context.Context, root *os.Root, sp
 		return errChanged
 	}
 	if err := checkCopy(); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
 		return err
 	}
 	if err := file.Close(); err != nil {

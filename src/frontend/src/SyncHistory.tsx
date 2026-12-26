@@ -1,3 +1,4 @@
+import { peerProgress } from './spaceProgress';
 import { useCallback, useState } from 'react';
 import { eventLabels, type ActivityEvent } from './useActivityHistory';
 import { Modal } from './Modal';
@@ -92,13 +93,13 @@ export function CheckFile({ ws, space, path, eventId }: FileScope) {
   </>;
 }
 
-function VersionDialog({ ws, space, path, eventId, close }: FileScope & { close: () => void }) {
+export function VersionDialog({ ws, space, path, eventId, close }: FileScope & { close: () => void }) {
   const { web, snapshot } = ws;
   const [revision, refresh] = useState(0);
   const read = useCallback((signal: AbortSignal) => web
     ? api<Availability>(consoleURL('file/availability', { space, path, eventId }), undefined, signal)
     : desktop.localFile<Availability>({ action: 'availability', space, path, eventId }), [web, space, path, eventId, revision]);
-  const result = useResourceQuery(ws.connected ? read : null);
+  const result = useResourceQuery(ws.connected ? read : null, 5000);
   const folder = snapshot?.spaces.find(s => s.id === space);
   const data = result.value;
   const peers = folder?.peers ?? [];
@@ -125,12 +126,16 @@ function VersionDialog({ ws, space, path, eventId, close }: FileScope & { close:
           const id = peer.deviceId;
           const device = snapshot?.devices?.find(d => d.id === id);
           const state = data.devices?.[id];
+          // Both times originate from the same Go service, including Web clients.
+          const age = Date.parse(snapshot?.observedAt ?? '') - data.at;
+          const progress = folder && peerProgress(folder, peer, device, snapshot?.observedAt);
+          const valid = Math.abs(age) < 15_000 && (progress === 'complete' || progress === 'pending') && folder?.state === 'idle';
           const text = !ws.currentObservation || !device || device.connected == null ? '连接待核验'
             : device.paused || folder?.paused || peer.state === 'paused' ? '已暂停'
-            : !device.connected ? '离线，无法核验' : data.state !== 'matched' ? '暂无法确认'
+            : !device.connected ? '离线，无法核验' : !valid || data.state !== 'matched' ? '暂无法确认'
             : state === 'available' ? '持有当前版本' : state === 'temporary' ? '仅有临时块' : '索引未列出，无法核验';
           return <div className="version-peer" key={id}><span>{names.get(id) || id.split('-')[0]}</span>
-            <strong data-ok={ws.currentObservation && !!device?.connected && !device.paused && !folder?.paused && peer.state !== 'paused' && data.state === 'matched' && state === 'available'}>{text}</strong></div>;
+            <strong data-ok={ws.currentObservation && valid && data.state === 'matched' && state === 'available'}>{text}</strong></div>;
         })}</div>}
         <small>索引查询于 {stamp(data.at)} · 仅反映当前路径的最新版本</small>
       </>}

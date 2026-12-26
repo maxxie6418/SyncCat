@@ -19,6 +19,7 @@ import (
 
 var programFiles = []string{
 	"synccat-agent.exe", "syncthing.exe", "synccat-updater.exe",
+	"rclone.exe", "rclone-LICENSE.txt",
 	"syncthing-notices/LICENSE.txt", "syncthing-notices/AUTHORS.txt",
 	"syncthing-notices/README.txt", "syncthing-notices/SOURCE.txt",
 	"SyncCat.exe",

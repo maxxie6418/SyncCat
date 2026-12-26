@@ -51,6 +51,17 @@ func validResources(values ResourceValues, limits map[string]int) bool {
 // unrelated fields from the engine configuration to either client.
 func (m *Manager) resourceSettings(ctx context.Context, id string, change *ResourceChange) (ResourceSettings, error) {
 	var result ResourceSettings
+	if id == "" && change != nil {
+		if err := m.loadPriority(); err != nil {
+			return result, err
+		}
+		if m.priority != nil {
+			if err := m.releasePriority(ctx); err != nil {
+				return result, err
+			}
+			return result, errors.New("本次优先接收已结束，请重新打开节点资源策略后核对。")
+		}
+	}
 	endpoint, limits := "config/options", nodeLimits
 	if id != "" {
 		endpoint, limits = "config/folders/"+url.PathEscape(id), folderLimits

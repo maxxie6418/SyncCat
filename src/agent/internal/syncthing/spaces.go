@@ -21,27 +21,30 @@ import (
 )
 
 type Space struct {
-	ErrorCount     int            `json:"errorCount,omitempty"`
-	WatchFailed    bool           `json:"watchFailed,omitempty"`
-	WatchRecovered int64          `json:"watchRecovered,omitempty"`
-	Scan           *ScanSample    `json:"scan,omitempty"`
-	ContainerPath  string         `json:"containerPath,omitempty"`
-	Storage        string         `json:"storage,omitempty"`
-	ID             string         `json:"id"`
-	Label          string         `json:"label"`
-	Path           string         `json:"path"`
-	MarkerName     string         `json:"markerName"`
-	Mode           string         `json:"type"`
-	Paused         bool           `json:"paused"`
-	State          string         `json:"state"`
-	Issue          string         `json:"issue,omitempty"`
-	LocalFiles     *int64         `json:"localFiles,omitempty"`
-	LocalBytes     *int64         `json:"localBytes,omitempty"`
-	Members        []folderMember `json:"devices,omitempty"`
-	Peers          []PeerProgress `json:"peers,omitempty"`
-	Watcher        *bool          `json:"fsWatcherEnabled,omitempty"`
-	ScanEvery      *int           `json:"rescanIntervalS,omitempty"`
-	needItems      int64
+	PriorityUntil      int64          `json:"priorityUntil,omitempty"`
+	PriorityCandidate  bool           `json:"priorityCandidate,omitempty"`
+	ReceiveOnlyChanged *int64         `json:"receiveOnlyChanged,omitempty"`
+	ErrorCount         int            `json:"errorCount,omitempty"`
+	WatchFailed        bool           `json:"watchFailed,omitempty"`
+	WatchRecovered     int64          `json:"watchRecovered,omitempty"`
+	Scan               *ScanSample    `json:"scan,omitempty"`
+	ContainerPath      string         `json:"containerPath,omitempty"`
+	Storage            string         `json:"storage,omitempty"`
+	ID                 string         `json:"id"`
+	Label              string         `json:"label"`
+	Path               string         `json:"path"`
+	MarkerName         string         `json:"markerName"`
+	Mode               string         `json:"type"`
+	Paused             bool           `json:"paused"`
+	State              string         `json:"state"`
+	Issue              string         `json:"issue,omitempty"`
+	LocalFiles         *int64         `json:"localFiles,omitempty"`
+	LocalBytes         *int64         `json:"localBytes,omitempty"`
+	Members            []folderMember `json:"devices,omitempty"`
+	Peers              []PeerProgress `json:"peers,omitempty"`
+	Watcher            *bool          `json:"fsWatcherEnabled,omitempty"`
+	ScanEvery          *int           `json:"rescanIntervalS,omitempty"`
+	needItems          int64
 }
 
 type Request struct {
@@ -201,10 +204,14 @@ func (m engineAPI) readFolderStatus(ctx context.Context, f *Space) {
 		Errors                   int
 		LocalFiles, LocalBytes   *int64
 		NeedTotalItems           int64
+		ReceiveOnlyTotalItems    *int64
 	}
 	if err := m.rest(ctx, "GET", "db/status?folder="+url.QueryEscape(f.ID), nil, &status); err == nil {
 		f.LocalFiles, f.LocalBytes = status.LocalFiles, status.LocalBytes
 		f.needItems = status.NeedTotalItems
+		if f.Mode == "receiveonly" {
+			f.ReceiveOnlyChanged = status.ReceiveOnlyTotalItems
+		}
 		f.ErrorCount = status.Errors
 		f.WatchFailed = status.WatchError != ""
 		if status.State != "" {
@@ -436,6 +443,11 @@ func (m *Manager) Action(ctx context.Context, req Request) (any, error) {
 	if state, _ := m.status(ctx); state != "ready" {
 		return nil, errUnavailable
 	}
+	if action == "set_paused" || action == "set_transfer_paused" || action == "remove_space" || action == "set_space_mode" {
+		if m.loadPriority() == nil && m.priority != nil && (id == m.priority.Target || id == m.priority.Other || action == "set_transfer_paused") {
+			_ = m.releasePriority(ctx)
+		}
+	}
 	if action == "native" {
 		return m.Native(ctx, req.Native)
 	}
@@ -558,7 +570,7 @@ func (m *Manager) Action(ctx context.Context, req Request) (any, error) {
 			delete(m.scans, id)
 			delete(m.resourceUndo, id)
 			delete(m.markerReviews, id)
-			err = m.forgetTransferPause(id)
+			err = errors.Join(m.forgetTransferPause(id), m.forgetFocus(id))
 		}
 	case "scan", "scan_path":
 		if space.Paused {

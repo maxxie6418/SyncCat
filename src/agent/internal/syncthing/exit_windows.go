@@ -44,9 +44,12 @@ func routeInterface(address netip.Addr) string {
 }
 
 func tcpSocketMatches(pid int, target netip.AddrPort, family uintptr) bool {
+	return tcpSocketLocal(pid, target, family).IsValid()
+}
+
+func tcpSocketLocal(pid int, target netip.AddrPort, family uintptr) netip.Addr {
 	const (
 		ownerPIDConnections = 4
-		stateEstablished    = 5
 		maxTableBytes       = 16 << 20
 	)
 	var size uint32
@@ -57,28 +60,9 @@ func tcpSocketMatches(pid int, target netip.AddrPort, family uintptr) bool {
 		if status != 0 || size > uint32(len(buffer)) || size < 4 {
 			continue
 		}
-		// MIB_TCPROW_OWNER_PID and MIB_TCP6ROW_OWNER_PID use network-order ports
-		// and addresses, with DWORD state and process ID in host byte order.
-		rowSize, remote, addressSize, port, state, owner := 24, 12, 4, 16, 0, 20
-		if family == syscall.AF_INET6 {
-			rowSize, remote, addressSize, port, state, owner = 56, 24, 16, 44, 48, 52
-		}
-		rows := int(binary.LittleEndian.Uint32(buffer[:4]))
-		if rows > (int(size)-4)/rowSize {
-			return false
-		}
-		for i := range rows {
-			row := buffer[4+i*rowSize : 4+(i+1)*rowSize]
-			if binary.LittleEndian.Uint32(row[state:]) != stateEstablished || binary.LittleEndian.Uint32(row[owner:]) != uint32(pid) || binary.BigEndian.Uint16(row[port:]) != target.Port() {
-				continue
-			}
-			address, ok := netip.AddrFromSlice(row[remote : remote+addressSize])
-			if ok && address.Unmap() == target.Addr() {
-				return true
-			}
-		}
+		return socketTableLocal(buffer[:size], pid, target, family == syscall.AF_INET6)
 	}
-	return false
+	return netip.Addr{}
 }
 
 func windowsUserProxy() *bool {

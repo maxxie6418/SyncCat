@@ -56,6 +56,7 @@ type Created struct {
 }
 
 type Request struct {
+	PeerFields
 	Action    string `json:"action"`
 	FolderID  string `json:"folderId,omitempty"`
 	Link      string `json:"link,omitempty"`
@@ -66,7 +67,16 @@ type Request struct {
 	Storage   string `json:"storage,omitempty"`
 }
 
+// An audience can only be attached by an authenticated in-process caller.
+// The public request and legacy invitation wire format cannot select one.
+type audience struct {
+	endpoint endpoint
+	device   string
+	verify   func(context.Context, netip.Addr, string) bool
+}
+
 type record struct {
+	target    *audience
 	issuer    string
 	info      Info
 	salt      []byte
@@ -96,6 +106,7 @@ type Tailnet struct {
 }
 
 type Service struct {
+	peers   *peerHub
 	manager *syncthing.Manager
 	gate    chan struct{}
 	origin  string
@@ -130,6 +141,9 @@ func (s *Service) Local(ctx context.Context, operation func() error) error {
 }
 
 func (s *Service) Close() {
+	if s.peers != nil {
+		s.peers.close()
+	}
 	s.wireMu.Lock()
 	defer s.wireMu.Unlock()
 	if s.wire != nil {
@@ -141,6 +155,12 @@ func (s *Service) Close() {
 }
 
 func (s *Service) Command(ctx context.Context, request Request) (any, error) {
+	if strings.HasPrefix(request.Action, "peer_") {
+		if s.peers == nil {
+			return nil, errSessionUnavailable
+		}
+		return s.peers.command(ctx, request)
+	}
 	switch request.Action {
 	case "create":
 		return s.create(ctx, request)
@@ -184,6 +204,17 @@ func validPassword(password string) bool {
 }
 
 func (s *Service) create(ctx context.Context, request Request) (Created, error) {
+	return s.createFor(ctx, request, nil)
+}
+
+func (s *Service) createFor(ctx context.Context, request Request, target *audience) (Created, error) {
+	if target != nil {
+		if target.device == "" || target.verify == nil || s.tailnet.Verify == nil {
+			return Created{}, errProof
+		}
+		pinned := *target
+		target = &pinned
+	}
 	if request.Mode != "sendreceive" && request.Mode != "receiveonly" {
 		return Created{}, errors.New("请选择邀请的同步模式。")
 	}
@@ -213,9 +244,19 @@ func (s *Service) create(ctx context.Context, request Request) (Created, error) 
 		if err != nil {
 			return err
 		}
-		endpoints, err := s.endpoints(ctx, pair)
-		if err != nil {
-			return err
+		var endpoints []endpoint
+		if target == nil {
+			endpoints, err = s.endpoints(ctx, pair)
+			if err != nil {
+				return err
+			}
+		} else {
+			// A targeted offer must use an existing pinned Tailnet endpoint.
+			// Do not open the legacy LAN listener even as a fallback.
+			if !target.endpoint.Pinned || !target.endpoint.valid() || !isTailnet(target.endpoint.ip()) {
+				return errNetwork
+			}
+			endpoints = []endpoint{target.endpoint}
 		}
 		packet = link{Version: 1, Issuer: device, Endpoints: endpoints}
 		mode := request.Mode
@@ -249,7 +290,7 @@ func (s *Service) create(ctx context.Context, request Request) (Created, error) 
 	if len(s.links) >= maxLinks {
 		return Created{}, errors.New("有效邀请较多，请等待旧邀请过期后重试。")
 	}
-	s.links[sha256.Sum256(secret)] = &record{issuer: packet.Issuer, info: info, salt: salt, password: password}
+	s.links[sha256.Sum256(secret)] = &record{target: target, issuer: packet.Issuer, info: info, salt: salt, password: password}
 	address := prefix + code
 	if s.origin != "" {
 		address = s.origin + "/#invite=" + code
@@ -388,6 +429,17 @@ func (s *Service) redeem(ctx context.Context, token [32]byte, action string, req
 		info.Port = s.tailnet.SyncPort
 	}
 	if action == "inspect" {
+		if target := invite.target; target != nil {
+			err := s.Local(ctx, func() error {
+				if !isTailnet(tailPeer) || s.tailnet.Verify == nil || !s.tailnet.Verify(ctx, tailPeer) || !target.verify(ctx, tailPeer, target.device) {
+					return errProof
+				}
+				return nil
+			})
+			if err != nil {
+				return Info{}, err
+			}
+		}
 		if req.Password != "" {
 			if err := invite.checkPassword(req.Password, s.now()); err != nil {
 				return Info{}, err
@@ -395,6 +447,16 @@ func (s *Service) redeem(ctx context.Context, token [32]byte, action string, req
 		}
 		return info, nil
 	}
+	granted, err := s.grant(ctx, invite, info, req, tailPeer)
+	if errors.Is(err, errExpired) {
+		delete(s.links, token)
+	}
+	return granted, err
+}
+
+// Ordinary links keep a record under s.mu. Directed invitations only keep it
+// for the authenticated stream and never expose a reusable link or token.
+func (s *Service) grant(ctx context.Context, invite *record, info Info, req claim, tailPeer netip.Addr) (Info, error) {
 	device, err := req.verify(invite.issuer)
 	if err != nil {
 		return Info{}, err
@@ -421,13 +483,13 @@ func (s *Service) redeem(ctx context.Context, token [32]byte, action string, req
 		if tailPeer.IsValid() && s.tailnet.Verify != nil && !s.tailnet.Verify(ctx, tailPeer) {
 			return errNetwork
 		}
+		if target := invite.target; target != nil && (device != target.device || !isTailnet(tailPeer) || s.tailnet.Verify == nil || !target.verify(ctx, tailPeer, device)) {
+			return errProof
+		}
 		// A successful sender may still be answering a receiver's retry.
 		// Recheck the grant under the same gate as stop-sharing and removal.
 		if invite.complete || invite.added {
 			if err := s.checkGrant(ctx, info, device); err != nil {
-				if errors.Is(err, errExpired) {
-					delete(s.links, token)
-				}
 				return err
 			}
 			if invite.complete {

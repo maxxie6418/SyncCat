@@ -268,7 +268,13 @@ func TestBackupLocalRetentionAndRestore(t *testing.T) {
 		t.Logf("restored %s SHA256 %x", task.Name, sha256.Sum256(raw))
 	}
 	// Keep parent directories and their platform ACLs out of the test snapshots.
-	t.Chdir(t.TempDir())
+	// Restic runs with a minimal environment and gets its working directory
+	// from the OS. Make Go's PWD match it on systems where /var is a symlink.
+	work, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(work)
 	first, second := "first", "second"
 	for _, dir := range []string{first, second} {
 		if err := os.Mkdir(dir, 0700); err != nil {

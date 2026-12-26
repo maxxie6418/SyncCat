@@ -20,6 +20,8 @@ import (
 )
 
 type Manager struct {
+	priority       *priorityLease
+	priorityLoaded bool
 	engineAPI
 	root, home, binary, expected, app string
 	device, version                   string
@@ -66,6 +68,8 @@ type engineAPI struct {
 	client       *http.Client
 }
 type Snapshot struct {
+	PeerSessions      bool                    `json:"peerSessions,omitempty"`
+	PeerRequests      int                     `json:"peerRequests,omitempty"`
 	ListenerChanged   int64                   `json:"listenerChanged,omitempty"`
 	NASHostRoot       string                  `json:"nasHostRoot,omitempty"`
 	VolumeHostRoot    string                  `json:"volumeHostRoot,omitempty"`
@@ -356,6 +360,34 @@ func (m *Manager) Snapshot(ctx context.Context) Snapshot {
 			result.State = "unavailable"
 			result.Error = err.Error()
 		} else {
+			if err := m.loadPriority(); err != nil {
+				result.Error = err.Error()
+			} else if m.priority != nil {
+				for i := range spaces {
+					if spaces[i].ID == m.priority.Target {
+						spaces[i].PriorityUntil = m.priority.Until.UnixMilli()
+						if m.priority.Until.IsZero() {
+							result.Error = errPriority.Error()
+						}
+					}
+				}
+			} else {
+				for i := range spaces {
+					if spaces[i].needItems <= 0 {
+						continue
+					}
+					other := priorityPair(spaces, spaces[i].ID)
+					if other == "" {
+						continue
+					}
+					if slots, err := m.slots(ctx); err == nil && slots == 1 {
+						for j := range spaces {
+							spaces[j].PriorityCandidate = j == i || spaces[j].ID == other
+						}
+					}
+					break
+				}
+			}
 			result.Spaces = spaces
 			result.TransferPaused = m.transferPaused(spaces)
 			result.EngineMemoryBytes = m.engineMemoryBytes
@@ -376,6 +408,13 @@ func (m *Manager) ComponentVersions() (app, engine string) {
 
 func (m *Manager) LocalDirectories() (config, data string) { return m.home, m.root }
 func (m *Manager) stop() {
+	if m.priority != nil && m.cmd != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		_ = m.releasePriority(ctx)
+		cancel()
+	}
+	m.priority = nil
+	m.priorityLoaded = false
 	m.pairingUntil = time.Time{}
 	if m.cancelScans != nil {
 		m.cancelScans()

@@ -1,7 +1,8 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import type { AddSpaceResult, DeviceNetwork, ExitObservation, ObservationPage, ObservationQuery, ObservationStatus, Snapshot, SyncMode, TailnetStatus } from './model';
 import type { LinkInviteRequest } from './linkInvite';
-import type { RateLimits } from './model';
+import type { RateLimits, RouteStrategy } from './model';
+import type { CloudRequest } from './cloud/model';
 
 export const desktopConnected = isTauri();
 
@@ -16,7 +17,7 @@ export type DeviceNetworkRequest =
   | { action: 'device_network' | 'device_probe' | 'tailnet_unbind'; deviceId: string }
   | { action: 'tailnet_bind'; deviceId: string; node: string }
   | { action: 'device_connect'; deviceId: string; route: DeviceNetwork['route']; node: string }
-  | { action: 'device_route'; deviceId: string; route: DeviceNetwork['route'] };
+  | { action: 'device_route'; deviceId: string; route: DeviceNetwork['route'] | RouteStrategy };
 
 type LocalFileRequest =
   | { action: 'list'; space: string; path: string; offset: number; q?: string }
@@ -38,6 +39,8 @@ export const desktop = {
   },
   replica: (id: string, op: 'share' | 'verify' | 'export', deviceId = '') => invoke<boolean>('replica_key', { id, deviceId, op }),
   privateNote: <T>(note: object) => invoke<T>('private_note', { note }),
+  cloud: <T>(request: CloudRequest) => invoke<T>('cloud', { request }),
+  localRecovery: <T>(request: object) => invoke<T>('local_recovery', { request }),
   localFile: <T>(request: LocalFileRequest) => invoke<T>('local_file', { request }),
   spaceIgnores: (id: string, previous?: string[], rules?: string[]) => invoke<string[]>('space_ignores', { id, previous, rules }),
   spaceVersionSettings: (id: string, settings?: Omit<VersionSettings, 'editable'>) => invoke<VersionSettings>('space_version_settings', { id, settings }),

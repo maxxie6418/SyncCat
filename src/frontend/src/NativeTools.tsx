@@ -1,5 +1,5 @@
 import { RevertDialog } from './RevertDialog';
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { desktop } from './runtime';
 import { Modal } from './Modal';
@@ -141,4 +141,94 @@ export function PolicyDialog({ web, space, device, close }: { web: boolean; spac
         : key === 'order' ? '仅改变本空间等待接收的文件顺序。' : '高级选项。实际效果取决于文件系统和数据来源，建议保留默认值。'}</small>
     </>}
   </VerifyDialog>;
+}
+
+type FocusResult = { paths: string[]; readOnly?: boolean };
+
+export function FocusControl({ ws, space, directory, paused }: {
+  ws: Workspace; space: string; directory?: string; paused?: boolean;
+}) {
+  const enabled = ws.connected && ws.currentObservation && !!space;
+  const list = useNative<FocusResult>(ws.web, { kind: 'focus', space }, enabled);
+  const [pending, setPending] = useState(false);
+  const [confirm, setConfirm] = useState<Query>();
+  const paths = list.value?.paths;
+  const busy = pending || !!ws.pending;
+  const watch = ws.web && enabled && (!!paths?.length || directory != null);
+  useEffect(() => {
+    if (!watch) return;
+    function refresh() { if (!document.hidden) list.refresh(); }
+    const timer = window.setInterval(refresh, 5000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [watch, list.refresh]);
+  useEffect(() => {
+    if (!paths || list.value?.readOnly) setConfirm(undefined);
+  }, [paths, list.value?.readOnly]);
+  async function run(query: Query) {
+    if (busy || query.space !== space || !enabled) return;
+    setPending(true);
+    try {
+      await apply(ws.web, query);
+      if (query.kind === 'focus_scan') await ws.refresh();
+    } catch (error) {
+      if (ws.web) ws.reportError(error instanceof Error ? error.message : '无法更新关注目录。');
+      throw error;
+    } finally {
+      list.refresh();
+      setPending(false);
+    }
+  }
+  function change(kind: string, path: string) {
+    const query = { kind, space, path };
+    if (ws.web) setConfirm(query);
+    else void run(query).catch(error => ws.reportError(String(error?.message || '无法更新关注目录。')));
+  }
+  if (!paths || list.value?.readOnly) return null;
+  const followed = directory != null && paths.includes(directory);
+  return <>
+    {directory != null
+      ? <button type="button" className="btn" aria-pressed={followed} disabled={busy}
+        onClick={() => change(followed ? 'focus_remove' : 'focus_add', directory)}>
+        {followed ? '取消关注' : directory ? '关注目录' : '关注空间'}
+      </button>
+      : paths.map(path => <div className="sp-focus" key={path}>
+        <span title={path || '整个空间'}>{path || '整个空间'}</span>
+        <button type="button" className="text-btn" disabled={busy || paused} onClick={() => change('focus_scan', path)}>快扫</button>
+        <button type="button" className="text-btn" disabled={busy} onClick={() => change('focus_remove', path)}>取消关注</button>
+      </div>)}
+    {confirm && confirm.space === space && createPortal(<VerifyDialog
+      title={confirm.kind === 'focus_scan' ? '扫描关注目录' : confirm.kind === 'focus_add' ? '添加关注' : '取消关注'}
+      disabled={busy} close={() => setConfirm(undefined)} run={() => run(confirm)}>
+      <p>{ws.snapshot?.spaces.find(s => s.id === space)?.label || space} · {confirm.path || '整个空间'}</p>
+      <small>关注列表仅保存在当前服务节点。</small>
+    </VerifyDialog>, document.body)}
+  </>;
+}
+
+export function SpacePriority({ ws, space }: { ws: Workspace; space: Space }) {
+  const active = !!space.priorityUntil;
+  const [command, setCommand] = useState<'priority_begin' | 'priority_cancel'>();
+  const kind = active ? 'priority_cancel' : 'priority_begin';
+  const title = active ? '结束优先' : '本次优先接收';
+  const available = ws.currentObservation && (active || space.priorityCandidate) && !ws.pending;
+  return <div>
+    <div><strong>跨空间接收</strong>
+      <small>{active && (space.priorityUntil ?? 0) <= 0 ? '等待还原并发设置，可手动重试' : active ? '正在临时使用两个并发名额，完成后还原' : '允许此空间和正在传输的空间同时接收'}</small></div>
+    <button type="button" className="btn" disabled={!available} onClick={() => setCommand(kind)}>{title}</button>
+    {command && createPortal(<VerifyDialog title={command === 'priority_begin' ? '本次优先接收' : '结束优先'}
+      disabled={!available || command !== kind} verify={ws.web} close={() => setCommand(undefined)}
+      run={async () => {
+        await apply(ws.web, { kind: command, space: space.id });
+        await ws.refresh();
+      }}>
+      <p>{space.label || space.id}</p>
+      {command !== kind || !available ? <p>接收状态已变化，请关闭后重新核对。</p>
+        : active ? <p>将本节点的空间并发数还原到 1，保留手动暂停和限速。</p>
+        : <p>暂时将本节点的空间并发数从 1 提至 2，可能增加磁盘和网络负载。任一空间接收完成、竞争情况变化或满 30 秒后，服务会在下次检查时还原设置。</p>}
+    </VerifyDialog>, document.body)}
+  </div>;
 }

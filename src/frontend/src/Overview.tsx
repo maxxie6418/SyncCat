@@ -11,6 +11,7 @@ import { pendingPeers, queueStatus } from './spaceProgress';
 import { SpacePath } from './SpacePath';
 import { Topology } from './Topology';
 import { usePairing } from './usePairing';
+import { usePeerActions } from './PeerSessions';
 import { useScanAll, type Workspace } from './useWorkspace';
 import { RecentTransfers } from './RecentTransfers';
 import { useFileQueue } from './web/ActivityPage';
@@ -108,7 +109,9 @@ function PendingNotices({ snapshot, pairing, open, showPairing, conflicts, showC
   const devices = new Map(snapshot?.devices?.map(device => [device.id, device.name]));
   const requests = ready ? pairing.requests ?? [] : [];
   const items = conflicts?.items ?? [];
-  const count = invites.length + requests.length + items.length;
+  const openPeer = usePeerActions();
+  const peerRequests = ready && openPeer ? snapshot.peerRequests ?? 0 : 0;
+  const count = invites.length + requests.length + items.length + peerRequests;
 
   useEffect(() => {
     if (!visible) return;
@@ -133,6 +136,11 @@ function PendingNotices({ snapshot, pairing, open, showPairing, conflicts, showC
       <div className="overview-notice-heading"><strong>待处理通知</strong>
         <button className="text-btn" type="button" onClick={() => { setVisible(false); trigger.current?.focus(); }}>关闭</button></div>
       {count ? <ul className="overview-notice-list">
+        {peerRequests > 0 && openPeer && <li>
+          <span className="notice-icon tone-warning"><Icon name="mail" /></span>
+          <div><strong>设备请求 · {peerRequests}</strong><small>定向邀请与主动测速</small></div>
+          <button className="btn" type="button" onClick={() => { setVisible(false); openPeer({ kind: 'list' }); }}>查看请求</button>
+        </li>}
         {invites.map(invite => <li key={JSON.stringify([invite.folderId, invite.deviceId])}>
           <span className="notice-icon tone-warning"><Icon name="mail" /></span>
           <div><strong>「{invite.label || invite.folderId}」的空间分享</strong><small>{devices.get(invite.deviceId) || invite.deviceId.split('-')[0]} 发来邀请

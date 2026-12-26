@@ -19,19 +19,23 @@ import (
 
 // Manager owns one application node. The agent request loop serializes its calls.
 type Manager struct {
-	root         string
-	server       *tsnet.Server
-	client       *local.Client
-	enabled      bool
-	problem      string
-	bindings     map[string]binding
-	bindingError error
-	autoBlocked  map[string]bool
-	blockError   error
-	presence     presenceProbes
-	inbound      *relayListener
-	outbound     map[string]*relayListener
-	bridgePolicy *bridgePolicy
+	root             string
+	server           *tsnet.Server
+	client           *local.Client
+	enabled          bool
+	problem          string
+	bindings         map[string]binding
+	revocations      map[string]uint64
+	onSessionRevoked func(string)
+	strategy         map[string]*routeMemory
+	onRoute          func(time.Time, string, string, bool, bool)
+	bindingError     error
+	autoBlocked      map[string]bool
+	blockError       error
+	presence         presenceProbes
+	inbound          *relayListener
+	outbound         map[string]*relayListener
+	bridgePolicy     *bridgePolicy
 }
 
 type Status struct {
@@ -235,6 +239,9 @@ func validAuthorizationURL(value string) (string, bool) {
 }
 
 func (m *Manager) Close() {
+	if m.onSessionRevoked != nil {
+		m.onSessionRevoked("")
+	}
 	m.presence.clear()
 	m.closeInbound()
 	for device := range m.outbound {

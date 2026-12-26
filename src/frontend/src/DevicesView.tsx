@@ -5,6 +5,7 @@ import type { FormEvent, ReactNode } from 'react';
 import { Modal } from './Modal';
 import { DeviceExitView } from './DeviceExitView';
 import { DeviceNetworkDialog } from './DeviceNetworkDialog';
+import { usePeerActions } from './PeerSessions';
 import { resourceRates } from './EngineActivity';
 import type { useTrafficHistory } from './EngineActivity';
 import { deviceEvidence, deviceSyncStatus, displayTime, engineStatus, engineUptime, formatBytes, tailnetPresenceStatus } from './model';
@@ -15,7 +16,6 @@ import { TailnetCard } from './TailnetCard';
 import { Badge, Blank, Card, Icon, Tip } from './ui';
 import type { Workspace } from './useWorkspace';
 import { usePairing } from './usePairing';
-import './devices.css';
 
 function TailnetPresenceBadge({ device }: { device: Device }) {
   const status = tailnetPresenceStatus(device);
@@ -432,10 +432,14 @@ export function DevicesView({ ws, showPairing, exitDevice, initialDevice, sample
     }
   }, [networkDevice, configuring]);
 
+  const openPeer = usePeerActions();
   return <div className="devices-view">
     <header className="page-header">
       <div className="page-title-wrap"><h1 ref={heading} tabIndex={-1}>设备管理</h1><Tip text="查看本机资料，配对设备并管理对端连接。" /></div>
       <div className="page-actions">
+        {openPeer && <button className="btn" type="button" disabled={busy} aria-haspopup="dialog" onClick={() => openPeer({ kind: 'list' })}>
+          设备请求{snapshot?.peerRequests ? ' · ' + snapshot.peerRequests : ''}
+        </button>}
         <button className="icon-btn" aria-label="刷新设备" title={ws.web ? '刷新设备' : '刷新设备并探查 Tailnet'} disabled={!ws.connected || busy}
           onClick={() => void ws.refresh(ws.desktopConnected)}><Icon name="refresh" /></button>
         {pairingOpen ? <span className="device-pairing-time" role="timer" aria-label="配对剩余时间">配对剩余 <span className="mono">{pairingTime}</span></span> : null}

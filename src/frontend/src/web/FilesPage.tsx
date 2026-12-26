@@ -1,7 +1,7 @@
 import { FileIcon } from '../FileIcon';
 import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { PrivateNote, leaveNote } from '../PrivateNote';
-import { IndexButton } from '../NativeTools';
+import { FocusControl, IndexButton } from '../NativeTools';
 import { CheckFile } from '../SyncHistory';
 import { Badge, Blank, Card, Icon } from '../ui';
 import type { Workspace } from '../useWorkspace';
@@ -372,6 +372,7 @@ export function Directory({ space, writable, local = false, localRoot, initialPa
       {local ? <FileSystemAction key={directory} label="打开当前目录" run={() => desktop.openLocation(space, directory, true)} /> : writable ? <label className="btn file-upload-button">
         上传文件<input aria-label="上传文件" type="file" onChange={event => { setUpload(event.target.files?.[0]); event.target.value = ''; }} />
       </label> : null}
+      {(local || writable) && !noteOpen && <FocusControl key={space} ws={ws} space={space} directory={directory} />}
       {directory && (local || writable) && <button type="button" className="btn" disabled={!!ws.pending || ws.snapshot?.spaces.find(s => s.id === space)?.paused}
         onClick={() => void ws.scan(space, directory)}>扫描此目录</button>}
       <button type="button" className="btn" aria-label="刷新目录" title="刷新目录" onClick={() => { listing.refresh(); located.refresh(); setRevision(n => n + 1); }}><Icon name="refresh" /></button>

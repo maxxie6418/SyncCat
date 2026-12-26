@@ -7,6 +7,8 @@
 !agent/cmd/synccat-server/
 !agent/cmd/synccat-server/*.go
 !agent/internal/
+!agent/internal/network/
+!agent/internal/network/*.go
 !agent/internal/observe/
 !agent/internal/observe/*.go
 !agent/internal/connectivity/
@@ -30,6 +32,7 @@
 !frontend/src/
 !frontend/src/**
 !scripts/
+!scripts/rclone.lock.json
 !scripts/syncthing.lock.json
 !scripts/desktop-update-public-key.txt
 frontend/node_modules

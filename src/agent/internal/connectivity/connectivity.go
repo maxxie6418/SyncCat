@@ -66,6 +66,7 @@ func MaintainRoutes(ctx context.Context, engine *syncthing.Manager, network *tai
 			poll, cancel := context.WithTimeout(ctx, 2*time.Second)
 			select {
 			case gate <- struct{}{}:
+				_ = engine.MaintainPriority(poll)
 				network.MaintainRoutes(poll, engine)
 				<-gate
 			case <-poll.Done():
@@ -197,7 +198,7 @@ func Execute(ctx context.Context, manager *syncthing.Manager, network *tailnet.M
 					return nil, errors.New("绑定已变化，请刷新后再试。")
 				}
 				err = network.SetRoute(ctx, manager, device, "tailnet")
-			} else if info.Route == "native" && network.CanEditNativeAddress(device) {
+			} else if info.Route == "native" && network.CanRetryNative(device) {
 				err = retryDisconnected(ctx, manager, device)
 			} else {
 				return nil, errors.New("通道切换尚未完成。")
@@ -207,14 +208,20 @@ func Execute(ctx context.Context, manager *syncthing.Manager, network *tailnet.M
 		case "tailnet_bind":
 			err = network.Bind(ctx, req.DeviceID, req.Node)
 		case "tailnet_unbind":
-			if err = network.SetRoute(ctx, manager, req.DeviceID, "native"); err == nil {
+			if err = network.ConfigureRoute(ctx, manager, req.DeviceID, "native"); err == nil {
 				err = network.Unbind(req.DeviceID)
 			}
 		case "device_route":
+			if req.Route != "native" && req.Route != "tailnet" {
+				if err = network.ConfigureRoute(ctx, manager, device, req.Route); err != nil {
+					return nil, err
+				}
+				return network.DeviceNetwork(ctx, device)
+			}
 			if observation != nil {
 				observation.Route(time.Now(), req.DeviceID, req.Route, false, false)
 			}
-			err = network.SetRoute(ctx, manager, req.DeviceID, req.Route)
+			err = network.ConfigureRoute(ctx, manager, req.DeviceID, req.Route)
 			if observation != nil {
 				observation.Route(time.Now(), req.DeviceID, req.Route, true, err != nil)
 			}

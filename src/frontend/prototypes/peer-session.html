@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<title>SyncCat · 双端授权预览</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f3f5f8;color:#0f172a;font:14px/1.6 Inter,"PingFang SC","Microsoft YaHei",sans-serif}
+main{max-width:1080px;margin:auto;padding:26px 22px}
+header,nav,.actions,.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header,.row{justify-content:space-between}
+h1,h2,h3,p{margin:0}h1{font-size:21px}h2{font-size:17px}h3{font-size:15px}
+.brand{display:inline-block;margin-right:12px;color:#2563eb}
+small,label,p,dt{color:#475569}small{font-size:12px}
+aside{margin:15px 0;background:#fffbeb;border:1px solid #fde68a;color:#92400e;padding:9px 13px;border-radius:9px}
+nav{gap:4px;border-bottom:1px solid #cbd5e1;margin-bottom:16px}
+button,select{font:inherit;color:inherit;background:white;border:1px solid #cbd5e1;border-radius:7px;padding:6px 13px;cursor:pointer;max-width:100%}
+button:enabled:hover{border-color:#2563eb;color:#1d4ed8;background:#eff6ff}
+button:disabled,select:disabled{opacity:.55;cursor:default}
+button.primary{background:#2563eb;border-color:#2563eb;color:white}button.stop{color:#b91c1c}
+nav button{background:none;border:0;border-bottom:2px solid transparent;border-radius:0;font-weight:600;padding:9px 16px;color:#475569}
+nav button[aria-pressed=true]{color:#2563eb;border-color:#2563eb}
+:focus-visible{outline:3px solid #93c5fd;outline-offset:2px}
+.tag{display:inline-block;border-radius:6px;background:#eff6ff;color:#1d4ed8;padding:3px 9px;font-size:12px;font-weight:600}
+#status{padding:11px 14px;background:#eff6ff;color:#1e40af;border-radius:9px;margin:12px 0}
+.cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+article{background:white;border:1px solid #e2e8f0;border-radius:12px;box-shadow:0 1px 2px #0f172a0a;display:flex;flex-direction:column;gap:13px;padding:18px;overflow-wrap:anywhere}
+article header{padding-bottom:12px;border-bottom:1px solid #e2e8f0}
+label:not(.check){display:grid;gap:4px;font-size:13px}
+select{width:100%;color:#0f172a;font-size:14px;text-overflow:ellipsis}
+.check{display:flex;gap:8px;align-items:flex-start;cursor:pointer}
+input{accent-color:#2563eb;margin:4px 0 0;width:16px;height:16px;flex:none}
+.actions{margin-top:auto;padding-top:8px}
+dl,.box{margin:0;border-radius:8px;background:#f8fafc;padding:12px}
+dl{display:grid;grid-template-columns:auto 1fr;gap:5px 18px}
+dd{margin:0;font-weight:500}.limits{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.empty{margin:auto;text-align:center;padding:30px 8px;max-width:330px}
+.empty h3{margin-bottom:7px}
+progress{width:100%;accent-color:#2563eb}
+footer{margin-top:14px;color:#64748b;font-size:12px}
+@media(max-width:700px){main{padding:14px}.cards{grid-template-columns:1fr}article{padding:14px}h1{font-size:18px}button,select{min-height:42px}}
+</style>
+</head>
+<body>
+<main>
+<header><h1><span class="brand">SyncCat</span>双端授权预览</h1><button id="reset">重置演示</button></header>
+<aside><strong>离线演示</strong>　设备、身份、目录和速度均为示例。不会访问账号、读写文件、连接网络或打开端口。</aside>
+<nav aria-label="演示场景"><button id="invite" aria-pressed="true">定向邀请</button><button id="speed" aria-pressed="false">主动测速</button></nav>
+<div class="row"><small id="scope"></small><div id="actions" class="row"></div></div>
+<div role="status" id="status"></div>
+<div class="cards">
+<article><header><h2>工作台 A</h2><span class="tag">发起端 · A-27K</span></header><div id="left" style="display:contents"></div></article>
+<article><header><h2>旅行本 B</h2><span class="tag">接收端 · B-84F</span></header><div id="right" style="display:contents"></div></article>
+</div>
+<footer id="note"></footer>
+</main>
+<script>
+'use strict';
+const el = id => document.getElementById(id);
+const select = (id, title, options) => '<label>'+title+'<select id="'+id+'">'+options.map(text => '<option>'+text+'</option>').join('')+'</select></label>';
+const check = (id, title) => '<label class="check"><input type="checkbox" id="'+id+'">'+title+'</label>';
+const button = (id, text, style='') => '<button id="'+id+'" class="'+style+'">'+text+'</button>';
+const actions = (...items) => '<div class="actions">'+items.join('')+'</div>';
+const box = text => '<p class="box">'+text+'</p>';
+const facts = pairs => '<dl>'+pairs.map(([key,value])=>'<dt>'+key+'</dt><dd>'+value+'</dd>').join('')+'</dl>';
+const empty = (title, info) => '<div class="empty"><h3>'+title+'</h3><p>'+info+'</p></div>';
+const val = id => el(id).value;
+const checked = id => el(id)?.checked;
+const allow = (id, valid) => { el(id).disabled = !valid; };
+const status = text => { el('status').textContent = text; };
+const bind = (id, handler) => { el(id).onclick = handler; };
+let speed = false, timer, expires, update;
+function render(message, left, right, tools='') {
+  clearInterval(timer);
+  status(message);
+  el('left').innerHTML = left;
+  el('right').innerHTML = right;
+  el('actions').innerHTML = tools;
+  update = () => {};
+}
+function finish(reason, hint) {
+  render(reason, empty('本次会话已结束', hint), empty('授权已失效', '不会自动重试。重新发起时需再次核对并授权。'), button('again','重新演示'));
+  bind('again', start);
+}
+function start() {
+  el('invite').setAttribute('aria-pressed',String(!speed));
+  el('speed').setAttribute('aria-pressed',String(speed));
+  el('scope').textContent = speed ? '已配对设备 · 每端同时最多一个任务' : '同账号新设备 · 仅指定设备可领取一次';
+  el('note').textContent = speed ? '主动测速只使用两端 SyncCat 服务之间的内存数据。QUIC 和引擎中继仅展示已有同步流量。'
+    : '仅凭设备名无法确认身份。已配对设备请使用空间分享，旧版设备可改用邀请链接。确认领取前会重新核对身份、有效期与共享范围。';
+  if (speed) return probe();
+  render('第 1 步 · 选择空间和接收设备，核对设备标识。',
+    select('space','同步空间',['工作笔记','设计资料'])+
+    select('mode','接收端同步模式',['只接收','双向同步'])+
+    select('peer','接收设备',['旅行本 B · B-84F · 同账号已核验','旅行本 B · B-00X · 仅名称相同','旧电脑 · 已配对','旧版设备 · 不支持定向邀请'])+
+    '<small id="peerHint"></small>'+check('sender','已核对接收设备标识 B-84F，允许发送本次预览')+
+    actions(button('send','请求核对身份','primary')),
+    empty('等待身份核对','双方确认设备身份后才能查看邀请内容。'));
+  update = () => {
+    const i = el('peer').selectedIndex;
+    el('peerHint').textContent = ['已核验当前组网账号归属。','无法证明账号归属。','请改用已有空间分享。','请改用邀请链接。'][i];
+    allow('send',i===0 && checked('sender'));
+  };
+  update();
+  bind('send', () => {
+    const space = val('space'), mode = val('mode');
+    expires = Date.now()+15*60000;
+    const details = facts([['发送设备','工作台 A · A-27K'],['接收设备','旅行本 B · B-84F'],['同步空间',space],['接收模式',mode],['有效至',new Date(expires).toLocaleString('zh-CN',{hour12:false})]]);
+    function pending(preview) {
+      render(preview ? '第 3 步 · 确认配对和共享，选择空目录。' : '第 2 步 · 在旅行本 B 核对发送设备，确认后查看预览。',
+        details+box('仅向旅行本 B 开放一次领取。撤销后，旧邀请立即失效。')+actions(button('revoke','撤销邀请','stop')),
+        (preview ? details+check('pair','同意与工作台 A 配对')+check('share','同意按上述模式加入此空间')+
+          select('folder','接收目录（模拟选择）',['请选择空目录','D:/已有资料 · 非空','D:/接收/'+space+' · 空目录'])+'<small id="folderHint"></small>'
+          : box('工作台 A · A-27K 请求发送邀请。已核验当前组网账号归属。')+check('receiver','已核对发送设备标识 A-27K'))+
+        actions(button('reject','拒绝'),button('accept',preview?'确认领取':'查看邀请预览','primary')),
+        button('expire','模拟过期')+button('invalidate','模拟撤权'));
+      const expired = () => finish('邀请已过期','未建立配对或共享。');
+      bind('expire', expired);
+      bind('invalidate', () => finish('组网授权已变化','身份核验未通过，原邀请已失效。'));
+      bind('revoke', () => finish('工作台 A 已撤销邀请','未建立配对或共享。'));
+      bind('reject', () => finish('旅行本 B 已拒绝邀请','未建立配对或共享。'));
+      timer = setInterval(()=>{ if (Date.now()>=expires) expired(); },1000);
+      update = () => {
+        if (preview) el('folderHint').textContent = el('folder').selectedIndex===1 ? '该目录非空，请重新选择。' : '只允许选择空目录，不会覆盖已有文件。';
+        allow('accept',preview ? checked('pair') && checked('share') && el('folder').selectedIndex===2 : checked('receiver'));
+      };
+      update();
+      bind('accept', () => {
+        if (Date.now()>=expires) return expired();
+        if (!preview) return pending(true);
+        render('模拟领取成功 · 本次邀请已使用，不能重复领取。',details+box('已向指定设备共享。'),
+          details+box('模拟接收位置 · '+val('folder'))+box('已确认配对与共享。演示不会创建文件。'),button('again','重新演示'));
+        bind('again',start);
+      });
+    }
+    pending(false);
+  });
+}
+const directions = ['双向','工作台 A → 旅行本 B','旅行本 B → 工作台 A'];
+const routes = ['物理局域网 · 已核验','Tailnet · 已核验'];
+const limits = id => '<div class="limits">'+select(id+'size','每向上限',['64 MiB','32 MiB','16 MiB'])+select(id+'time','每向时限',['10 秒','5 秒'])+'</div>';
+function probe() {
+  render('第 1 步 · 选择路径和允许的方向，双方同意后才开始。',
+    select('state','设备状态（模拟）',['已配对且在线','未配对','设备已暂停','旧版设备','路径未核验'])+
+    select('path','请求路径',[...routes,'QUIC · 仅观测','引擎中继 · 仅观测'])+
+    select('direction','允许方向',directions)+limits('a')+'<small id="notice"></small>'+
+    check('allowA','同意本次内存测速，可能占用网络带宽')+actions(button('ask','请求测速','primary')),
+    empty('等待授权请求','不会主动探测其他设备。双方可分别限制方向、路径、字节与时间。'));
+  update = () => {
+    const valid = el('state').selectedIndex===0 && el('path').selectedIndex<2;
+    el('notice').textContent = !valid ? '当前条件不支持主动测速，请查看已有同步观测。' : el('path').selectedIndex===0 ?
+      '双方同意后临时使用已核实的本地私网地址，结束即关闭。' : '仅使用 SyncCat 内嵌的 Tailnet 路径。';
+    allow('ask',valid && checked('allowA'));
+  };
+  update();
+  bind('ask', () => {
+    const path = val('path'), direction = val('direction'), size = val('asize'), time = val('atime');
+    const info = facts([['设备','工作台 A ↔ 旅行本 B'],['路径',path],['方向',direction],['每向限制',size+' / '+time+'，先到即止']]);
+    render('第 2 步 · 等待旅行本 B 授权。双方许可范围须有交集。',
+      info+actions(button('cancel','取消请求')),
+      info+select('routeB','允许路径',path===routes[0]?routes:[...routes].reverse())+
+      select('directionB','同意方向',directions)+limits('b')+'<small id="agreed"></small>'+
+      check('allowB','仅授权本次测速，任务期间可随时取消')+
+      actions(button('deny','拒绝测速'),button('begin','同意并模拟测速','primary')));
+    const cancel = who => finish(who+' 已取消测速','已停止演示，不生成测速结果。');
+    bind('cancel',()=>cancel('工作台 A'));
+    bind('deny',()=>finish('旅行本 B 已拒绝测速','未开始测速。'));
+    const agreed = () => ({
+      dirs: directions.slice(1).filter(d=>(direction===directions[0]||direction===d) && (val('directionB')===directions[0]||val('directionB')===d)),
+      amount: Math.min(parseInt(size),parseInt(val('bsize'))), seconds: Math.min(parseInt(time),parseInt(val('btime'))),
+    });
+    update = () => {
+      const {dirs,amount,seconds} = agreed(), valid = path===val('routeB') && dirs.length;
+      el('agreed').textContent = valid ? '本次范围 · '+dirs.join('、')+'，每向 '+amount+' MiB 或 '+seconds+' 秒，先到即止。' : '路径或方向没有交集，无法开始。';
+      allow('begin',valid && checked('allowB'));
+    };
+    update();
+    bind('begin', () => {
+      const {dirs,amount,seconds} = agreed();
+      const running = id => box('模拟进度 · '+path)+'<progress aria-label="演示进度" max="100" value="0"></progress>'+actions(button(id,'取消测速','stop'));
+      render('模拟进行中 · 仅演示流程。双方均可取消，未发送任何测试数据。',running('cancelA'),running('cancelB'));
+      bind('cancelA',()=>cancel('工作台 A'));
+      bind('cancelB',()=>cancel('旅行本 B'));
+      let progress=0;
+      timer=setInterval(()=>{
+        progress+=5;
+        document.querySelectorAll('progress').forEach(bar=>bar.value=progress);
+        if (progress<100) return;
+        const result = dirs.map(dir=>{
+          const rate = dir===directions[1]?8:4;
+          const n = Math.min(amount,rate*seconds);
+          return facts([['方向',dir],['示例路径',path],['收端核实字节（示例）',(n*1048576).toLocaleString('zh-CN')+' B'],['用时',n/rate+' 秒'],['示例有效吞吐',rate+' MiB/s']]);
+        }).join('');
+        render('演示结束 · 以下均为预设示例，不能用于判断实际网络速度。',result,box('双方授权已结束，临时监听已关闭。演示未打开任何端口。')+
+          box('已同意每向 '+amount+' MiB 或 '+seconds+' 秒，先到即止。仅统计收端确认的数据量。'),button('again','重新演示'));
+        bind('again',start);
+      },150);
+    });
+  });
+}
+document.addEventListener('change',event=>{
+  if (event.target.tagName==='SELECT') document.querySelectorAll('input:checked').forEach(input=>{ if (!['pair','share'].includes(input.id)) input.checked=false; });
+  update();
+});
+bind('invite',()=>{speed=false;start();});
+bind('speed',()=>{speed=true;start();});
+bind('reset',start);
+start();
+</script>
+</body>
+</html>

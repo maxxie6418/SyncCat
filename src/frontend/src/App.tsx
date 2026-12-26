@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useReducer, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import type { ReactNode } from 'react';
 import { WindowChrome } from './WindowChrome';
@@ -6,15 +6,15 @@ import type { Page } from './layout';
 import { isCurrentExitObservation, type ExitCheck } from './model';
 import { useTrafficHistory } from './EngineActivity';
 import { Overview } from './Overview';
-import { DevicesView } from './DevicesView';
+import './devices.css';
 import { DeveloperTools } from './DeveloperTools';
 import { GlobalSearch } from './GlobalSearch';
 import { FirstRunGuide } from './FirstRunGuide';
 import { Sidebar } from './Sidebar';
-import { SpacesView } from './SpacesView';
+import './spaces.css';
 import { NetworkView } from './NetworkView';
 import { leaveNote } from './PrivateNote';
-import { BrowserView } from './BrowserView';
+import './browser.css';
 import { FileDrafts } from './FileDrafts';
 import { SettingsView } from './SettingsView';
 import type { Theme } from './SettingsView';
@@ -22,15 +22,40 @@ import { useConflicts } from './useConflicts';
 import { useWorkspace } from './useWorkspace';
 import { desktop } from './runtime';
 import { JoinLinkInvite } from './LinkInvites';
+import { PeerActions, PeerSessions, type PeerView } from './PeerSessions';
 import { ActivityPage } from './web/ActivityPage';
-import { RecoveryPage } from './web/RecoveryPage';
 import { BackupPage, ExtensionsPage } from './web/BackupPage';
 
+// Load the shared styles up front so a page visit cannot change the cascade
+// on another page. Only the selected page requests its local JS bundle.
+function usePageComponents(web: boolean) {
+  const [attempt, retry] = useReducer(n => n + 1, 0);
+  return useMemo(() => {
+    // React.lazy caches a rejection. Recreate loaders on explicit retry,
+    // retaining the workspace and open drafts even if a file is unavailable.
+    const failed = () => ({ default: () => <section className="card" role="alert">
+      <h2>无法加载此页面</h2>
+      <p>{web ? '请检查与服务节点的连接。若节点刚更新，请先保存其他页面的草稿，再刷新网页。'
+        : '请检查本机安装文件是否完整。若仍无法打开，请先保存其他页面的草稿，再重启 SyncCat。'}</p>
+      <button type="button" className="btn" onClick={retry}>重试加载</button>
+    </section> });
+    return {
+      DevicesView: lazy(() => import('./DevicesView').then(m => ({ default: m.DevicesView })).catch(failed)),
+      SpacesView: lazy(() => import('./SpacesView').then(m => ({ default: m.SpacesView })).catch(failed)),
+      BrowserView: lazy(() => import('./BrowserView').then(m => ({ default: m.BrowserView })).catch(failed)),
+      RecoveryPage: lazy(() => import('./web/RecoveryPage').then(m => ({ default: m.RecoveryPage })).catch(failed)),
+      CloudView: import.meta.env.MODE === 'web' ? null : lazy(() => import('./cloud/CloudView').catch(failed)),
+    };
+  }, [web, attempt]);
+}
+
 export function App({ web = false, toolbar, sessionAction, initialInvite }: { web?: boolean; toolbar?: ReactNode; sessionAction?: ReactNode; initialInvite?: string }) {
+  const { DevicesView, SpacesView, BrowserView, RecoveryPage, CloudView } = usePageComponents(web);
   const [page, switchPage] = useState<Page>(initialInvite ? 'spaces' : 'overview');
   function setPage(next: Page) { leaveNote(() => switchPage(next)); }
   const [invite, setInvite] = useState<string | null>(initialInvite ?? null);
   const [inviteRevision, setInviteRevision] = useState(0);
+  const [peerView, setPeerView] = useState<PeerView>();
   const [selected, setSelected] = useState<string | null>(null);
   const [searching, setSearching] = useState(false);
   const [guideOpen, setGuideOpen] = useState<boolean | undefined>(() => {
@@ -171,8 +196,7 @@ export function App({ web = false, toolbar, sessionAction, initialInvite }: { we
     setPage('recovery');
   }
   function showConflict(notice: { space: string; path: string }) {
-    if (web) showRecovery(notice.space, 'conflicts', notice.path);
-    else { setSelected(notice.space); setDestination({ file: notice.path }); setPage('browser'); }
+    showRecovery(notice.space, 'conflicts', notice.path);
   }
   function dismissGuide() {
     setGuideOpen(false);
@@ -196,6 +220,7 @@ export function App({ web = false, toolbar, sessionAction, initialInvite }: { we
       openActivity={(activitySpace, activityAction, activityPath) => { setDestination({ activitySpace, activityAction, activityPath }); setPage('activity'); }} />,
     network: <NetworkView ws={data} samples={samples} initialTopology={destination.topology} exitRecords={exitRecords} openExit={id => showDevices({ exitDevice: id })} />,
     browser: <BrowserView ws={data} selectedId={selected} onSelect={setSelected} initialPath={destination.file} showRecovery={showRecovery} />,
+    cloud: web || !CloudView ? null : <CloudView />,
     devices: <DevicesView key={deviceNavigation} ws={data} samples={samples} showPairing={destination.pairing} openSpace={showSpaces}
       exitDevice={destination.exitDevice} initialDevice={destination.deviceDetails}
       exitRecords={exitRecords} saveExitRecord={(id, record) => setExitRecords(current => ({ ...current, [id]: record }))} />,
@@ -220,10 +245,13 @@ export function App({ web = false, toolbar, sessionAction, initialInvite }: { we
       <Sidebar conflicts={conflictNotices.value} ws={data} page={page} navigate={navigate} />
       <FileDrafts web={web} snapshot={snapshot} reportError={data.reportError}>
         <main key={page} className={page === 'spaces' || page === 'browser' ? 'main-content is-flush' : 'main-content'}>
-          {views[page]}
+          <PeerActions.Provider value={snapshot?.peerSessions ? setPeerView : null}>
+            <Suspense fallback={<p role="status" className="muted">正在加载页面…</p>}>{views[page]}</Suspense>
+          </PeerActions.Provider>
         </main>
       </FileDrafts>
     </div>
+    {peerView && <PeerSessions ws={data} initial={peerView} close={() => setPeerView(undefined)} />}
     {invite !== null ? <JoinLinkInvite key={inviteRevision} initial={invite} ws={data} onClose={() => setInvite(null)}
       onJoined={id => {
         setInvite(null);

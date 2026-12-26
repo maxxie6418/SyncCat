@@ -126,6 +126,79 @@ async fn replica_key(id: String, device_id: String, op: String, window: WebviewW
 }
 
 #[tauri::command]
+async fn cloud(mut request: Value, window: WebviewWindow, backend: State<'_, Backend>) -> CommandResult {
+    if window.label() != "main" {
+        return Err("只能从桌面主窗口管理网盘。".into());
+    }
+    // Keep picker paths and polling tokens out of front-end control.
+    let fields = request.as_object_mut().ok_or("无效的网盘请求")?;
+    fields.retain(|key, _| matches!(key.as_str(),
+        "action" | "id" | "name" | "kind" | "url" | "user" | "password" |
+        "clientId" | "clientSecret" | "path" | "folder" | "size" | "modified" |
+        "objectId" | "task" | "overwrite" | "accountRevision"));
+    match request["action"].as_str() {
+        Some(action @ ("upload" | "download")) => {
+            let dialog = rfd::AsyncFileDialog::new().set_parent(&window);
+            let file = if action == "download" {
+                dialog.set_title("选择下载目录（同步空间内的更改会继续同步）").pick_folder().await
+            } else if request["folder"] == true {
+                dialog.set_title("选择要上传的文件夹").pick_folder().await
+            } else {
+                dialog.set_title("选择要上传的文件").pick_file().await
+            };
+            let Some(file) = file else { return Ok(Value::Bool(false)) };
+            if !window.is_visible().unwrap_or(false) { return Ok(Value::Bool(false)); }
+            request["local"] = json!(file.path());
+        }
+        Some("poll") | None => return Err("无效的网盘操作".into()),
+        _ => {}
+    }
+    loop {
+        let reply = backend.request(json!({"action":"cloud", "cloud":request})).await?;
+        let Some(task) = reply["pending"].as_str() else { return Ok(reply) };
+        tokio::time::sleep(std::time::Duration::from_millis(160)).await;
+        request = json!({"action":"poll", "task":task});
+    }
+}
+
+#[tauri::command]
+async fn local_recovery(mut request: Value, window: WebviewWindow, backend: State<'_, Backend>) -> CommandResult {
+    if window.label() != "main" {
+        return Err("只能从桌面主窗口访问本机归档。".into());
+    }
+    let fields = request.as_object_mut().ok_or("无效的恢复请求")?;
+    fields.retain(|key, _| matches!(key.as_str(),
+        "action" | "space" | "path" | "id" | "revision" | "target" | "keep" | "review" | "items"));
+    let zip = request["action"] == "export_conflicts";
+    if !zip && request["action"] != "export" {
+        if request["action"] == "poll" { return Err("无效的恢复操作".into()); }
+        loop {
+            let reply = backend.request(json!({"action":"local_recovery", "recovery":request})).await?;
+            let Some(tag) = reply["pending"].as_str() else { return Ok(reply) };
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+            request = json!({"action":"poll", "tag":tag});
+        }
+    }
+    let mut dialog = rfd::AsyncFileDialog::new().set_parent(&window).set_title("导出所选版本到新文件");
+    if zip {
+        dialog = dialog.set_file_name("SyncCat-conflicts.zip");
+    } else if let Some(name) = request["path"].as_str().and_then(|p| p.rsplit('/').next()) {
+        if !name.is_empty() && !name.contains([':', '\\']) && name != ".." && name != "." {
+            dialog = dialog.set_file_name(name);
+        }
+    }
+    let Some(file) = dialog.save_file().await else { return Ok(Value::Bool(false)) };
+    if !window.is_visible().unwrap_or(false) { return Ok(Value::Bool(false)); }
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let tag = format!("recovery-{}", NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+    request["destination"] = json!(file.path());
+    request["tag"] = json!(tag);
+    backend.request(json!({"action":"local_recovery", "recovery":request})).await?;
+    wait_for_export(&window, &backend, &tag).await?;
+    Ok(Value::Bool(true))
+}
+
+#[tauri::command]
 async fn private_note(note: Value, window: WebviewWindow, backend: State<'_, Backend>) -> CommandResult {
     if window.label() != "main" {
         return Err("只允许桌面主窗口使用笔记。".into());
@@ -369,6 +442,32 @@ enum LinkInviteRequest {
         password: String,
     },
     Join { link: String, password: String },
+    PeerStatus,
+    PeerInvite { node: String, folder_id: String, mode: String },
+    PeerProbe { device_id: String, path: String, direction: String, #[serde(rename = "maxMiB")] max_mib: u8, seconds: u8, consent: bool },
+    PeerAllow { session_id: String, direction: String, #[serde(rename = "maxMiB")] max_mib: u8, seconds: u8, consent: bool },
+    PeerJoin { session_id: String, pair: bool, share: bool },
+    PeerCancel { session_id: String },
+    PeerDismiss { session_id: String },
+}
+
+#[test]
+fn session_commands_keep_consent_and_only_the_native_picker_can_supply_a_directory() {
+    for input in [
+        json!({"action":"peer_status"}),
+        json!({"action":"peer_invite","node":"target","folderId":"work","mode":"receiveonly"}),
+        json!({"action":"peer_probe","deviceId":"peer","path":"tailnet","direction":"both","maxMiB":64,"seconds":10,"consent":true}),
+        json!({"action":"peer_allow","sessionId":"sid","direction":"upload","maxMiB":8,"seconds":2,"consent":true}),
+        json!({"action":"peer_join","sessionId":"sid","pair":true,"share":true}),
+        json!({"action":"peer_cancel","sessionId":"sid"}),
+        json!({"action":"peer_dismiss","sessionId":"sid"}),
+    ] {
+        let mut posted = input.clone();
+        posted["directory"] = json!("/untrusted");
+        let request: LinkInviteRequest = serde_json::from_value(posted).unwrap();
+        assert_eq!(json!(request), input);
+    }
+    assert!(serde_json::from_value::<LinkInviteRequest>(json!({"action":"peer_join","sessionId":"sid","pair":true})).is_err());
 }
 
 #[test]
@@ -389,7 +488,7 @@ async fn link_invite(
     backend: State<'_, Backend>,
 ) -> CommandResult {
     let mut payload = json!({"action":"link_invite","invite":request});
-    if matches!(request, LinkInviteRequest::Join { .. }) {
+    if matches!(request, LinkInviteRequest::Join { .. } | LinkInviteRequest::PeerJoin { .. }) {
         let Some(path) = choose_space_folder(&window, "选择空文件夹或新建文件夹以加入同步空间").await? else { return Ok(Value::Null); };
         payload["path"] = json!(path);
     }
@@ -598,6 +697,8 @@ fn main() {
             tailnet_logout,
             replica_key,
             private_note,
+            cloud,
+            local_recovery,
             local_file,
             space_ignores,
             space_version_settings,

@@ -49,11 +49,18 @@ foreach ($name in 'LICENSE.txt','AUTHORS.txt','README.txt') {
 
 $agentBinary = Join-Path $binaries "synccat-agent-$target$extension"
 $updaterBinary = Join-Path $binaries "synccat-updater-$target$extension"
+$agentFlags = "-s -w -X main.appVersion=$version -X main.engineVersion=$($lock.version)"
+$cloudFiles = @()
+if ($target -eq 'x86_64-pc-windows-msvc') {
+    $digest = & (Join-Path $PSScriptRoot 'get-rclone.ps1') -Target $target -Destination $binaries
+    $agentFlags += " -X synccat/agent/internal/cloud.ToolSHA256=$digest"
+    $cloudFiles = @('rclone.exe', 'rclone-LICENSE.txt')
+}
 $updatePublicKey = (Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'desktop-update-public-key.txt')).Trim()
 if ($updatePublicKey -notmatch '^[A-Za-z0-9+/]{43}=$') { throw 'Invalid desktop update public key.' }
 Push-Location -LiteralPath $agent
 try {
-    & $go build -trimpath -buildvcs=false -ldflags "-s -w -X main.appVersion=$version -X main.engineVersion=$($lock.version)" -o $agentBinary ./cmd/synccat-agent
+    & $go build -trimpath -buildvcs=false -ldflags $agentFlags -o $agentBinary ./cmd/synccat-agent
     if ($LASTEXITCODE -ne 0) { throw 'Go build failed.' }
     & $go build -trimpath -buildvcs=false -ldflags "-s -w -X main.appVersion=$version -X main.publicKey=$updatePublicKey" -o $updaterBinary ./cmd/synccat-updater
     if ($LASTEXITCODE -ne 0) { throw 'Updater build failed.' }
@@ -100,6 +107,9 @@ Copy-Item -LiteralPath $engine -Destination (Join-Path $out "syncthing$extension
 Copy-Item -LiteralPath $agentBinary -Destination (Join-Path $out "synccat-agent$extension") -Force
 Copy-Item -LiteralPath $updaterBinary -Destination (Join-Path $out "synccat-updater$extension") -Force
 Copy-Item -LiteralPath $notices -Destination $out -Recurse -Force
+foreach ($file in $cloudFiles) {
+    Copy-Item -LiteralPath (Join-Path $binaries $file) -Destination $out -Force
+}
 Write-Host "SyncCat $version with Syncthing $($lock.version): $(Join-Path $out "SyncCat$extension")"
 if ($PortableFolder) { Write-Output $out; return }
 
@@ -107,11 +117,16 @@ if ($WindowsBundles) {
     $packageRoot = Join-Path $releaseRoot "v$version"
     $prefix = "SyncCat-v$version-windows-x64"
     $zip = Join-Path $packageRoot "$prefix-portable.zip"
-    $files = @('SyncCat.exe','synccat-agent.exe','syncthing.exe','synccat-updater.exe','syncthing-notices')
+    $files = @('SyncCat.exe','synccat-agent.exe','syncthing.exe','synccat-updater.exe','syncthing-notices') + $cloudFiles
     Compress-Archive -LiteralPath ($files | ForEach-Object { Join-Path $out $_ }) -DestinationPath $zip -Force
 
     $config = Join-Path $cache ("installer-" + [guid]::NewGuid() + '.json')
-    @{ version = $version } | ConvertTo-Json | Set-Content -LiteralPath $config -Encoding utf8NoBOM
+    # Only the Windows x64 bundle includes the cloud tool. Install it next to
+    # the agent without changing the shared Tauri config for other targets.
+    $resources = @{}
+    foreach ($file in $cloudFiles) { $resources["binaries/$file"] = $file }
+    @{ version = $version; bundle = @{ resources = $resources } } |
+        ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $config -Encoding utf8NoBOM
     Push-Location -LiteralPath (Split-Path -Parent $desktop)
     try {
         & npx.cmd --yes '@tauri-apps/cli@2.13.0' bundle --bundles nsis --features custom-protocol --config $config --ci --no-sign

@@ -46,7 +46,7 @@ function History({ tools, ws, recover, openFile, initialSpace = '', initialPath 
   const { web, desktopConnected } = ws;
   const query = { q, space, action, device, from, to };
   const items = useActivityHistory(web, validRange && (web || desktopConnected), { ...query, offset });
-  const pending = useConflicts(ws, '', web && !!items.value?.items.some(item => item.action === 'conflict-detected'));
+  const pending = useConflicts(ws, '', !!items.value?.items.some(item => item.action === 'conflict-detected'));
   const spaces = ws.snapshot?.spaces ?? [];
   const devices = new Map(ws.snapshot?.devices?.map(item => [item.id, item.name || item.id]));
   if (ws.snapshot?.deviceId) devices.set(ws.snapshot.deviceId, '本机');
@@ -92,10 +92,10 @@ function History({ tools, ws, recover, openFile, initialSpace = '', initialPath 
       <span className="activity-device" title={event.device}>{event.device ? (devices.get(event.device) ?? event.device) : '未知'}</span>
       <div className="activity-result">
         {canOpen && deliveryEvents.has(event.action) ? <CheckFile eventId={event.id} ws={ws} space={event.space} path={event.path} /> : null}
-        {web && event.action === 'conflict-detected' && !pending.value?.items.some(item =>
+        {event.action === 'conflict-detected' && !pending.value?.items.some(item =>
           item.id === event.id && item.space === event.space && item.path === event.path)
           ? <span className="muted">{pending.error || pending.value?.partial || !pending.value ? '待处理状态未知' : '未匹配当前冲突'}</span>
-          : web && historyActions.has(event.action) ?
+          : historyActions.has(event.action) ?
           <button className="text-btn" onClick={() => recover(event.space, event.action === 'conflict-detected' ? 'conflicts' : 'versions', event.path)}>查看恢复管理</button> : null}
       </div>
     </li>;

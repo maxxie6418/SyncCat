@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"synccat/agent/internal/cloud"
 	"synccat/agent/internal/connectivity"
 	"synccat/agent/internal/observe"
 	"synccat/agent/internal/shareinvite"
@@ -31,7 +32,9 @@ type response struct {
 }
 
 type request struct {
-	Note webadmin.NoteRequest `json:"note"`
+	Recovery webadmin.LocalRecoveryRequest `json:"recovery"`
+	Cloud    cloud.Request                 `json:"cloud"`
+	Note     webadmin.NoteRequest          `json:"note"`
 	syncthing.Request
 	Limits     *syncthing.RateLimits     `json:"limits"`
 	Invite     *shareinvite.Request      `json:"invite"`
@@ -45,6 +48,16 @@ type request struct {
 }
 
 func execute(ctx context.Context, manager *syncthing.Manager, network *tailnet.Manager, observation *observe.Service, content *webadmin.Console, req request) (any, error) {
+	if content.Recovering() {
+		switch req.Action {
+		case "remove_space", "set_space_mode", "space_ignores", "space_version_settings", "accept_space", "set_paused":
+			return nil, fmt.Errorf("本机历史或冲突操作尚未结束，请稍后再修改空间。")
+		case "native":
+			if req.Native != nil && req.Native.Write() {
+				return nil, fmt.Errorf("请等待本机历史或冲突操作结束。")
+			}
+		}
+	}
 	switch req.Action {
 	case "snapshot":
 		if req.ProbePeers {
@@ -55,6 +68,8 @@ func execute(ctx context.Context, manager *syncthing.Manager, network *tailnet.M
 		return manager.ReplicaKey(ctx, req.Request)
 	case "private_note":
 		return content.PrivateNote(ctx, req.Note)
+	case "local_recovery":
+		return content.LocalRecovery(ctx, req.Recovery)
 	case "local_file":
 		return content.LocalFile(ctx, req.File)
 	case "activity_query":
@@ -99,7 +114,7 @@ func execute(ctx context.Context, manager *syncthing.Manager, network *tailnet.M
 	case "observation_stop":
 		return observation.Stop(time.Now()), nil
 	case "prepare_update":
-		if content.Exporting() {
+		if content.Exporting() || content.Recovering() {
 			return false, nil
 		}
 		return manager.PrepareUpdate(ctx)
@@ -154,6 +169,7 @@ func run(ctx context.Context, manager *syncthing.Manager, network *tailnet.Manag
 			return network.BindInvite(ctx, m, device, address, added)
 		},
 	})
+	invites.StartPeers(ctx, network)
 	defer invites.Close()
 	identityDone := make(chan struct{})
 	go func() {
@@ -172,6 +188,9 @@ func run(ctx context.Context, manager *syncthing.Manager, network *tailnet.Manag
 		defer func() { cancel(); <-stopped; _ = activity.Close() }()
 	}
 	defer content.CloseExport()
+	defer content.CloseRecovery()
+	clouds := cloud.New(ctx, state)
+	defer clouds.Close()
 	maintenance := time.NewTicker(2500 * time.Millisecond)
 	defer maintenance.Stop()
 	sampling := time.NewTicker(time.Second)
@@ -199,6 +218,7 @@ func run(ctx context.Context, manager *syncthing.Manager, network *tailnet.Manag
 		case <-maintenance.C:
 			maintenanceCtx, done := context.WithTimeout(ctx, 2*time.Second)
 			_ = invites.Local(maintenanceCtx, func() error {
+				_ = manager.MaintainPriority(maintenanceCtx)
 				network.MaintainRoutes(maintenanceCtx, manager)
 				return nil
 			})
@@ -221,6 +241,15 @@ func run(ctx context.Context, manager *syncthing.Manager, network *tailnet.Manag
 			result := response{}
 			if json.Unmarshal(line, &req) != nil {
 				result.Error = "无效的应用请求。"
+			} else if req.Action == "cloud" {
+				data, err := clouds.Command(req.Cloud)
+				if err != nil {
+					result.Error = err.Error()
+				} else {
+					result = response{OK: true, Data: data}
+				}
+			} else if req.Action == "prepare_update" && clouds.Busy() {
+				result = response{OK: true, Data: false}
 			} else if req.Action == "tray_indicator" {
 				result = response{OK: true, Data: indicator}
 			} else if req.Action == "observation_query" {
@@ -252,6 +281,7 @@ func run(ctx context.Context, manager *syncthing.Manager, network *tailnet.Manag
 								snapshot.EngineUsage = observe.ProcessUsage(manager.CaptureObservation().EnginePID)
 							}
 							connectivity.Decorate(ctx, snapshot, network)
+							invites.DecoratePeers(snapshot)
 							content.Activity.FillDeviceDetails(ctx, snapshot.Devices)
 							snapshot.ActivityAvailable = content.Activity != nil
 							snapshot.ActivityRetention = content.Activity.Retention()
@@ -299,6 +329,7 @@ func main() {
 	observation := observe.New(*data, os.Getenv("SYNCCAT_OBSERVATION_OFF") == "1")
 	defer observation.Close()
 	network.ObserveBridgeChanges(observation.Bridge)
+	network.ObserveRouteChanges(observation.Route)
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	run(ctx, manager, network, observation, *data, os.Stdin, os.Stdout)

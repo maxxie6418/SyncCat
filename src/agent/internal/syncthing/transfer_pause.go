@@ -32,6 +32,13 @@ func (m *Manager) transferPaused(spaces []Space) bool {
 	})
 }
 
+// Do not start a new memory transfer while the operator has suspended all
+// transfers. An unreadable pause record cannot establish permission.
+func (m *Manager) ProbePermitted() bool {
+	owned, err := m.transferPausedSpaces()
+	return err == nil && len(owned) == 0
+}
+
 func (m *Manager) saveTransferPausedSpaces(ids []string) error {
 	if len(ids) == 0 {
 		if err := os.Remove(m.transferPausePath()); err != nil && !errors.Is(err, os.ErrNotExist) {

@@ -97,6 +97,17 @@
 .archive-detail select { width: 100%; min-width: 0; }
 .archive-detail .card, .archive-target, .archive-row { overflow-wrap: anywhere; }
 .archive-row { flex-wrap: wrap; }
+.archive-comparison > div { min-width: 0; }
+.archive-comparison:has(img) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.recovery-created { display: grid; gap: 5px; max-height: 132px; overflow: auto; }
+.conflict-choice { display: flex; align-items: center; gap: 6px; }
+.conflict-choice input { flex: none; accent-color: var(--brand); }
+.conflict-choice .console-list-button { min-width: 0; flex: 1; }
+.batch-dialog .app-modal-body { display: flex; flex-direction: column; gap: 8px; }
+.batch-dialog .console-row { padding: 0; }
+.batch-items { flex: 1; min-height: 74px; overflow: auto; }
+.batch-item { display: flex; gap: 10px; justify-content: space-between; align-items: center; border-top: 1px solid var(--border); padding: 7px 2px; }
+.batch-item small { display: block; margin-top: 3px; }
 .archive-diff { max-height: 360px; overflow: auto; font-size: 12px; border: 1px solid var(--border); }
 .archive-diff > div { display: grid; grid-template-columns: 4em 4em minmax(0, 1fr); column-gap: 6px; padding: 3px; }
 .archive-diff > div:first-child { position: sticky; top: 0; background: var(--bg-card); }

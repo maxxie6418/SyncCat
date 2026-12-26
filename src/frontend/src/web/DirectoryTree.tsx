@@ -15,6 +15,7 @@ export function listFiles(local: boolean, space: string, path: string, offset: n
 type TreeProps = {
   rootLabel: string; noteOpen?: boolean;
   space: string; local: boolean; current: string; move: (path: string) => void;
+  load?: (path: string, offset: number, signal: AbortSignal) => Promise<Listing>;
   firstPage?: { value?: Listing; error?: string; refresh: () => void }; revision: number;
 };
 
@@ -42,8 +43,9 @@ function Branch({ tree, path, label, hint }: { tree: TreeProps; path: string; la
     setRetained({ items, next: items.length === shared.value.items.length ? shared.value.next : undefined });
   }, [shared?.value]);
   const cached = !offset && !shared ? retained : undefined;
-  const read = useCallback((signal: AbortSignal) => listFiles(local, space, path, offset, '', signal),
-    [local, space, path, offset]);
+  const { load } = tree;
+  const read = useCallback((signal: AbortSignal) => load ? load(path, offset, signal) : listFiles(local, space, path, offset, '', signal),
+    [load, local, space, path, offset]);
   const result = useResourceQuery(open && !shared && !cached ? read : null);
   const { value, error, refresh } = shared ?? result;
   const page = cached ?? value ?? (!offset && !error ? retained : undefined);

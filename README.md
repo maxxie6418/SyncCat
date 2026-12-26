@@ -111,7 +111,7 @@ Windows 桌面端与 Web 管理端共用一套界面。Go 服务负责管理独�
 | 目录 | 职责 |
 | --- | --- |
 | [src/frontend](src/frontend/) | React 与 TypeScript 共用界面 |
-| [src/desktop](src/desktop/) | Tauri 2 与 Rust 桌面外壳、窗口和托盘 |
+| [src/desktop](src/desktop/README.md) | Tauri 2 与 Rust 桌面外壳、窗口和托盘，含开发版网盘接入与恢复说明 |
 | [src/agent](src/agent/) | Go 管理服务、引擎托管、组网、文件访问和备份 |
 | [src/deploy](src/deploy/) · [src/scripts](src/scripts/) | 部署配置、构建脚本和依赖校验 |
 | [wiki](wiki/) · [docs](docs/) · [todo](todo/) | 架构与交互规范、设计讨论与归档、任务包 |

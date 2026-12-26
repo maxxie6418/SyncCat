@@ -1,5 +1,5 @@
 import { useCallback, useDeferredValue, useState } from 'react';
-import { navigation } from './layout';
+import { pagesFor } from './layout';
 import type { Page } from './layout';
 import { Modal } from './Modal';
 import { desktop } from './runtime';
@@ -28,7 +28,7 @@ export function GlobalSearch({ ws, close, openPage, openSpace, openDevice, openA
   const local = workspace?.deviceId;
   const localName = workspace?.deviceName || local;
   const results = [
-    ...navigation.filter(item => (web || !('webOnly' in item)) && contains(item.title)).map(item => ({
+    ...pagesFor(web).filter(item => contains(item.title)).map(item => ({
       key: item.id, label: item.title, section: '页面', select: () => openPage(item.id),
     })),
     ...Array.from(spaces, ([id, label]) => ({ id, label })).filter(item => query && contains(item.label)).slice(0, 6).map(item => ({

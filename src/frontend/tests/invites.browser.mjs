@@ -16,7 +16,18 @@ async function exercise(web) {
   const errors = [], requests = [];
   page.on('pageerror', error => errors.push(error.message));
   const snapshot = { nasStorage: web, nasHostRoot: '/vol1/1000/Sync', engineState: 'ready', deviceId: 'LOCAL', devices: [], invitations: [], spaces: [space('Old')] };
-  const changes = [];
+  const changes = [], focus = [];
+  let following = true;
+  function native(query) {
+    if (query.kind === 'focus') return { paths: following && query.space === 'Old' ? ['笔记'] : [] };
+    if (query.kind?.startsWith('focus_')) {
+      focus.push(JSON.parse(JSON.stringify(query)));
+      if (query.kind === 'focus_remove') following = false;
+      return true;
+    }
+    return { items: [] };
+  }
+  const availability = () => ({ devices: { A: 'temporary' }, at: Date.now(), state: 'matched' });
   const conflicts = { partial: false, items: [] };
   function workspace(input) {
     if (input) {
@@ -55,6 +66,8 @@ async function exercise(web) {
       const { directory } = route.request().postDataJSON();
       return route.fulfill({ json: { names: !directory ? ['资料'] : directory === '资料' ? ['收件箱'] : [], selectable: !!directory } });
     }
+    if (pathname.includes('/native/')) return route.fulfill({ json: native(route.request().postDataJSON()) });
+    if (pathname.endsWith('/file/availability')) return route.fulfill({ json: availability() });
     if (pathname.endsWith('/invites')) {
       try { return route.fulfill({ json: invite(route.request().postDataJSON()) }); }
       catch (error) { return route.fulfill({ status: 400, json: { error: error.message } }); }
@@ -64,6 +77,8 @@ async function exercise(web) {
     return route.fulfill({ json: { signedIn: true, items: [] } });
   });
   if (!web) await page.exposeFunction('command', (name, args) => {
+    if (name === 'native_query') return native(args.query);
+    if (name === 'local_file') return availability();
     if (name === 'link_invite') return invite(args.request);
     if (name === 'activity_conflicts') return conflicts;
     if (name === 'activity_query') return { items: [] };
@@ -79,7 +94,7 @@ async function exercise(web) {
     window.isTauri = true;
     window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
     window.__TAURI_INTERNALS__ = { metadata: { currentWindow: { label: 'main' } }, transformCallback: fn => fn,
-      invoke: (name, args) => window.command(name, ['link_invite', 'peer_action', 'accept_space', 'scan'].includes(name) ? args : null) };
+      invoke: (name, args) => window.command(name, ['link_invite', 'peer_action', 'accept_space', 'scan', 'native_query'].includes(name) ? args : null) };
   }, web);
   const click = name => page.getByRole('button', { name, exact: true }).click();
   const dialog = page.locator('dialog[open]');
@@ -94,6 +109,16 @@ async function exercise(web) {
   await page.goto(origin + (web ? '/web.html' : '/index.html'));
   const buttonShare = () => page.getByRole('button', { name: '分享', exact: true }).isVisible();
   await click('同步空间');
+  for (const [text, kind] of [['快扫', 'focus_scan'], ['取消关注', 'focus_remove']]) {
+    await click(text);
+    if (web) {
+      await field('管理员密码').fill('fixture');
+      await click('确认');
+      await dialog.waitFor({ state: 'hidden' });
+    }
+    if (kind === 'focus_remove') await page.locator('.sp-focus').waitFor({ state: 'hidden' });
+    assert.deepEqual(focus.at(-1), { kind, space: 'Old', path: '笔记' });
+  }
   if (await buttonShare()) await click('分享');
   await click('邀请链接');
   assert.equal(requests.length, 0);
@@ -191,6 +216,10 @@ async function exercise(web) {
 
   await click('同步检测');
   await visible('对端索引已追平');
+  await field('文件相对路径').fill('笔记/计划.md');
+  await click('核验单个文件');
+  await dialog.getByText('仅有临时块').waitFor();
+  await click('关闭');
   await field('目标设备').selectOption('B');
   await visible('证据不足');
   current.peers.splice(1, 1);

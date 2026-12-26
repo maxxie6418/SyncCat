@@ -41,7 +41,7 @@ try {
   assert.equal(await last(), '');
   await key('Control+y');
   assert.equal(await last(), '\n\n\n\n甲');
-  await key('Control+a');
+  await key('ControlOrMeta+a');
   const text = '## 标题\n*加粗*\n--\n- 测试\n`code-only`\n<img src=x>';
   await page.keyboard.insertText(text);
   assert.equal(await last(), text);
@@ -61,7 +61,7 @@ try {
   assert.equal(await last(), text);
   await session.send('Input.insertText', { text: '中' });
   assert.equal(await last(), text.replace('测试', '中'));
-  await key('Control+a');
+  await key('ControlOrMeta+a');
   const wrapped = '甲'.repeat(360) + '\n' + '长文\n'.repeat(60) + '末行';
   await area.evaluate((el, text) => {
     const data = new DataTransfer();
@@ -71,16 +71,17 @@ try {
   }, wrapped);
   assert.equal(await last(), wrapped);
   assert(await area.evaluate(el => el.scrollTop > 0 && el.scrollWidth === el.clientWidth));
-  await key('Control+Home');
-  await key('Control+Shift+ArrowDown');
-  await key('Control+Shift+ArrowDown');
+  const mac = process.platform === 'darwin';
+  await key(mac ? 'Meta+ArrowUp' : 'Control+Home');
+  await key(mac ? 'Alt+Shift+ArrowDown' : 'Control+Shift+ArrowDown');
+  await key(mac ? 'Alt+Shift+ArrowDown' : 'Control+Shift+ArrowDown');
   const selected = await page.evaluate(() => window.getSelection().toString());
   assert(selected.includes('\n'));
   await page.keyboard.insertText('替换');
   assert.equal(await last(), '替换' + wrapped.slice(selected.length));
   await key('Control+z');
   assert.equal(await last(), wrapped);
-  await key('Control+a');
+  await key('ControlOrMeta+a');
   await key('Backspace');
   assert.equal(await last(), '');
   await page.keyboard.insertText('内容');

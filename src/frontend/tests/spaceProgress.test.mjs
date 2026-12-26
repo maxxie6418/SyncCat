@@ -78,3 +78,9 @@ test('space meters ignore self, reject stale or missing peers and never count pe
   const slow = { ...peer, deviceId: 'C', needItems: 2, completion: 74 };
   assert.equal(spaceMeter({ ...shared, peers: [peer, slow] }, snapshot).value, 74);
 });
+
+test('换机核验不把只接收的本地差异当作可发送的更新', () => {
+  assert.equal(check({ type: 'receiveonly', receiveOnlyChanged: 2 }).label, '仍在等待');
+  assert.equal(check({ type: 'receiveonly' }).label, '证据不足');
+  assert.equal(check({ type: 'receiveonly', receiveOnlyChanged: 0 }).label, '对端索引已追平');
+});

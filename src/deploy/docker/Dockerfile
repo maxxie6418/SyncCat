@@ -11,7 +11,7 @@ FROM golang:1.27.4-bookworm AS build
 
 ARG TARGETARCH
 WORKDIR /src
-RUN apt-get update && apt-get install -y --no-install-recommends jq bzip2 \
+RUN apt-get update && apt-get install -y --no-install-recommends jq bzip2 unzip \
     && rm -rf /var/lib/apt/lists/*
 
 COPY scripts/syncthing.lock.json ./syncthing.lock.json
@@ -45,9 +45,30 @@ RUN set -eu; \
       --output /out/restic-license.txt "https://raw.githubusercontent.com/restic/restic/v$version/LICENSE"; \
     rm /tmp/restic.bz2
 
+# Keep WebDAV backup transport aligned with the tested redirect behavior.
+COPY scripts/rclone.lock.json ./rclone.lock.json
+RUN set -eu; \
+    key=x86_64-unknown-linux-gnu; \
+    version="$(jq -er '.version' rclone.lock.json)"; \
+    archive="$(jq -er --arg key "$key" '.assets[$key].archive' rclone.lock.json)"; \
+    digest="$(jq -er --arg key "$key" '.assets[$key].sha256' rclone.lock.json)"; \
+    program="$(jq -er --arg key "$key" '.assets[$key].executableSha256' rclone.lock.json)"; \
+    test "$archive" = "rclone-$version-linux-amd64.zip"; \
+    curl --fail --location --silent --show-error --retry 3 --connect-timeout 20 \
+      --output /tmp/rclone.zip "https://downloads.rclone.org/$version/$archive"; \
+    printf '%s  /tmp/rclone.zip\n' "$digest" | sha256sum -c -; \
+    unzip -p /tmp/rclone.zip "rclone-$version-linux-amd64/rclone" > /out/rclone; \
+    printf '%s  /out/rclone\n' "$program" | sha256sum -c -; \
+    chmod 0755 /out/rclone; \
+    curl --fail --location --silent --show-error --retry 3 --connect-timeout 20 \
+      --output /out/rclone-license.txt "$(jq -er '.license' rclone.lock.json)"; \
+    printf '%s  /out/rclone-license.txt\n' "$(jq -er '.licenseSha256' rclone.lock.json)" | sha256sum -c -; \
+    rm /tmp/rclone.zip
+
 COPY VERSION ./VERSION
 COPY agent/go.mod agent/go.sum ./agent/
 COPY agent/cmd/synccat-server ./agent/cmd/synccat-server
+COPY agent/internal/network ./agent/internal/network
 COPY agent/internal/observe ./agent/internal/observe
 COPY agent/internal/connectivity ./agent/internal/connectivity
 COPY agent/internal/tailnet ./agent/internal/tailnet
@@ -58,10 +79,12 @@ COPY agent/internal/updatefeed ./agent/internal/updatefeed
 COPY scripts/desktop-update-public-key.txt ./desktop-update-public-key.txt
 WORKDIR /src/agent
 RUN set -eu; \
-    SYNCCAT_TEST_RESTIC=/out/restic CGO_ENABLED=0 GOTOOLCHAIN=local \
+    SYNCCAT_TEST_RESTIC=/out/restic SYNCCAT_TEST_RCLONE=/out/rclone CGO_ENABLED=0 GOTOOLCHAIN=local \
       go test -mod=readonly -count=1 -v -run '^Test(Backup|Background)' ./internal/webadmin ./cmd/synccat-server \
       > /tmp/background-tests.log || { cat /tmp/background-tests.log; exit 1; }; \
     cat /tmp/background-tests.log; \
+    grep -q '^--- PASS: TestBackupWebDAVRedirectIsolation ' /tmp/background-tests.log; \
+    grep -q '^--- PASS: TestBackupWebDAVRestore ' /tmp/background-tests.log; \
     grep -q '^--- PASS: TestBackupLocalRetentionAndRestore ' /tmp/background-tests.log; \
     grep -q '^--- PASS: TestBackgroundIndependentOfWebListener ' /tmp/background-tests.log
 RUN set -eu; \
@@ -74,12 +97,11 @@ RUN set -eu; \
 
 FROM debian:bookworm-slim
 
-RUN apt-get update && apt-get install -y --no-install-recommends rclone \
-    && rm -rf /var/lib/apt/lists/* \
-    && install -d -m 0700 -o 10001 -g 10001 /var/lib/synccat /spaces /backups /run/synccat-backup-secrets
+RUN install -d -m 0700 -o 10001 -g 10001 /var/lib/synccat /spaces /backups /run/synccat-backup-secrets
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
-COPY --from=build /out/syncthing /out/synccat-server /out/restic /usr/local/bin/
+COPY --from=build /out/syncthing /out/synccat-server /out/restic /out/rclone /usr/local/bin/
 COPY --from=build /out/notices/ /usr/share/licenses/syncthing/
+COPY --from=build /out/rclone-license.txt /usr/share/licenses/rclone/LICENSE
 COPY --from=build /out/restic-license.txt /usr/share/licenses/restic/LICENSE
 COPY --from=web /frontend/dist-web/ /usr/share/synccat/web/
 ENV HOME=/var/lib/synccat

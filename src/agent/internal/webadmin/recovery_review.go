@@ -129,13 +129,15 @@ func (c *Console) reviewRecovery(w http.ResponseWriter, r *http.Request) {
 func (c *Console) replaceReviewed(ctx context.Context, root *os.Root, space, name string, source *os.File, review recoveryReview, reason string, checkCopy func() error) error {
 	// Check the exact bytes staged, even if the source changed during the copy.
 	hash := sha256.New()
-	return c.replaceFileChecked(ctx, root, space, name, io.TeeReader(source, hash), review.Target, review.Target == missingTarget, reason, func() error {
+	return c.replaceFileChecked(ctx, root, space, name, io.TeeReader(recoveryReader{ctx, source}, hash), review.Target, review.Target == missingTarget, reason, func() error {
 		if hex.EncodeToString(hash.Sum(nil)) != review.Source {
 			return errChanged
 		}
 		if checkCopy != nil {
-			return checkCopy()
+			if err := checkCopy(); err != nil {
+				return err
+			}
 		}
-		return nil
+		return ctx.Err()
 	})
 }

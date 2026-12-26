@@ -73,6 +73,10 @@ func waitFor(t *testing.T, description string, predicate func() bool) {
 }
 
 func testNode(t *testing.T, binary string) (*syncthing.Manager, *Service) {
+	return inviteNode(t, binary, "")
+}
+
+func inviteNode(t *testing.T, binary, host string) (*syncthing.Manager, *Service) {
 	t.Helper()
 	// Bootstrap a disposable profile, then give its native TCP listener an
 	// explicit port. The invitation supplies the address. LAN broadcasts,
@@ -88,11 +92,11 @@ func testNode(t *testing.T, binary string) (*syncthing.Manager, *Service) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	listener, err := net.Listen("tcp4", ":0")
+	listener, err := net.Listen("tcp4", net.JoinHostPort(host, "0"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	addr := "tcp://:" + strconv.Itoa(listener.Addr().(*net.TCPAddr).Port)
+	addr := "tcp://" + net.JoinHostPort(host, strconv.Itoa(listener.Addr().(*net.TCPAddr).Port))
 	listener.Close()
 	file := filepath.Join(root, "managed-engine", "config.xml")
 	cfg, err := os.ReadFile(file)

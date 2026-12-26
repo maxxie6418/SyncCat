@@ -21,12 +21,13 @@ type nodeScope struct {
 }
 
 type binding struct {
-	Scope         nodeScope `json:"scope"`
-	Node          string    `json:"node"`
-	Name          string    `json:"name"`
-	Auto          bool      `json:"auto,omitempty"`
-	InvitePending bool      `json:"invitePending,omitempty"`
-	Route         *route    `json:"route,omitempty"`
+	Scope         nodeScope        `json:"scope"`
+	Node          string           `json:"node"`
+	Name          string           `json:"name"`
+	Auto          bool             `json:"auto,omitempty"`
+	InvitePending bool             `json:"invitePending,omitempty"`
+	Route         *route           `json:"route,omitempty"`
+	Preference    *routePreference `json:"preference,omitempty"`
 }
 
 // route journals the last native configuration and the listener configured in Syncthing.
@@ -47,6 +48,11 @@ type Peer struct {
 }
 
 type DeviceNetwork struct {
+	Strategy           string `json:"strategy,omitempty"`
+	StrategyState      string `json:"strategyState,omitempty"`
+	StrategyReason     string `json:"strategyReason,omitempty"`
+	LANEvidence        string `json:"lanEvidence,omitempty"`
+	LANVerified        bool   `json:"lanVerified,omitempty"`
 	Discovery          *int   `json:"discovery,omitempty"`
 	Probe              string `json:"probe,omitempty"`
 	TailnetAutoBound   bool   `json:"tailnetAutoBound,omitempty"`
@@ -169,7 +175,7 @@ func (m *Manager) loadBindings() {
 	}
 	for device, entry := range m.bindings {
 		if device == "" || entry.Scope.Self == "" || entry.Scope.Tailnet == "" || entry.Node == "" ||
-			entry.Route != nil && (entry.Route.Endpoint == "" || len(entry.Route.Native) == 0) {
+			entry.Route != nil && (entry.Route.Endpoint == "" || len(entry.Route.Native) == 0) || !validPreference(entry) {
 			m.bindings = nil
 			m.bindingError = errors.New("Tailnet 设备绑定格式有误，请核查应用数据目录。")
 			return
@@ -194,7 +200,13 @@ func (m *Manager) saveBinding(device string, entry *binding) error {
 	}
 	previous := m.bindings[device]
 	if entry == nil || entry.Scope != previous.Scope || entry.Node != previous.Node {
+		if previous.Node != "" {
+			// A quick unbind/rebind must not revive a pending invitation or
+			// speed-test grant. Initial binding remains eligible for retries.
+			m.revokeSessions(device)
+		}
 		delete(m.presence.entries, device)
+		delete(m.strategy, device)
 	}
 	m.bindings = updated
 	return nil
@@ -225,7 +237,7 @@ func (m *Manager) SelectedRoute(device string) string {
 
 // A native restore can still be pending even after SelectedRoute says native.
 func (m *Manager) CanEditNativeAddress(device string) bool {
-	return m.bindingError == nil && m.bindings[device].Route == nil
+	return m.bindingError == nil && m.bindings[device].Route == nil && m.bindings[device].Preference == nil
 }
 
 func (m *Manager) DeviceNetwork(ctx context.Context, device string) (DeviceNetwork, error) {
@@ -242,6 +254,7 @@ func (m *Manager) DeviceNetwork(ctx context.Context, device string) (DeviceNetwo
 		result.Node, result.Name = entry.Node, entry.Name
 		result.Bound = authorized && entry.Scope == current
 		result.TailnetAutoBound = entry.Auto
+		m.describeStrategy(device, entry, &result)
 	} else {
 		result.TailnetAutoBlocked = m.autoBlocked[device]
 	}
@@ -277,7 +290,7 @@ func (m *Manager) Bind(ctx context.Context, device, node string) error {
 // Use the same snapshot that resolved the node or invitation address.
 func (m *Manager) bindPeer(device string, scope nodeScope, peer *ipnstate.PeerStatus, invited bool) error {
 	previous := m.bindings[device]
-	if previous.Route != nil {
+	if previous.Route != nil || previous.Preference != nil {
 		return errors.New("请先将该设备切回原生通道，再修改绑定。")
 	}
 	if peer == nil || peer.ID == "" || string(peer.ID) == scope.Self {

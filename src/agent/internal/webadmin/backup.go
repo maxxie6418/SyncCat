@@ -3,6 +3,7 @@ package webadmin
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -85,6 +86,7 @@ var backupName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$`)
 var errBackup = errors.New("冷备任务或仓库无法访问。")
 var errBackupBusy = errors.New("另一个备份操作正在运行。")
 var errBackupIdentity = errors.New("如需更换来源空间、备份目标或部署凭据名，请新建备份计划。")
+var errWebDAVTool = errors.New("WebDAV 冷备需要随镜像校验的 rclone v1.76.1。请更新服务节点后重试。")
 
 func NewBackups(ctx context.Context, console *Console, volume, secrets string) (*Backups, error) {
 	b := &Backups{ctx: ctx, console: console, file: filepath.Join(console.State, "web-backups.json"), volume: volume, secrets: secrets, tasks: []backupTask{}}
@@ -258,18 +260,34 @@ func (b *Backups) repository(ctx context.Context, task backupTask, create bool) 
 		if _, err := backupURL(task.Target); err != nil {
 			return "", nil, err
 		}
-		if strings.ContainsAny(secret.WebDAVPassword, "\r\n\x00") {
+		if strings.ContainsAny(secret.WebDAVUser+secret.WebDAVPassword, "\r\n\x00") || strings.Contains(secret.WebDAVUser, ":") {
 			return "", nil, errBackup
 		}
-		command := exec.CommandContext(ctx, b.rclone, "obscure", "-")
-		command.Stdin = strings.NewReader(secret.WebDAVPassword + "\n")
+		// Restic locates its child through PATH. Check the same executable
+		// without credentials before allowing it to handle a remote. Older
+		// rclone versions could forward custom headers to another origin.
+		if !filepath.IsAbs(b.rclone) || filepath.Base(b.rclone) != "rclone" || strings.ContainsRune(b.rclone, os.PathListSeparator) {
+			return "", nil, errWebDAVTool
+		}
+		env[0] = "PATH=" + filepath.Dir(b.rclone) + ":/usr/bin:/bin:/usr/local/bin"
+		check, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+		command := exec.CommandContext(check, b.rclone, "version")
 		command.Env = env[:3:3]
-		obscured, err := command.Output()
-		if err != nil {
-			return "", nil, errBackup
+		version, err := command.Output()
+		first, _, _ := strings.Cut(string(version), "\n")
+		if err != nil || strings.TrimSpace(first) != "rclone v1.76.1" {
+			return "", nil, errWebDAVTool
 		}
-		env = append(env, "RCLONE_CONFIG=/dev/null", "RCLONE_CONFIG_SYNCCAT_TYPE=webdav", "RCLONE_CONFIG_SYNCCAT_URL="+task.Target,
-			"RCLONE_CONFIG_SYNCCAT_USER="+secret.WebDAVUser, "RCLONE_CONFIG_SYNCCAT_PASS="+strings.TrimSpace(string(obscured)))
+		// WebDAV BasicAuth follows a redirect to another port on the same
+		// host. In the pinned build --header is scoped to the original host
+		// and port, and HTTPS downgrades are disabled. Only this one Restic
+		// operation and its single rclone remote receive the child environment.
+		env = append(env, "RCLONE_CONFIG=/dev/null", "RCLONE_CONFIG_SYNCCAT_TYPE=webdav", "RCLONE_CONFIG_SYNCCAT_URL="+task.Target)
+		if secret.WebDAVUser != "" || secret.WebDAVPassword != "" {
+			auth := base64.StdEncoding.EncodeToString([]byte(secret.WebDAVUser + ":" + secret.WebDAVPassword))
+			env = append(env, "RCLONE_HEADER=Authorization: Basic "+auth)
+		}
 		return "rclone:synccat:restic", env, nil
 	}
 	return "", nil, errBackup

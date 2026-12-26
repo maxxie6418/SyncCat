@@ -2,6 +2,8 @@ package webadmin
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"io"
 	"io/fs"
@@ -33,9 +35,13 @@ func (c *Console) Exporting() bool {
 }
 
 func (c *Console) startExport(ctx context.Context, file *os.File, target, tag string) error {
+	return c.startReviewedExport(ctx, file, target, tag, "")
+}
+
+func (c *Console) startReviewedExport(ctx context.Context, file *os.File, target, tag, revision string) error {
 	err := c.startExportJob(ctx, target, tag, func(worker context.Context) error {
 		defer file.Close()
-		return exportLocalFile(worker, file, target)
+		return exportLocalRevision(worker, file, target, revision)
 	})
 	if err != nil {
 		file.Close()
@@ -99,6 +105,10 @@ var errExportWrite = errors.New("无法完成文件导出，请检查目标磁�
 var errExportSource = errors.New("源文件已变化或无法完整读取，请刷新后重新导出。")
 
 func exportLocalFile(ctx context.Context, source io.Reader, target string) error {
+	return exportLocalRevision(ctx, source, target, "")
+}
+
+func exportLocalRevision(ctx context.Context, source io.Reader, target, revision string) error {
 	if !filepath.IsAbs(target) {
 		return errors.New("请选择本机导出路径。")
 	}
@@ -121,9 +131,18 @@ func exportLocalFile(ctx context.Context, source io.Reader, target string) error
 			source = &limited
 		}
 	}
+	// Compare the bytes actually written before publishing. A large
+	// reviewed export must not block the desktop command loop to hash.
+	sum := sha256.New()
+	if revision != "" {
+		source = io.TeeReader(source, sum)
+	}
 	return exportToPath(ctx, target, func(out io.Writer) error {
 		return copyExport(ctx, out, source)
 	}, func() error {
+		if revision != "" && hex.EncodeToString(sum.Sum(nil)) != revision {
+			return errExportSource
+		}
 		if limited.R != nil {
 			after, err := file.Stat()
 			if err != nil || limited.N != 0 || after.Size() != before.Size() || !after.ModTime().Equal(before.ModTime()) {

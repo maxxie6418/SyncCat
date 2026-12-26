@@ -12,6 +12,13 @@ fn main() {
         .map(|value| serde_json::from_str(&value).expect("invalid TAURI_CONFIG"))
         .unwrap_or_else(|| serde_json::json!({}));
     config["version"] = version.trim().into();
+    // cargo run uses tauri-build directly, without the installer CLI's config.
+    // Only the Windows x64 agent is built with a pinned rclone executable.
+    if env::var("TARGET").as_deref() == Ok("x86_64-pc-windows-msvc") {
+        for file in ["rclone.exe", "rclone-LICENSE.txt"] {
+            config["bundle"]["resources"][format!("binaries/{file}")] = file.into();
+        }
+    }
     let config = config.to_string();
     env::set_var("TAURI_CONFIG", &config);
     println!("cargo:rustc-env=TAURI_CONFIG={config}");

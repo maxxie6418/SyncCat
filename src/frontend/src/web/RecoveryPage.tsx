@@ -1,76 +1,53 @@
 import { SpaceBackups } from './BackupPage';
+import { BatchConflicts, maxPairs } from './BatchConflicts';
 import { useEffect, useMemo, useState } from 'react';
 import { formatBytes } from '../model';
 import { Blank, Card, Tabs, Tip } from '../ui';
 import type { Workspace } from '../useWorkspace';
 import { api, RequestError } from './requests';
-import { consoleURL, ResultNotice, useConsoleQuery, useResourceQuery, VerifyDialog } from './consoleState';
-import { useTextPreview } from './FilesPage';
-
+import { consoleURL, ResultNotice, useResourceQuery, VerifyDialog } from './consoleState';
+import { loadVersions, RecoveryExport, useConflictList, useRecoveryPreview, useReview, useVersions, type Conflict } from './RecoveryAccess';
 import { archiveIndex, compareLines, directoryOf, extensionOf, type Version } from './archive';
 import { CsvPreview, PdfPreview } from './ArchivePreview';
 import { MarkdownPreview } from './MarkdownPreview';
-type Conflict = { path: string; original: string; modifiedAt: number };
-type Repository = { versions: Version[]; policy: string; keep: number; policyEditable: boolean; engineError: boolean; writable: boolean };
-type Review = { source: string; target: string };
-type Selection = { space: string; refresh: (created?: Version[]) => void; initialVersion?: string; writable: boolean; revision: number; initialPath?: string };
+type Selection = { web: boolean; space: string; refresh: (created?: Version[]) => void; initialVersion?: string; writable: boolean; revision: number; initialPath?: string };
 
 const reasons: Record<string, string> = { edit: '编辑前', conflict: '冲突处置', restore: '恢复前', sync: '同步归档' };
 
-function useReview(url: string, writable: boolean, refresh: Selection['refresh']) {
-  const result = useConsoleQuery<Review>(writable ? url : null);
-  const [stale, setStale] = useState('');
-  const review = !stale && result.value?.source && result.value.target ? result.value : undefined;
-  const error = stale || result.error || (result.value && !review ? '请刷新页面后重新核对文件。' : '');
-  async function submit(action: string, body: object) {
-    if (!review) throw new Error('请先重新核对文件。');
-    try {
-      const result = await api<{ archives?: Version[] }>(action, { ...body, review });
-      refresh(result.archives ?? []);
-    } catch (reason) {
-      if (!(reason instanceof RequestError) || ![409, 428].includes(reason.status)) throw reason;
-      setStale(reason.message);
-    }
-  }
-  const notice = writable ? <>
-    <ResultNotice error={error} pending={!review} />
-    {error && <button className="btn" onClick={() => refresh()}>重新核对</button>}
-  </> : null;
-  return { review, notice, submit };
-}
-
-function VersionDetail({ space, item, refresh, writable }: Selection & { item: Version }) {
+function VersionDetail({ web, space, item, refresh, writable }: Selection & { item: Version }) {
   const [confirm, setConfirm] = useState(false);
   const [target, setTarget] = useState<string>();
   const [backups, setBackups] = useState(false);
-  const { review, notice, submit } = useReview(consoleURL('versions', { space, id: item.id, review: 'restore' }), writable, refresh);
-  const params = { space, id: item.id, revision: review?.source };
-  const link = consoleURL('version', params);
-  const previewURL = !writable || review ? consoleURL('version', { ...params, view: 'preview' }) : null;
+  const { review, notice, submit, ready } = useReview(web, space, { id: item.id }, writable, refresh);
+  const source = { space, id: item.id, path: item.path, revision: review?.source };
+  const link = consoleURL('version', { space, id: item.id, revision: review?.source });
   const [render, setRender] = useState(false);
   const showText = /\.(txt|md|csv|json|log|xml|ya?ml)$/i.test(item.path);
-  const preview = useTextPreview(showText ? previewURL : null);
+  const showImage = /\.(png|jpe?g|gif|webp)$/i.test(item.path);
+  const preview = useRecoveryPreview(web, source, ready && (showText || showImage), showImage);
   return <Card title={item.path}>
     <p className="muted">{item.reason === 'sync' ? '同步归档' : '应用归档 · ' + (reasons[item.reason] ?? item.reason)} · {formatBytes(item.size)}</p>
     <div className="mono">归档 {archiveTime(item.archivedAt)} · 原修改 {archiveTime(item.modifiedAt)}</div>
     {notice}
-    {previewURL && showText && <><ResultNotice error={preview?.error} pending={!preview} />{preview?.text !== undefined && <>
+    {ready && showText && <><ResultNotice error={preview?.error} pending={!preview} />{preview?.text !== undefined && <>
       {/\.md$/i.test(item.path) && <button className="btn" aria-pressed={render} onClick={() => setRender(!render)}>Markdown 预览</button>}
       {/\.csv$/i.test(item.path) && <button className="btn" aria-pressed={render} onClick={() => setRender(!render)}>表格预览</button>}
       {render && /\.csv$/i.test(item.path) ? <CsvPreview source={preview.text} /> : render ? <MarkdownPreview source={preview.text} /> : <pre className="file-preview-text">{preview.text}</pre>}
     </>}</>}
-    {previewURL && /\.pdf$/i.test(item.path) && <PdfPreview key={link} link={link} size={item.size} />}
-    {previewURL && /\.(png|jpe?g|gif|webp)$/i.test(item.path) && <img className="file-preview-image" alt={item.path} src={previewURL} />}
+    {ready && web && /\.pdf$/i.test(item.path) && <PdfPreview key={link} link={link} size={item.size} />}
+    {ready && showImage && <><ResultNotice error={preview?.error} pending={!preview} />
+      {preview?.image && <img className="file-preview-image" alt={item.path} src={preview.image} />}</>}
+    {!web && !showText && !showImage && <small>请导出此版本后在本机查看。</small>}
     <div className="console-actions">
       {!writable && <small>只读空间</small>}
-      <a className="btn" href={link} download>导出版本</a>
-      <button className="btn primary" disabled={!review} onClick={() => { setTarget(undefined); setConfirm(true); }}>恢复到原位置</button>
-      <button className="btn" disabled={!review} onClick={() => { setTarget(''); setConfirm(true); }}>恢复到其他位置</button>
+      <RecoveryExport web={web} source={source} title="导出版本" />
+      <button className="btn primary" disabled={!writable || !review} onClick={() => { setTarget(undefined); setConfirm(true); }}>恢复到原位置</button>
+      <button className="btn" disabled={!writable || !review} onClick={() => { setTarget(''); setConfirm(true); }}>恢复到其他位置</button>
     </div>
-    <button type="button" className="text-btn" aria-expanded={backups} onClick={() => setBackups(!backups)}>{backups ? '收起冷备快照' : '查询此文件的冷备快照'}</button>
-    {backups && <SpaceBackups key={item.path} space={space} file={item.path} />}
-    {confirm && review && <VerifyDialog title="恢复历史版本" close={() => setConfirm(false)}
-      run={() => submit(consoleURL('version/restore', { space }), { id: item.id, target })} disabled={target !== undefined && !target.trim()}>
+    {web && <button type="button" className="text-btn" aria-expanded={backups} onClick={() => setBackups(!backups)}>{backups ? '收起冷备快照' : '查询此文件的冷备快照'}</button>}
+    {web && backups && <SpaceBackups key={item.path} space={space} file={item.path} />}
+    {confirm && writable && review && <VerifyDialog verify={web} title="恢复历史版本" close={() => setConfirm(false)}
+      run={() => submit({ id: item.id, target })} disabled={target !== undefined && !target.trim()}>
       <p className="archive-target">{item.path} · {archiveTime(item.archivedAt)} · {formatBytes(item.size)}</p>
       <p>恢复会进入同步。{target !== undefined ? '仅在当前空间已有目录中新建文件，不覆盖同名文件。' : review.target === 'missing' ? '原位置没有文件，将新建文件。' : '将先归档当前文件，再替换为所选版本。'}</p>
       {target !== undefined && <label className="app-modal-field">目标相对路径<input required placeholder="例如 恢复副本.txt" value={target} onChange={event => setTarget(event.target.value)} /></label>}</VerifyDialog>}
@@ -102,7 +79,7 @@ function Filters({ items, filter, update, layout, setLayout }: {
     </div>);
 }
 
-function ArchiveSearch({ scope, open }: { scope: string; open: (item: Version) => void }) {
+function ArchiveSearch({ scope, open, web }: { web: boolean; scope: string; open: (item: Version) => void }) {
   const spaces: { id: string; label: string }[] = useMemo(() => JSON.parse(scope), [scope]);
   const read = useMemo(() => async (signal: AbortSignal) => {
     const items: Version[] = [];
@@ -110,7 +87,7 @@ function ArchiveSearch({ scope, open }: { scope: string; open: (item: Version) =
     for (const { id } of spaces) {
       if (signal.aborted) break;
       try {
-        const data = await api<Repository>(consoleURL('versions', { space: id, view: 'versions' }), undefined, signal);
+        const data = await loadVersions(web, id, signal);
         for (const item of data.versions) if (item.space === id) items.push(item);
         if (data.engineError) incomplete++;
       } catch (error) {
@@ -119,7 +96,7 @@ function ArchiveSearch({ scope, open }: { scope: string; open: (item: Version) =
       }
     }
     return { items, incomplete };
-  }, [spaces]);
+  }, [spaces, web]);
   const result = useResourceQuery(read);
   const [filter, setFilter] = useState(emptyFilter);
   const [page, setPage] = useState(0);
@@ -204,15 +181,16 @@ function Versions({ items, engineReadable, disabled, ...selection }: Selection &
   </div>}</div>;
 }
 
-function ConflictDetail({ space, item, refresh, writable }: Selection & { item: Conflict }) {
+function ConflictDetail({ web, space, item, refresh, writable }: Selection & { item: Conflict }) {
   const [keep, setKeep] = useState<'original' | 'conflict'>();
-  const { review, notice, submit } = useReview(consoleURL('versions', { space, path: item.path, review: 'conflict' }), writable, refresh);
+  const { review, notice, submit, ready } = useReview(web, space, { path: item.path }, writable, refresh);
   const isText = /\.(txt|md|csv|json|log|xml|ya?ml)$/i.test(item.original);
   const isImage = /\.(png|jpe?g|gif|webp)$/i.test(item.original);
-  const ready = !writable || !!review;
-  const original = ready && review?.target !== 'missing' ? consoleURL('file', { space, path: item.original, view: 'preview', revision: review?.target }) : null;
-  const conflict = ready ? consoleURL('file', { space, path: item.path, view: 'preview', revision: review?.source }) : null;
-  const left = useTextPreview(isText ? original : null), right = useTextPreview(isText ? conflict : null);
+  const original = ready && review?.target !== 'missing';
+  const leftSource = { space, path: item.original, revision: review?.target };
+  const rightSource = { space, path: item.path, revision: review?.source };
+  const left = useRecoveryPreview(web, leftSource, original && (isText || isImage), isImage);
+  const right = useRecoveryPreview(web, rightSource, ready && (isText || isImage), isImage);
   const [diff, setDiff] = useState(false);
   const comparable = left?.text !== undefined && right?.text !== undefined;
   const changes = useMemo(() => diff && left?.text !== undefined && right?.text !== undefined
@@ -228,35 +206,46 @@ function ConflictDetail({ space, item, refresh, writable }: Selection & { item: 
           <span>{line.left}</span><span>{line.right}</span><code>{!line.left ? '+ ' : !line.right ? '− ' : ' '}{line.text.replace(/\r$/, '␍')}</code>
         </div>)}
       </div>)}
-    {ready && <div className="console-two-columns">
-      {[{ title: '当前文件', path: item.original, data: left, url: original, revision: review?.target },
-        { title: '冲突副本', path: item.path, data: right, url: conflict, revision: review?.source }].map(side => <div key={side.path}>
-        <div className="console-row"><strong>{side.title}</strong>{side.url && <a className="btn" download
-          href={consoleURL('file', { space, path: side.path, revision: side.revision })}>导出</a>}</div>
-        {!side.url && <p className="muted">当前文件已不存在。</p>}
-        {side.url && isText && !changes && <><ResultNotice error={side.data?.error} pending={!side.data} /><pre className="file-preview-text">{side.data?.text}</pre></>}
-        {side.url && isImage && <img className="file-preview-image" src={side.url} alt={side.title} />}
+    {ready && <div className="console-two-columns archive-comparison">
+      {[{ title: '当前文件', source: leftSource, data: left, exists: original, size: review?.targetSize, at: review?.targetModified },
+        { title: '冲突副本', source: rightSource, data: right, exists: true, size: review?.sourceSize, at: review?.sourceModified }].map(side => <div key={side.source.path}>
+        <div className="console-row"><strong>{side.title}</strong>
+          {side.exists && <RecoveryExport web={web} source={side.source} title="导出" />}</div>
+        {!side.exists && <p className="muted">当前文件已不存在。</p>}
+        {side.exists && <small className="archive-target">{side.source.path}</small>}
+        {side.exists && side.size != null && <p className="muted">{formatBytes(side.size)} · {archiveTime(side.at ?? NaN)}</p>}
+        {side.exists && (isText || isImage) && <ResultNotice error={side.data?.error} pending={!side.data} />}
+        {side.exists && isText && !changes && side.data?.text !== undefined && <pre className="file-preview-text">{side.data.text}</pre>}
+        {side.exists && side.data?.image && <img className="file-preview-image" src={side.data.image} alt={side.title} />}
       </div>)}
     </div>}
     <div className="console-actions">
-      <button className="btn" disabled={!review || !original} onClick={() => setKeep('original')}>保留当前文件</button>
-      <button className="btn primary" disabled={!review} onClick={() => setKeep('conflict')}>保留冲突副本</button>
+      <button className="btn" disabled={!writable || !review || !original} onClick={() => setKeep('original')}>保留当前文件</button>
+      <button className="btn primary" disabled={!writable || !review} onClick={() => setKeep('conflict')}>保留冲突副本</button>
     </div>
-    {keep && review && <VerifyDialog title="处理同步冲突" close={() => setKeep(undefined)}
-      run={() => submit(consoleURL('conflict', { space }), { path: item.path, keep })}>
+    {keep && writable && review && <VerifyDialog verify={web} title="处理同步冲突" close={() => setKeep(undefined)}
+      run={() => submit({ path: item.path, keep })}>
       <p className="archive-target">将保留{keep === 'original' ? '当前文件' : '冲突副本'} · {keep === 'original' ? item.original : item.path}</p>
       <p>保留前会归档其他版本。结果会按空间规则同步。</p></VerifyDialog>}
   </Card>;
 }
 
 function ConflictList(selection: Selection) {
-  const records = useConsoleQuery<{ conflicts: Conflict[] }>(consoleURL('versions', { space: selection.space, view: 'conflicts' }));
+  const records = useConflictList(selection.web, selection.space);
   if (!records.value) return <ResultNotice error={records.error} pending={!records.error} />;
   return <Conflicts {...selection} items={records.value.conflicts} />;
 }
 
 function Conflicts({ items, ...selection }: Selection & { items: Conflict[] }) {
   const { initialPath } = selection;
+  const [chosen, setChosen] = useState(new Set<string>());
+  const [batch, setBatch] = useState<Conflict[]>();
+  function toggle(path: string) {
+    const updated = new Set(chosen);
+    if (updated.has(path)) updated.delete(path);
+    else updated.add(path);
+    setChosen(updated);
+  }
   const [selected, setSelected] = useState(() => {
     if (!initialPath) return items[0]?.path;
     const matches = items.filter(value => value.original === initialPath);
@@ -264,9 +253,21 @@ function Conflicts({ items, ...selection }: Selection & { items: Conflict[] }) {
   });
   const item = items.find(value => value.path === selected);
   return <div className="management-split"><Card title="待处理" action={<small className="mono">{items.length} 项</small>}>
+    {items.length > 0 && <div className="console-row">
+      <button type="button" className="text-btn" onClick={() => setChosen(chosen.size ? new Set() :
+        new Set(items.slice(0, maxPairs).map(value => value.path)))}>
+        {chosen.size ? '取消全选' : items.length > maxPairs ? '选择前 ' + maxPairs + ' 项' : '全选'}</button>
+      <button type="button" className="btn" disabled={!chosen.size}
+        onClick={() => setBatch(items.filter(value => chosen.has(value.path)))}>批量预览（{chosen.size}）</button>
+    </div>}
+    {batch && <BatchConflicts web={selection.web} space={selection.space} writable={selection.writable} items={batch}
+      close={archives => { setBatch(undefined); if (archives) selection.refresh(archives); }} />}
     {!items.length && <Blank title="暂无待处理冲突" />}
     {!item && items.length > 0 && <p className="muted" role="status">请从列表重新选择冲突副本。</p>}
-    <ul className="console-list">{items.map(value => <li key={value.path}><button className="console-list-button" aria-current={item?.path === value.path ? 'true' : undefined}
+    <ul className="console-list">{items.map(value => <li key={value.path} className="conflict-choice">
+      <input type="checkbox" checked={chosen.has(value.path)} aria-label={'选择 ' + value.path}
+        disabled={!chosen.has(value.path) && chosen.size >= maxPairs} onChange={() => toggle(value.path)} />
+      <button className="console-list-button" aria-current={item?.path === value.path ? 'true' : undefined}
       onClick={() => setSelected(value.path)}><span className="archive-target"><strong>{value.original}</strong>
         <small className="mono">{value.path} · {archiveTime(value.modifiedAt)}</small></span></button></li>)}</ul>
   </Card>{item && <ConflictDetail key={selection.revision + ':' + item.path} {...selection} item={item} />}</div>;
@@ -276,7 +277,7 @@ export function RecoveryPage({ ws, target, initialView, initialPath, refreshConf
   refreshConflicts: () => void;
   ws: Workspace; target: string | null; initialView?: 'conflicts' | 'versions'; initialPath?: string;
 }) {
-  const spaces = ws.snapshot?.spaces ?? [];
+  const spaces = (ws.snapshot?.spaces ?? []).filter(item => ws.web || item.type !== 'receiveencrypted');
   const [chosen, setChosen] = useState(() => target ?? spaces[0]?.id);
   const first = spaces[0]?.id;
   useEffect(() => { if (!chosen && first) setChosen(first); }, [chosen, first]);
@@ -293,7 +294,7 @@ export function RecoveryPage({ ws, target, initialView, initialPath, refreshConf
   }
   const focus = jump?.space === space ? jump : undefined;
   const path = focus?.path ?? (space === target ? initialPath : undefined);
-  const records = useConsoleQuery<Repository>(space && !search ? consoleURL('versions', { space, view: 'versions' }) : null);
+  const records = useVersions(ws.web, search ? undefined : space);
   const [revision, setRevision] = useState(0);
   const refresh = (archives: Version[] = []) => {
     setCreated(archives);
@@ -301,7 +302,7 @@ export function RecoveryPage({ ws, target, initialView, initialPath, refreshConf
     records.refresh();
     refreshConflicts();
   };
-  const selection = { refresh, revision, writable: !!records.value?.writable, initialPath: path, initialVersion: focus?.id };
+  const selection = { web: ws.web, refresh, revision, writable: !!records.value?.writable, initialPath: path, initialVersion: focus?.id };
   const [policy, setPolicy] = useState<{ space: string; count: string }>();
   useEffect(() => {
     if (policy && (policy.space !== space || !records.value?.policyEditable)) setPolicy(undefined);
@@ -310,17 +311,17 @@ export function RecoveryPage({ ws, target, initialView, initialPath, refreshConf
     const scope = JSON.stringify(spaces.map(({ id, label }) => ({ id, label })));
     return <section className="console-page">
       <header className="page-header"><h1>恢复管理</h1><button className="btn" onClick={() => setSearch(false)}>返回单个空间</button></header>
-      <ArchiveSearch key={scope} scope={scope} open={item => choose(item.space, item)} />
+      <ArchiveSearch web={ws.web} key={scope} scope={scope} open={item => choose(item.space, item)} />
     </section>;
   }
   return <section className="console-page">
-    <header className="page-header"><div className="page-title-wrap"><h1>恢复管理</h1><Tip text="按空间核对冲突、历史版本和冷备快照。跨空间检索可查找归档文件。" /></div><div className="console-actions">
+    <header className="page-header"><div className="page-title-wrap"><h1>恢复管理</h1><Tip text={ws.web ? '按空间核对冲突、历史版本和冷备快照。跨空间检索可查找归档文件。' : '查阅本机留存的版本和冲突副本。可先导出确认，再选择恢复。'} /></div><div className="console-actions">
       <button className="btn" disabled={!spaces.length} onClick={() => setSearch(true)}>跨空间检索</button>
       {spaces.length > 0 && <select className="setting-select" aria-label="恢复来源空间" value={space ?? ''} onChange={event => choose(event.target.value)}>
         {!space && <option disabled value="">请选择空间</option>}
         {spaces.map(item => <option key={item.id} value={item.id}>{item.label || item.id}</option>)}
       </select>}
-      <button className="btn" disabled={!space || !records.value?.policyEditable} onClick={() => space && setPolicy({ space, count: String(records.value?.keep ?? 0) })}>版本保留设置</button>
+      {ws.web && <button className="btn" disabled={!space || !records.value?.policyEditable} onClick={() => space && setPolicy({ space, count: String(records.value?.keep ?? 0) })}>版本保留设置</button>}
       <button className="btn" disabled={!space} onClick={() => refresh()}>刷新</button>
     </div></header>
     <ResultNotice error={records.error} pending={!!space && !records.value} />
@@ -329,18 +330,18 @@ export function RecoveryPage({ ws, target, initialView, initialPath, refreshConf
     {records.value?.engineError && <p className="muted" role="status">当前无法读取部分归档，请检查引擎及归档磁盘。</p>}
     {records.value && !selection.writable && <p className="muted" role="status">当前空间仅可查看和导出文件。</p>}
     {!space && <Card title="同步空间"><Blank title={chosen ? "原空间已不可用，请重新选择" : "暂无可查询空间"} /></Card>}
-    {created.map((item, i) => item.space === space && records.value?.versions.some(v => v.id === item.id && v.path === item.path) &&
+    {created.length > 0 && <div className="recovery-created">{created.map((item, i) => item.space === space && records.value?.versions.some(v => v.id === item.id && v.path === item.path) &&
       <button key={item.id} className="btn archive-target" onClick={() => choose(item.space, item)}>
-        查看本次归档 · {item.reason === 'restore' ? '恢复前文件' : i === 0 ? '冲突副本' : '原文件'} · {item.path}
-      </button>)}
+        查看本次归档 · {item.conflictSource ?? (item.reason === 'restore' ? '恢复前文件' : i === 0 ? '冲突副本' : '原文件')} · {item.path}
+      </button>)}</div>}
     {space && records.value && <Tabs key={JSON.stringify([space, focus?.id])} label="恢复管理分类" initial={focus ? 'versions' : initialView ?? 'conflicts'} items={[
       { id: 'conflicts', label: '冲突处理', content: <ConflictList key={revision} {...selection} space={space} /> },
       { id: 'versions', label: '历史版本', content: <Versions {...selection} space={space} items={records.value.versions}
         disabled={!records.value.engineError && records.value.policy === ''}
-        engineReadable={!records.value.engineError && (records.value.policyEditable && !!records.value.policy || records.value.versions.some(item => item.reason === 'sync'))} /> },
-      { id: 'backups', label: '冷备快照', content: <SpaceBackups key={space} space={space} /> },
+        engineReadable={!records.value.engineError && ((!ws.web || records.value.policyEditable) && !!records.value.policy || records.value.versions.some(item => item.reason === 'sync'))} /> },
+      ...(ws.web ? [{ id: 'backups', label: '冷备快照', content: <SpaceBackups key={space} space={space} /> }] : []),
     ]} />}
-    {space && records.value?.policyEditable && policy?.space === space && <VerifyDialog title="设置同步版本保留" close={() => setPolicy(undefined)} run={async () => {
+    {ws.web && space && records.value?.policyEditable && policy?.space === space && <VerifyDialog title="设置同步版本保留" close={() => setPolicy(undefined)} run={async () => {
       const count = Number(policy.count);
       if (!policy.count || !Number.isInteger(count) || count < 0 || count > 1000) throw new Error('请输入 0 到 1000 之间的整数。');
       await api(consoleURL('versions/policy', { space }), { count }); records.refresh();

@@ -251,6 +251,7 @@ async function resourceSettings() {
 
 async function connectionAndHistory() {
   const writes = [];
+  let strategy;
   const peer = { id: 'Home', name: 'Home', connected: false, paused: false, selectedRoute: 'native', tailnetBound: true };
   const { page, button } = await fixture(webDir, (route, url) => {
     const path = url.pathname;
@@ -268,7 +269,9 @@ async function connectionAndHistory() {
     if (path.endsWith('/devices/network')) {
       const request = route.request().postDataJSON();
       if (request) writes.push(request);
+      if (request?.action === 'device_route') strategy = request.route.startsWith('auto-') ? request.route : undefined;
       return route.fulfill({ json: { authorized: true, bound: true, route: 'native', node: 'home', peers: [],
+        strategy, strategyState: '首选', strategyReason: '首选通道已稳定', lanEvidence: '未知，宿主网卡不可见',
         ...(request?.action === 'device_probe' ? { discovery: 2, probe: 'reachable' } : {}) } });
     }
     return route.fulfill({ json: { items: [], records: [], total: 0 } });
@@ -306,10 +309,38 @@ async function connectionAndHistory() {
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
   await page.locator('#device-policy-panel').getByText(/^同步已连接 · /).waitFor();
   assert(await button('立即连接').isDisabled());
+  await page.getByText('未知，宿主网卡不可见').waitFor();
+  await page.getByText('自动选路 · 关闭').click();
+  const choice = page.getByLabel('首选与备用通道');
+  assert.equal(await choice.locator('option[value^="lan-"]').count(), 0);
+  assert(await button('启用自动选路').isDisabled());
+  await choice.selectOption('auto-tailnet');
+  await button('启用自动选路').click();
+  await page.locator('dialog').getByText(/Tailnet 优先，原生备用/).waitFor();
+  await button('取消').click();
+  assert.equal(writes.length, 2);
+  await choice.selectOption('auto-native');
+  await check('启用自动选路');
+  await page.getByText('首选 · 首选通道已稳定').waitFor();
+  assert.equal(await page.locator('[name=address]').count(), 0);
+  assert(await page.locator('.device-policy-body').evaluate(el => el.scrollWidth <= el.clientWidth));
+  // Manual override is meaningful even if it keeps the current route.
+  await check('原生通道');
+  await page.getByText('自动选路 · 关闭').waitFor();
+  assert.deepEqual(writes.slice(2), [
+    { action: 'device_route', deviceId: 'Home', route: 'auto-native' },
+    { action: 'device_route', deviceId: 'Home', route: 'native' },
+  ]);
+  await choice.selectOption('auto-native');
+  await button('启用自动选路').click();
+  await page.locator('dialog [name=password]').waitFor();
   peer.connected = false;
   peer.paused = true;
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
   await page.getByText('设备已暂停，请先恢复。').waitFor();
+  await page.locator('dialog').waitFor({ state: 'hidden' });
+  assert.equal(writes.length, 4);
+  assert.equal(await choice.count(), 0);
   assert(await button('立即连接').isDisabled() && await button('探寻设备').isDisabled());
   await page.close();
 }
@@ -1054,14 +1085,18 @@ async function desktopDevices() {
         if (command !== 'peer_action') return null;
         const request = args.request;
         if (request.action !== 'device_network') window.actions.push(request);
-        if (['device_network', 'tailnet_unbind', 'tailnet_bind'].includes(request.action)) {
+        if (['device_network', 'device_route', 'tailnet_unbind', 'tailnet_bind'].includes(request.action)) {
           const peer = snapshot.devices.find(item => item.id === request.deviceId);
-          if (request.action !== 'device_network') {
+          if (request.action === 'device_route') {
+            peer.strategy = request.route.startsWith('lan-') ? request.route : undefined;
+          } else if (request.action !== 'device_network') {
             peer.tailnetBound = request.action === 'tailnet_bind';
             peer.tailnetAutoBound = false;
             peer.tailnetAutoBlocked = !peer.tailnetBound;
           }
           return { authorized: true, bound: peer.tailnetBound, route: peer.selectedRoute,
+            strategy: peer.strategy, strategyState: '局域网优先', strategyReason: '等待可用地址',
+            lanVerified: peer.lanVerified, lanEvidence: peer.lanVerified ? '已核对 TCP 流量' : '未知，未观察到局域网流量',
             node: peer.tailnetBound ? 'node-target' : undefined,
             tailnetAutoBound: peer.tailnetAutoBound, tailnetAutoBlocked: peer.tailnetAutoBlocked,
             peers: [{ id: 'node-target', name: 'Laptop Tailnet', address: '100.64.1.2', online: true }] };
@@ -1210,6 +1245,26 @@ async function desktopDevices() {
   await row.getByRole('button', { name: '管理策略' }).click();
   const panel = page.locator('#device-policy-panel');
   await panel.getByText('Tailnet 已自动关联', { exact: false }).waitFor();
+  await panel.getByText('未知，未观察到局域网流量').waitFor();
+  await panel.getByText('自动选路 · 关闭').click();
+  const routeChoice = panel.getByLabel('首选与备用通道');
+  assert.equal(await routeChoice.locator('option[value^="lan-"]').count(), 2);
+  assert(await routeChoice.locator('option[value="lan-tailnet"]').isDisabled());
+  await page.evaluate(id => { window.deviceSnapshot.devices.find(item => item.id === id).lanVerified = true; }, target);
+  await button('刷新节点').click();
+  await panel.getByText('已核对 TCP 流量').waitFor();
+  await routeChoice.selectOption('lan-tailnet');
+  await button('启用自动选路').click();
+  const verifyRoute = dialog('确认设备网络操作');
+  await verifyRoute.getByText(/物理网卡/).waitFor();
+  assert.equal(await verifyRoute.locator('input[type=password]').count(), 0);
+  await verifyRoute.getByRole('button', { name: '确认', exact: true }).click();
+  await panel.getByText('局域网优先 · 等待可用地址').waitFor();
+  await button('原生通道').click();
+  await panel.getByText('自动选路 · 关闭').click();
+  expected.push({ action: 'device_route', deviceId: target, route: 'lan-tailnet' },
+    { action: 'device_route', deviceId: target, route: 'native' });
+  assert.deepEqual(await actions(), expected);
   assert.equal(await button('原生通道').getAttribute('aria-pressed'), 'true');
   await button('解除绑定').click();
   await panel.getByText('已手动解除绑定', { exact: false }).waitFor();
@@ -1276,7 +1331,10 @@ async function desktop() {
           else window.destroyed = true;
         }
         if (command === 'plugin:window|destroy') throw new Error('Unexpected destroy capability');
-        if (command === 'snapshot') return snapshot;
+        if (command === 'snapshot') {
+          snapshot.observedAt = snapshot.spaces[0].peers[0].observedAt = new Date().toISOString();
+          return structuredClone(snapshot);
+        }
         if (command === 'activity_queue') return { partial: false, items: [
           { space: 'A', path: entry.path, direction: 'receive', state: 'syncing', done: 50, size: 100, rate: 200 },
         ] };

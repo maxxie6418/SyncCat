@@ -4,7 +4,6 @@ import type { Workspace } from './useWorkspace';
 import { Directory, ServerFiles } from './web/FilesPage';
 import { useDrafts } from './FileDrafts';
 import { leaveNote } from './PrivateNote';
-import './browser.css';
 
 export function BrowserView({ ws, selectedId, onSelect, initialPath, showRecovery }: {
   ws: Workspace; selectedId: string | null; onSelect: (id: string) => void; initialPath?: string;
@@ -36,7 +35,7 @@ export function BrowserView({ ws, selectedId, onSelect, initialPath, showRecover
       </select>}
     </header>
     {space?.type === 'receiveencrypted' ? <Card title="加密副本"><Blank title="本机仅保管密文，请在可信设备查看原件。" /></Card> : space && ws.web ? <ServerFiles key={space.id} spaceId={space.id} initialPath={target} ws={ws} showRecovery={showRecovery} />
-      : space && ws.desktopConnected ? <Directory key={space.id} space={space.id} writable local localRoot={space.path} initialPath={target} ws={ws} />
+      : space && ws.desktopConnected ? <Directory key={space.id} space={space.id} writable local localRoot={space.path} initialPath={target} ws={ws} showRecovery={showRecovery} />
         : <Card title="同步空间"><Blank title={space ? '等待桌面客户端接入' : ready ? '暂无可浏览空间' : '等待读取同步空间'} />
           {latest && <p role="status">草稿已暂存于当前会话。连接恢复后将重新核对权限和文件版本。</p>}
         </Card>}

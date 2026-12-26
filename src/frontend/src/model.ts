@@ -1,4 +1,6 @@
 export interface Space {
+  priorityCandidate?: boolean;
+  priorityUntil?: number;
   devices?: {deviceID: string; encrypted?: boolean}[];
   errorCount?: number;
   watchFailed?: boolean;
@@ -13,6 +15,7 @@ export interface Space {
   type?: SyncMode | 'receiveencrypted';
   state: string;
   issue?: string;
+  receiveOnlyChanged?: number;
   localFiles?: number;
   localBytes?: number;
   peers?: PeerProgress[];
@@ -170,6 +173,8 @@ export interface PeerProgress {
 export type SpaceStorage = 'default' | 'nas';
 
 export interface Snapshot {
+  peerSessions?: boolean;
+  peerRequests?: number;
   listenerChanged?: number;
   appVersion: string;
   expectedEngineVersion: string;
@@ -287,6 +292,7 @@ export interface TailnetStatus {
   problem?: string;
 }
 
+export type RouteStrategy = 'auto-native' | 'auto-tailnet' | 'lan-native' | 'lan-tailnet';
 export interface DeviceNetwork {
   discovery?: number;
   probe?: 'reachable' | 'unconfirmed' | 'unavailable';
@@ -297,6 +303,11 @@ export interface DeviceNetwork {
   tailnetAutoBound?: boolean;
   tailnetAutoBlocked?: boolean;
   route: 'native' | 'tailnet';
+  strategy?: RouteStrategy;
+  strategyState?: string;
+  strategyReason?: string;
+  lanEvidence?: string;
+  lanVerified?: boolean;
   peers: { id: string; name: string; address: string; online: boolean }[];
 }
 

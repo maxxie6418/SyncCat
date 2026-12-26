@@ -124,6 +124,8 @@ docker compose -p synccat -f compose.yaml -f compose.nas.yaml exec -T synccat te
 
 ## 独立冷备
 
+本分支镜像的 WebDAV 冷备使用[锁定版本的 rclone](../../scripts/rclone.lock.json)。升级沿用原凭据文件。请填写最终 HTTPS 目录，避免依赖跨主机或跨端口跳转传递认证信息。自建镜像若更换 rclone 版本，WebDAV 任务会在发送凭据前停止。桌面端的网盘账号与本节的服务端备份计划分开保存。
+
 服务节点使用 Restic 创建加密快照。独立备份卷挂载到 `/backups`。如果备份需要抵御宿主磁盘损坏，用单独的物理存储替代默认命名卷。恢复任务写入 `/backups/restore-*` 隔离目录并校验快照中的文件。
 
 将凭据目录以只读方式挂载到 `/run/synccat-backup-secrets`，文件仅供容器运行用户（UID 10001）访问。在目录中以 `<凭据名>.json` 保存 Restic `password`。S3 仓库同时提供 `accessKeyId`、`secretAccessKey` 和可选的 `region`。WebDAV 需要 `webdavUser` 和 `webdavPassword`。部署工具可以挂载凭据文件，网页只填写凭据名。
@@ -139,6 +141,10 @@ docker compose -p synccat -f compose.yaml -f compose.nas.yaml exec -T synccat te
 使用内嵌 Tailnet 时，从「设备管理 → 本机资料」启用并授权此服务节点。已配对的新版 SyncCat 节点在同一 Tailnet 内核对身份后自动关联，可以在「管理策略」中查看、手动绑定或解除关联。使用 Tailnet 传输文件还需选择「Tailnet 通道」。原生 TCP 和 QUIC 继续沿用现有 Compose 端口。授权和切换需要管理员复验，Tailnet 状态保存在当前节点的状态卷。
 
 自动关联和定期更新设备名称使用应用内 Tailnet TCP 22001，文件同步桥使用 TCP 22000。两端的 Tailnet 访问策略需允许相应连接。无需额外映射宿主机端口。仅登录宿主机的 Tailscale 不会代替 SyncCat 授权。备注只保存在当前服务节点，清空后恢复最近收到的对端名称。
+
+本分支的 Web 管理端可在「同步空间 → 分享 → 邀请新设备」定向邀请同账号的应用节点。接收端在「设备管理 → 设备请求」核对设备 ID，分别确认配对和空间，再选择已授权存储中的空目录。发给已配对设备时仍可使用原有分享入口。
+
+已配对且绑定的设备可在「管理策略 → 主动测速」请求内嵌 Tailnet 测速。对端需单独同意，每方向最多 10 秒或 64 MiB。Docker 不提供物理局域网测速。两类请求共用内嵌 Tailnet TCP 22002，只需允许相应的组网访问，无需增加 Compose 端口映射。旧版或端口不可用时仍可用普通邀请链接和同步流量记录。[操作和限制](../../desktop/README.md#授权测速)
 
 1. 在服务节点开放配对窗口，用 `status` 查阅容器的 `deviceId`。
 

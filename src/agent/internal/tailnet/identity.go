@@ -16,6 +16,7 @@ import (
 	"tailscale.com/atomicfile"
 	"tailscale.com/client/local"
 	"tailscale.com/net/tsaddr"
+	"tailscale.com/tailcfg"
 	"tailscale.com/tsnet"
 )
 
@@ -26,6 +27,11 @@ var errIdentity = errors.New("设备或 Tailnet 身份已变化，无法自动�
 // IdentityNetwork is a snapshot captured under the manager gate. Only the
 // snapshot, never the Manager, is used for the handshake outside that gate.
 type IdentityNetwork struct {
+	owner         tailcfg.UserID
+	sessionSelf   sessionIdentity
+	sessionPeers  map[string]sessionIdentity
+	sessionDial   map[string]bool
+	revocations   map[string]uint64
 	Self, Tailnet string
 	Peers         []IdentityPeer
 	server        *tsnet.Server
@@ -35,6 +41,7 @@ type IdentityNetwork struct {
 }
 
 type IdentityPeer struct {
+	sameOwner  bool
 	Node, Name string
 	Addresses  []netip.Addr
 	Online     bool
@@ -50,14 +57,17 @@ func (m *Manager) IdentityNetwork(ctx context.Context) (*IdentityNetwork, error)
 		return nil, err
 	}
 	scope, valid := scopeOf(status)
-	if !valid || status.Self.Expired {
+	now := time.Now()
+	if !valid || status.Self.Expired || status.Self.KeyExpiry != nil && !status.Self.KeyExpiry.IsZero() && !status.Self.KeyExpiry.After(now) {
 		return nil, nil
 	}
 	view := &IdentityNetwork{
 		Self: scope.Self, Tailnet: scope.Tailnet, server: m.server, client: m.client,
 		addresses: make(map[netip.Addr]string), names: make(map[string]string),
+		sessionSelf: sessionNode(status.Self, status.TailscaleIPs), sessionPeers: make(map[string]sessionIdentity),
+		revocations: maps.Clone(m.revocations), sessionDial: make(map[string]bool),
 	}
-	now := time.Now()
+	view.owner = accountOwner(status, status.Self, now)
 	for _, peer := range status.Peer {
 		if peer == nil || peer.ID == "" || string(peer.ID) == scope.Self || !peer.InNetworkMap ||
 			peer.ShareeNode || peer.AltSharerUserID != 0 || peer.Expired ||
@@ -65,6 +75,7 @@ func (m *Manager) IdentityNetwork(ctx context.Context) (*IdentityNetwork, error)
 			continue
 		}
 		item := IdentityPeer{Node: string(peer.ID), Name: peerName(peer), Online: peer.Online}
+		item.sameOwner = view.owner != 0 && accountOwner(status, peer, now) == view.owner
 		item.IsSyncCat = strings.HasPrefix(strings.ToLower(peer.HostName), "synccat-") ||
 			strings.HasPrefix(strings.ToLower(item.Name), "synccat-")
 		if _, duplicate := view.names[item.Node]; duplicate {
@@ -88,7 +99,19 @@ func (m *Manager) IdentityNetwork(ctx context.Context) (*IdentityNetwork, error)
 		if len(item.Addresses) != 0 {
 			view.names[item.Node] = item.Name
 			view.Peers = append(view.Peers, item)
+			view.sessionPeers[item.Node] = sessionNode(peer, item.Addresses)
+			if item.Online && item.sameOwner && item.IsSyncCat {
+				view.sessionDial[item.Node] = true
+			}
 		}
+	}
+	for device, entry := range m.bindings {
+		if entry.Scope == scope && !m.autoBlocked[device] {
+			view.sessionDial[entry.Node] = true
+		}
+	}
+	if m.bindingError != nil || m.blockError != nil {
+		view.sessionDial = nil
 	}
 	slices.SortFunc(view.Peers, func(a, b IdentityPeer) int { return strings.Compare(a.Node, b.Node) })
 	return view, nil
@@ -96,7 +119,7 @@ func (m *Manager) IdentityNetwork(ctx context.Context) (*IdentityNetwork, error)
 
 func (view *IdentityNetwork) SameNode(other *IdentityNetwork) bool {
 	return view != nil && other != nil && view.server == other.server && view.client == other.client &&
-		view.Self == other.Self && view.Tailnet == other.Tailnet
+		view.Self == other.Self && view.Tailnet == other.Tailnet && view.owner == other.owner && view.sessionSelf.same(other.sessionSelf)
 }
 
 func (view *IdentityNetwork) NodeForIP(ip netip.Addr) string {

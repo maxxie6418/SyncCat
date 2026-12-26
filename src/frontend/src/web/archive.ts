@@ -1,4 +1,4 @@
-export type Version = { id: string; space: string; path: string; reason: string; size: number; modifiedAt: number; archivedAt: number };
+export type Version = { id: string; space: string; path: string; reason: string; size: number; modifiedAt: number; archivedAt: number; conflictSource?: string };
 
 export function directoryOf(path: string) {
   return path.slice(0, path.lastIndexOf('/') + 1);

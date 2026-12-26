@@ -117,6 +117,7 @@ func serve(args []string) error {
 		observation := observe.New(*state, os.Getenv("SYNCCAT_OBSERVATION_OFF") == "1")
 		defer observation.Close()
 		network.ObserveBridgeChanges(observation.Bridge)
+		network.ObserveRouteChanges(observation.Route)
 		console = &webadmin.Console{Manager: manager, Tailnet: network, Observation: observation, State: *state, Gate: gate}
 		console.UpdateFeed = updatefeed.Client{Version: appVersion, PublicKey: updatePublicKey}
 		console.UpdateSocket = os.Getenv("SYNCCAT_UPDATE_SOCKET")
@@ -127,6 +128,7 @@ func serve(args []string) error {
 				return network.BindInvite(ctx, manager, device, address, added)
 			},
 		})
+		console.Invites.StartPeers(ctx, network)
 		defer console.Invites.Close()
 		activity, activityErr := webadmin.OpenActivity(*state)
 		if activityErr != nil {

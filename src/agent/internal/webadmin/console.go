@@ -30,6 +30,8 @@ type Console struct {
 	Activity     *Activity
 	Backups      *Backups
 	export       *localExport
+	recovery     map[string]*recoveryJob
+	recoveryGate chan struct{}
 	directories  directoryCache
 	State        string
 	Gate         chan struct{}
@@ -62,6 +64,7 @@ func (a *webAdmin) consoleHandler(c *Console) http.Handler {
 	mux.HandleFunc("GET /api/console/version", c.getVersion)
 	mux.HandleFunc("POST /api/console/version/restore", a.requireVerification(c.restoreVersion))
 	mux.HandleFunc("POST /api/console/versions/policy", a.requireVerification(c.versionsPolicy))
+	mux.HandleFunc("POST /api/console/conflict/export", c.exportConflictZIP)
 	mux.HandleFunc("POST /api/console/conflict", a.requireVerification(c.resolveConflict))
 	mux.HandleFunc("GET /api/console/activity", c.activityList)
 	mux.HandleFunc("GET /api/console/activity/conflicts", c.conflictNotices)
@@ -251,6 +254,9 @@ func (c *Console) decorate(ctx context.Context, snapshot syncthing.Snapshot) syn
 	snapshot.VolumeName = os.Getenv("SYNCCAT_VOLUME_NAME")
 	c.Manager.DescribeStorage(&snapshot)
 	connectivity.Decorate(ctx, &snapshot, c.Tailnet)
+	if c.Invites != nil {
+		c.Invites.DecoratePeers(&snapshot)
+	}
 	c.Activity.FillDeviceDetails(ctx, snapshot.Devices)
 	snapshot.ActivityAvailable = c.Activity != nil
 	snapshot.ActivityRetention = c.Activity.Retention()

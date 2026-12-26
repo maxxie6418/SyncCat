@@ -1,0 +1,18 @@
+{
+  "version": "v1.76.1",
+  "checksums": "https://downloads.rclone.org/v1.76.1/SHA256SUMS",
+  "license": "https://raw.githubusercontent.com/rclone/rclone/v1.76.1/COPYING",
+  "licenseSha256": "8cd2e9e750b90a04b7d82dbbca3930c696ae0309d7c10464f90a44f45754cd04",
+  "assets": {
+    "x86_64-pc-windows-msvc": {
+      "archive": "rclone-v1.76.1-windows-amd64.zip",
+      "sha256": "dd427474e0cdb8bf1461c742340c893f153ec7bede92e5c1c80659248ec1dfa8",
+      "executableSha256": "a85e45ea173c71fba29698c784a2af6173a3baafc522e67b409c3de6c4ad80c7"
+    },
+    "x86_64-unknown-linux-gnu": {
+      "archive": "rclone-v1.76.1-linux-amd64.zip",
+      "sha256": "76e009a1d5d9325eeec3f9e0f6140c48f7b06a8cc66cec4d8ce8f1024ffa6c31",
+      "executableSha256": "61cf690cecc327eb3d9cfa0fcb2555f1a068c580ab59ae2bbd87f15ddd9c2192"
+    }
+  }
+}

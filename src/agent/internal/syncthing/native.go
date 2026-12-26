@@ -29,7 +29,8 @@ type PolicyChange struct {
 }
 
 func (q NativeRequest) Write() bool {
-	return q.Revert != nil || q.Network != nil || q.Kind == "priority" || q.Change != nil
+	return q.Revert != nil || q.Network != nil || q.Kind == "priority" || q.Change != nil ||
+		q.Kind == "priority_begin" || q.Kind == "priority_cancel" || q.Kind == "focus_add" || q.Kind == "focus_remove" || q.Kind == "focus_scan"
 }
 
 type nativeItem struct {
@@ -90,6 +91,12 @@ func (m *Manager) Native(ctx context.Context, q *NativeRequest) (any, error) {
 	space, err := m.find(ctx, q.Space)
 	if err != nil || space.MarkerName == pendingMarker || space.Mode == "receiveencrypted" {
 		return nil, errNative
+	}
+	switch q.Kind {
+	case "priority_begin", "priority_cancel":
+		return m.requestPriority(ctx, space.ID, q.Kind == "priority_cancel")
+	case "focus", "focus_add", "focus_remove", "focus_scan":
+		return m.focus(space, *q)
 	}
 	if q.Kind == "policy" {
 		return m.folderPolicy(ctx, space, q.Change)

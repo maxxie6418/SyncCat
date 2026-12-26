@@ -49,6 +49,7 @@ try {
     if (url.pathname.startsWith('/api/auth/')) return route.fulfill({ json: { signedIn: true } });
     if (url.pathname.startsWith('/api/console/')) {
       const key = url.pathname.slice('/api/console/'.length);
+      if (key === 'workspace') snapshot.observedAt = spaces[0].peers[0].observedAt = new Date().toISOString();
       if (key === 'file/availability') {
         lookups++;
         assert.equal(url.searchParams.get('space'), 'space-0');

@@ -4,7 +4,8 @@ import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { chromium } from 'playwright-core';
 
-const browser = await chromium.launch({channel:'chrome',headless:true});
+const browser = await chromium.launch(process.env.SYNCCAT_TEST_CHROME
+  ? { executablePath: process.env.SYNCCAT_TEST_CHROME } : { channel: 'chrome' });
 try {
   const page = await browser.newPage({viewport:{width:1440,height:900}});
   page.setDefaultTimeout(5000);

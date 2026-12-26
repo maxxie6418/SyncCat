@@ -13,7 +13,59 @@ export interface CreatedLinkInvite extends LinkInviteInfo {
   code: string;
 }
 
+export type ProbePath = 'tailnet' | 'lan-tcp';
+export type ProbeDirection = 'both' | 'upload' | 'download';
+
+interface ProbeLimits {
+  direction: ProbeDirection;
+  maxMiB: number;
+  seconds: number;
+}
+
+interface ProbeSample {
+  bytes: number;
+  elapsedMs: number;
+  bytesPerSecond: number;
+}
+
+export interface PeerSession extends Partial<ProbeLimits> {
+  sessionId: string;
+  kind: 'invite' | 'probe';
+  incoming: boolean;
+  state: 'waiting' | 'running' | 'complete' | 'cancelled' | 'failed' | 'expired';
+  expiresAt: string;
+  deviceId: string;
+  name: string;
+  message?: string;
+  folderId?: string;
+  label?: string;
+  mode?: LinkInviteInfo['mode'];
+  path?: ProbePath;
+  report?: {
+    path: ProbePath;
+    direction: ProbeDirection;
+    latencyMs: number;
+    upload?: ProbeSample;
+    download?: ProbeSample;
+  };
+}
+
+export interface PeerStatus {
+  available: boolean;
+  targets: { node: string; name: string }[];
+  sessions: PeerSession[];
+}
+
+export type PeerAction =
+  | { action: 'peer_invite'; node: string; folderId: string; mode: LinkInviteInfo['mode'] }
+  | ({ action: 'peer_probe'; deviceId: string; path: ProbePath; consent: true } & ProbeLimits)
+  | { action: 'peer_join'; sessionId: string; pair: true; share: true; directory?: string; storage?: SpaceStorage }
+  | ({ action: 'peer_allow'; sessionId: string; consent: true } & ProbeLimits)
+  | { action: 'peer_cancel' | 'peer_dismiss'; sessionId: string };
+
 export type LinkInviteRequest =
+  | { action: 'peer_status' }
+  | PeerAction
   | { action: 'create'; folderId: string; mode: LinkInviteInfo['mode']; password: string }
   | { action: 'revoke'; folderId: string }
   | { action: 'inspect'; link: string; password?: string }

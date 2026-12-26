@@ -71,6 +71,9 @@ func (m *Manager) applyTailnet(ctx context.Context, engine peerWriter, device st
 		selected = *entry.Route
 	}
 	if !selected.owns(addresses) {
+		if entry.Preference != nil && len(entry.Preference.Original) != 0 && !slices.Equal(addresses, bridgeAddress(entry.Preference.LAN)) {
+			return errors.New("局域网地址已由外部修改，请先核对连接策略。")
+		}
 		if !explicit {
 			if selected.Resume {
 				return errors.New("设备地址已由外部修改。")
@@ -172,6 +175,7 @@ func (m *Manager) MaintainRoutes(ctx context.Context, engine RouteEngine) {
 		return
 	}
 	networkReady := m.RefreshBridge(ctx, endpoint, peers) == nil && m.server != nil
+	defer m.updateStrategies(ctx, engine, peers)
 	for device, entry := range m.bindings {
 		if entry.Route == nil || !slices.Contains(peers, device) {
 			continue
@@ -215,6 +219,7 @@ func (m *Manager) MaintainRoutes(ctx context.Context, engine RouteEngine) {
 // PreserveUserPause prevents recovery of a temporary route pause from undoing
 // a pause that the user has since explicitly requested.
 func (m *Manager) PreserveUserPause(device string) error {
+	m.revokeSessions(device)
 	entry := m.bindings[device]
 	if entry.Route == nil || !entry.Route.Resume {
 		return nil

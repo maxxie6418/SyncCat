@@ -11,6 +11,7 @@ import { ResultNotice } from './web/consoleState';
 import { PeerConfirm, useInvalidation } from './PeerConfirm';
 import { Modal } from './Modal';
 import { SendLinkDialog } from './LinkInvites';
+import { usePeerActions } from './PeerSessions';
 import { SpaceStorageSelect } from './SpaceStorageSelect';
 import { desktop } from './runtime';
 import { SyncModeSelect } from './SyncModeSettings';
@@ -71,8 +72,8 @@ export function SpaceActivity({ space, ws, openActivity, conflicts, showConflict
   </section>;
 }
 
-function ShareMenu({ disabled, available, invite }: {
-  disabled: boolean; available: boolean; invite: (kind: 'device' | 'link') => void;
+function ShareMenu({ disabled, available, invite, directed }: {
+  disabled: boolean; available: boolean; invite: (kind: 'device' | 'link') => void; directed?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const group = useRef<HTMLDivElement>(null);
@@ -98,6 +99,7 @@ function ShareMenu({ disabled, available, invite }: {
       onClick={() => setOpen(!open)}>分享<Icon name="next" /></button>
     {open && <div className="sp-share-choices" role="group" aria-label="分享方式">
       {available && <button type="button" className="btn" disabled={disabled} onClick={() => { close(); invite('device'); }}>邀请设备</button>}
+      {directed && <button type="button" className="btn" disabled={disabled} onClick={() => { close(); directed(); }}>邀请新设备</button>}
       <button type="button" className="btn" disabled={disabled} onClick={() => { close(); invite('link'); }}>邀请链接</button>
     </div>}
   </div>;
@@ -110,6 +112,8 @@ export function SpaceSharing({ space, ws, openDevice, openQueue, showConflict, c
 }) {
   const [selected, setSelected] = useState('');
   const [inviting, setInviting] = useState<'device' | 'link'>();
+  const openPeer = usePeerActions();
+  const directed = openPeer && !space.paused ? () => openPeer({ kind: 'invite', folderId: space.id }) : undefined;
   const [checking, setChecking] = useState(false);
   const [encrypted, setEncrypted] = useState(false);
   const [savingKey, setSavingKey] = useState(false);
@@ -164,8 +168,9 @@ export function SpaceSharing({ space, ws, openDevice, openQueue, showConflict, c
     action={<div className="sp-tools">
       {rows.length > 0 && <button type="button" className="btn" disabled={disabled} onClick={() => setChecking(true)}>同步检测</button>}
       <button className="btn sp-invite" type="button" disabled={disabled || !available.length} title={!available.length ? noCandidate : undefined} onClick={() => setInviting('device')}>邀请设备</button>
+      {directed && <button className="btn sp-invite" type="button" disabled={disabled} onClick={directed}>邀请新设备</button>}
       <button className="btn sp-invite" type="button" disabled={disabled} onClick={() => setInviting('link')}>邀请链接</button>
-      <ShareMenu disabled={disabled} available={available.length > 0} invite={setInviting} />
+      <ShareMenu disabled={disabled} available={available.length > 0} invite={setInviting} directed={directed} />
     </div>}>
     {space.paused && <small>本机空间已暂停，可在上方恢复同步。</small>}
     {rows.length > 0 && <div className="share-table">

@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
 import type { Conflicts } from './useConflicts';
-import { navigation } from './layout';
+import { pagesFor } from './layout';
 import type { Page } from './layout';
 import { spaceStatus } from './model';
 import { Badge, Icon } from './ui';
@@ -26,7 +26,7 @@ function syncLabel(snapshot: Snapshot) {
 export function Sidebar({ ws, page, navigate, conflicts }: { conflicts?: Conflicts; ws: Workspace, page: Page, navigate: (page: Page) => void }) {
   const { snapshot } = ws;
   const count = conflicts?.items.length;
-  const items = navigation.filter(item => ws.web || !('webOnly' in item));
+  const items = pagesFor(ws.web);
   const currentTitle = items.find(item => item.id === page)?.title;
   const status = ws.health;
   const ready = snapshot?.engineState === 'ready';
@@ -132,6 +132,9 @@ export function Sidebar({ ws, page, navigate, conflicts }: { conflicts?: Conflic
         navigate(item.id);
       }}>
         <span>{item.title}</span>
+        {item.id === 'devices' && snapshot?.peerSessions && snapshot.peerRequests ? <span aria-hidden="true" title="待确认的设备请求">
+          <Badge status={{ tone: 'warning', label: String(snapshot.peerRequests) }} />
+        </span> : null}
         {item.id === 'recovery' && count ? <span aria-hidden="true" title="近期活动中确认仍待处理的冲突">
           <Badge status={{ tone: 'warning', label: String(count) + (conflicts?.partial ? '+' : '') }} />
         </span> : null}

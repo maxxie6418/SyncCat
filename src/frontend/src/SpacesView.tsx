@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { FolderStats, NativeList, PolicyDialog } from './NativeTools';
+import { FocusControl, SpacePriority, FolderStats, NativeList, PolicyDialog } from './NativeTools';
 import { spaceAccent, spaceMeter } from './spaceProgress';
 import { scanProgress } from './model';
 import { ResourceSettingsDialog } from './ResourceSettingsDialog';
@@ -20,7 +20,6 @@ import { SpaceBackupPlans } from './web/BackupPage';
 import type { VersionSettings } from './runtime';
 import { api } from './web/requests';
 import { consoleURL, ResultNotice, useResourceQuery, VerifyDialog } from './web/consoleState';
-import './spaces.css';
 
 type Props = {
   ws: Workspace; selectedId: string | null; onSelect: (id: string | null) => void;
@@ -252,6 +251,7 @@ function Details({ space, ws, change, openBrowser, openActivity, showConflict, o
           <button className="btn" disabled={disabled} onClick={() => change({ kind: 'policy', space })}>编辑策略</button></div>
         {space.type === 'receiveonly' && <div><div><strong>只接收差异</strong><small>只读检查本地新增、修改和删除</small></div>
           <button className="btn" disabled={disabled || space.paused} onClick={() => change({ kind: 'changes', space })}>检查本地改动</button></div>}
+        {(space.priorityCandidate || !!space.priorityUntil) && <SpacePriority ws={ws} space={space} />}
         <div><div><strong>空间资源策略</strong><small>调整监听延迟、复制和哈希并发</small></div>
           <button className="btn" disabled={disabled} onClick={() => change({ kind: 'resources', space })}>编辑资源策略</button></div>
         <div><div><strong>忽略规则</strong><small>.stignore</small></div>
@@ -390,13 +390,15 @@ export function SpacesView({ ws, selectedId, onSelect, focusInvitations, startCr
           const status = !meter ? spaceStatus(item) : meter.done
             ? { label: '已追平', tone: 'good' as const }
             : { label: (item.state === 'scanning' ? '扫描中 ' : '对端 ') + Math.floor(meter.value) + '%', tone: 'active' as const };
-          return <button key={item.id} type="button" className="sp-entry" ref={selected?.id === item.id ? selectedEntry : undefined} aria-current={selected?.id === item.id ? 'true' : undefined} onClick={() => selectSpace(item.id)}>
+          return <Fragment key={item.id}><button type="button" className="sp-entry" ref={selected?.id === item.id ? selectedEntry : undefined} aria-current={selected?.id === item.id ? 'true' : undefined} onClick={() => selectSpace(item.id)}>
             <span className="sp-entry-head"><span className="sp-name"><span style={{ color: accents.get(item.id) }}><Icon name="folderOpen" /></span><strong>{item.label || item.id}</strong></span><Badge status={status} /></span>
             <span className="sp-meta"><span className="mono" title={item.path}>{item.path}</span>{indexedSize(item) && <small>{indexedSize(item)}</small>}</span>
             {meter && <span className="sp-track" title={meter.label + ' · ' + Math.floor(meter.value) + '%'}>
               <span style={{ width: meter.value + '%', background: meter.done ? 'var(--green)' : 'var(--brand)' }} />
             </span>}
-          </button>;
+          </button>
+          <FocusControl ws={ws} space={item.id} paused={item.paused} />
+          </Fragment>;
         })}
         {compact && locating && <div role="status" className="sp-list-empty">{emptyTitle}</div>}
         {!visible.length && !locating && <div className="sp-list-empty">{compact ? emptyTitle : ready ? spaces.length ? '未找到匹配项' : '尚未添加文件夹' : '暂无可显示的目录'}

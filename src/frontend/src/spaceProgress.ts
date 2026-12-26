@@ -125,6 +125,11 @@ export function syncCheck(space: Space, target: string, devices: Device[] | null
   if (progress === 'unknown') return unknown('缺少本轮有效进度，请重新检测。');
   if (space.state !== 'idle') return waiting('本机空间仍在处理变更，完成后将自动更新。');
   if (progress === 'pending') return waiting('目标设备尚未追平，请查看待同步项和待删除项。');
+  if (space.type === 'receiveonly') {
+    if (!Number.isSafeInteger(space.receiveOnlyChanged) || space.receiveOnlyChanged! < 0)
+      return unknown('本机仅接收，本地修改不会发送，当前差异数未知。');
+    if (space.receiveOnlyChanged) return waiting('本机有 ' + space.receiveOnlyChanged + ' 项本地修改不会发送到目标设备。');
+  }
   if (conflicts?.count) return waiting('本机发现近期冲突副本，请先核对。');
   if (!conflicts || conflicts.partial) return unknown('近期冲突记录未完整读取。');
   return { label: '对端索引已追平', tone: 'good', reason: space.type === 'receiveonly'

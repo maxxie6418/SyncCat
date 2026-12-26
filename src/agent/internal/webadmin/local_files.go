@@ -35,6 +35,18 @@ type localPreview struct {
 	MIME  string `json:"mime,omitempty"`
 }
 
+func (c *Console) localSpacePath(ctx context.Context, space string) (string, error) {
+	if c.Manager == nil {
+		return "", errPath
+	}
+	result, err := c.Manager.Action(ctx, syncthing.Request{Action: "space_path", ID: space})
+	location, ok := result.(string)
+	if err != nil || !ok || !filepath.IsAbs(location) {
+		return "", errPath
+	}
+	return location, nil
+}
+
 // LocalFile is called through the desktop's private sidecar. Configure the root
 // through the engine before this operation can read or modify a relative path.
 func (c *Console) LocalFile(ctx context.Context, req LocalFileRequest) (any, error) {
@@ -45,10 +57,9 @@ func (c *Console) LocalFile(ctx context.Context, req LocalFileRequest) (any, err
 	if err != nil {
 		return nil, err
 	}
-	result, err := c.Manager.Action(ctx, syncthing.Request{Action: "space_path", ID: req.Space})
-	location, ok := result.(string)
-	if err != nil || !ok || !filepath.IsAbs(location) {
-		return nil, errPath
+	location, err := c.localSpacePath(ctx, req.Space)
+	if err != nil {
+		return nil, err
 	}
 	root, err := os.OpenRoot(location)
 	if err != nil {

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { VersionDialog, useLastBatches } from './SyncHistory';
 import { Modal } from './Modal';
 import { deviceEvidence, deviceSyncStatus, spaceStatus, type Space } from './model';
 import { progressText, syncCheck } from './spaceProgress';
@@ -12,6 +13,9 @@ export function SpaceCheck({ ws, space, current, close, openDevice, openQueue, s
 }) {
   const { snapshot, refresh } = ws;
   const [target, setTarget] = useState(space.peers?.[0]?.deviceId ?? '');
+  const [file, setFile] = useState('');
+  const [checkingFile, setCheckingFile] = useState(false);
+  const last = useLastBatches(ws, space.id).get(target);
   const [baseline, setBaseline] = useState(snapshot);
   const [revision, setRevision] = useState(0);
   const [scanError, setScanError] = useState('');
@@ -57,6 +61,10 @@ export function SpaceCheck({ ws, space, current, close, openDevice, openQueue, s
     await refresh();
   }
 
+  if (checkingFile) return <VersionDialog ws={ws} space={space.id} path={file} close={() => {
+    setCheckingFile(false);
+    void check(false);
+  }} />;
   return <Modal title="同步检测" size="medium" className="space-check" busy={scanning} onCancel={close}
     onSubmit={event => { event.preventDefault(); void check(false); }}
     actions={<>
@@ -86,12 +94,22 @@ export function SpaceCheck({ ws, space, current, close, openDevice, openQueue, s
       </> : '未知'}</dd></div>
       <div><dt>对端索引</dt><dd>{peer ? <>{(peer.stale || !current) && '上次观测 · '}{progressText(peer)}</> : '未知'}
         {observed && Number.isFinite(observed.getTime()) && <time className="mono">{observed.toLocaleString('zh-CN')}</time>}</dd></div>
+      <div><dt>待处理</dt><dd>
+        待同步 {peer?.needItems ?? '未知'} · 待删除 {peer?.needDeletes ?? '未知'}
+        {(!current || peer?.stale) && '（上次观测）'}
+        {last && <small>{last}</small>}
+      </dd></div>
       <div><dt>近期冲突</dt><dd>{reports?.length
         ? <button type="button" className="text-btn" disabled={busy} onClick={() => showConflict(reports[0])}>查看冲突（{reports.length}）</button>
         : conflicts.error || !current || !snapshot?.activityAvailable ? '无法读取' : !reports ? '读取中…'
         : conflicts.value?.partial ? '记录不完整' : '近 30 天可见记录中未发现'}
         {!!reports?.length && conflicts.value?.partial && '仅部分记录'}</dd></div>
     </dl>
-    <small className="muted">检测整个空间的索引和本机可见冲突。单个文件是否已在对端落盘仍需另行核对。</small>
+    <div className="check-file-path">
+      <input className="setting-select" aria-label="文件相对路径" placeholder="文件相对路径，如 笔记/计划.md" value={file}
+        onChange={event => setFile(event.target.value)} maxLength={4096} />
+      <button type="button" className="btn" disabled={!file.trim() || busy || !current} onClick={() => setCheckingFile(true)}>核验单个文件</button>
+    </div>
+    <small className="muted">检测整个空间的索引和本机可见冲突。局部扫描无法证明对端已完整落盘。</small>
   </Modal>;
 }

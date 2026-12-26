@@ -319,17 +319,25 @@ func TestNoteBackgroundExpiry(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		key := bytes.Repeat([]byte{1}, 32)
 		s := noteStore{sessions: map[string]*noteSession{"A": {key: key}}}
+		s.mu.Lock()
 		s.blur("A", time.Now())
+		s.mu.Unlock()
 		time.Sleep(noteIdle - time.Second)
+		s.mu.Lock()
 		s.sessions["A"].focus()
+		s.mu.Unlock()
 		time.Sleep(2 * noteIdle)
 		synctest.Wait()
 		if len(s.sessions) != 1 || key[0] != 1 {
 			t.Fatal("cancelled timer expired focused session")
 		}
+		s.mu.Lock()
 		s.blur("A", time.Now())
+		s.mu.Unlock()
 		time.Sleep(noteIdle - time.Second)
+		s.mu.Lock()
 		s.blur("A", time.Now())
+		s.mu.Unlock()
 		time.Sleep(time.Second)
 		synctest.Wait()
 		if len(s.sessions) != 0 || !bytes.Equal(key, make([]byte, len(key))) {
