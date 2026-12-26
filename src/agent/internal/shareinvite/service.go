@@ -84,6 +84,7 @@ type audience struct {
 type record struct {
 	receipt  string
 	target   *audience
+	bridge   *syncthing.InviteBridge
 	issuer   string
 	info     Info
 	salt     []byte
@@ -310,6 +311,7 @@ func (s *Service) createFor(ctx context.Context, request Request, target *audien
 	rand.Read(secret)
 	var packet link
 	var info Info
+	var bridge *syncthing.InviteBridge
 	err := s.Local(ctx, func() error {
 		device, pair, err := s.manager.InviteIdentity(ctx)
 		if err != nil {
@@ -336,6 +338,7 @@ func (s *Service) createFor(ctx context.Context, request Request, target *audien
 				if e != nil {
 					return e
 				}
+				bridge = b.engine
 				packet.BridgeID, packet.BridgeKey = b.engine.ID(), b.private.PublicKey().Bytes()
 			} else {
 				packet.Endpoints, err = s.endpoints(ctx, pair, packet.Channel)
@@ -390,12 +393,15 @@ func (s *Service) createFor(ctx context.Context, request Request, target *audien
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if bridge != nil && bridge.Retired() {
+		return Created{}, errExpired
+	}
 	for token, prior := range s.links {
 		if !prior.info.Expires.After(s.now()) {
 			delete(s.links, token)
 		}
 	}
-	s.links[sha256.Sum256(secret)] = &record{target: target, issuer: packet.Issuer, info: info, salt: salt, password: password}
+	s.links[sha256.Sum256(secret)] = &record{target: target, bridge: bridge, issuer: packet.Issuer, info: info, salt: salt, password: password}
 	address := prefix + code
 	if s.origin != "" && packet.Channel == channelHTTPS {
 		address = s.origin + "/#invite=" + code
@@ -547,10 +553,10 @@ func (s *Service) bindDevice(ctx context.Context, device string, ip netip.Addr, 
 }
 
 func (s *Service) redeem(ctx context.Context, token [32]byte, action string, req claim, tailPeer netip.Addr) (Info, error) {
-	return s.redeemVia(ctx, token, action, req, tailPeer, false)
+	return s.redeemVia(ctx, token, action, req, tailPeer, nil)
 }
 
-func (s *Service) redeemVia(ctx context.Context, token [32]byte, action string, req claim, tailPeer netip.Addr, viaBridge bool) (Info, error) {
+func (s *Service) redeemVia(ctx context.Context, token [32]byte, action string, req claim, tailPeer netip.Addr, bridge *syncthing.InviteBridge) (Info, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	invite := s.links[token]
@@ -558,7 +564,7 @@ func (s *Service) redeemVia(ctx context.Context, token [32]byte, action string, 
 		return Info{}, errExpired
 	}
 	info := invite.info
-	if (info.Channel == channelST) != viaBridge || info.Channel != "" && (info.Channel == channelTS) != tailPeer.IsValid() {
+	if invite.bridge != bridge || (info.Channel == channelST) != (bridge != nil) || info.Channel != "" && (info.Channel == channelTS) != tailPeer.IsValid() {
 		return Info{}, errNetwork
 	}
 	if info.Channel != "" {
@@ -609,6 +615,9 @@ func (s *Service) redeemVia(ctx context.Context, token [32]byte, action string, 
 		}
 		if info.Channel != "" {
 			err := s.Local(ctx, func() error {
+				if bridge != nil && bridge.Retired() {
+					return errExpired
+				}
 				issuer, _, err := s.manager.InviteIdentity(ctx)
 				if err != nil {
 					return errNetwork
@@ -655,7 +664,7 @@ func (s *Service) grant(ctx context.Context, invite *record, info Info, req clai
 		return Info{}, err
 	}
 	err = s.Local(ctx, func() error {
-		if !invite.info.Expires.After(s.now()) {
+		if !invite.info.Expires.After(s.now()) || invite.bridge != nil && invite.bridge.Retired() {
 			return errExpired
 		}
 		current, _, err := s.manager.InviteIdentity(ctx)

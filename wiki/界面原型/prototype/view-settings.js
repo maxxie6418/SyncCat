@@ -1,6 +1,7 @@
 /* 系统设置复用主原型的设备资料与表单组件。 */
 (function (global) {
   const ui = global.SyncCatUI;
+  const previewVersion = 'v' + global.syncCatPreviewVersion;
   const tabs = [
     ['general', '常规与资源'],
     ['sync', '同步与体验'],
@@ -242,7 +243,7 @@
     },
     install: {
       title: '安装更新', actionLabel: '安装更新', size: 's',
-      bodyHtml: '<p class="preview-note">模拟更新至 v0.7.24，当前容器不会发生变化。</p>' + exampleSecret('当前管理员密码')
+      bodyHtml: `<p class="preview-note">模拟更新至 ${previewVersion}，当前容器不会发生变化。</p>` + exampleSecret('当前管理员密码')
     },
     restart: {
       title: '重启同步引擎',
@@ -310,10 +311,10 @@
       const update = host.querySelector('[data-update-preview]');
       if (!update) return;
       const messages = {
-        idle: '尚未检查更新', checking: '正在检查更新', available: '可用版本 v0.7.24',
+        idle: '尚未检查更新', checking: '正在检查更新', available: '可用版本 ' + previewVersion,
         downloading: '正在下载并校验更新包', failed: '更新包签名或哈希校验失败，保留当前版本',
         ready: '已下载并通过校验', waiting: '等待同步完成', installing: '正在安装并重启',
-        current: '已更新至 v0.7.24'
+        current: '已更新至 ' + previewVersion
       };
       const nextActions = { idle: '检查更新', available: '下载更新', failed: '重新下载', ready: '安装重启', waiting: '模拟同步完成' };
       update.innerHTML = `<div class="records-filter-row">
@@ -367,7 +368,7 @@
     });
     host.addEventListener('click', event => {
       if (event.target.closest('[data-web-check]')) {
-        host.querySelector('[data-web-status]').textContent = '发现新版 v0.7.24（示例）';
+        host.querySelector('[data-web-status]').textContent = `发现新版 ${previewVersion}（示例）`;
         host.querySelector('[data-settings-action="install"]').disabled = host.querySelector('[data-host-example]').value !== 'ready';
       }
       const tab = event.target.closest('[data-settings-tab]');

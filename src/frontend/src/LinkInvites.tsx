@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FormEvent, SyntheticEvent } from 'react';
 import { Modal } from './Modal';
 import { dockerInviteLink, inviteChannels, resolveInvite } from './linkInvite';
@@ -7,6 +7,8 @@ import type { SpaceStorage } from './model';
 import { desktop } from './runtime';
 import { SpaceStorageSelect } from './SpaceStorageSelect';
 import type { Workspace } from './useWorkspace';
+import { consoleURL, useResourceQuery } from './web/consoleState';
+import { api } from './web/requests';
 import './link-invites.css';
 
 function message(error: unknown, ...secrets: string[]) {
@@ -170,7 +172,7 @@ export function SendLinkDialog({ folderId, ws, disabled, close }: SendProps & { 
             <input value={issued.link} readOnly autoComplete="off" spellCheck={false} onFocus={event => event.currentTarget.select()} />
           </label>
         </>)}
-        <small>请保持 SyncCat 在线，退出后需重新生成链接。关闭此窗口后无法再次复制。</small>
+        <small>请保持 SyncCat 在线，退出{issued.channel === 'syncthing' && '或更改全局发现、同步中继设置'}后需重新生成链接。关闭此窗口后无法再次复制。</small>
       </>}
     </> : <>
       <p><strong>{space?.label || folderId}</strong> · 2 小时内有效，仅限一台设备加入。新链接不影响已有链接。</p>
@@ -197,6 +199,18 @@ export function SendLinkDialog({ folderId, ws, disabled, close }: SendProps & { 
     </>}
     {error && <Problem text={error} />}
   </Modal>;
+}
+
+function DiscoveryNotice({ web }: { web: boolean }) {
+  type Network = { discovery?: { mode: string } };
+  const read = useCallback((signal: AbortSignal) => web
+    ? api<Network>(consoleURL('native/query'), { kind: 'network' }, signal)
+    : desktop.native<Network>({ kind: 'network' }), [web]);
+  const { value } = useResourceQuery(read);
+  if (value?.discovery?.mode !== 'off') return null;
+  return <small role="status">本机已关闭全局发现，加入后文件可能无法同步。若无法直连，
+    {web ? '可在「设备管理 → 管理策略 → 收发限速与固定地址」设置对端的固定同步地址。'
+      : '请与发送方核对全局发现设置，或请对方在 Web 端配置本机的固定同步地址。'}</small>;
 }
 
 export function JoinLinkInvite({ initial, ws, onClose, onJoined }: {
@@ -301,6 +315,7 @@ export function JoinLinkInvite({ initial, ws, onClose, onJoined }: {
       <small>请向发送方单独获取 4 位识别码。累计输错 5 次，链接将失效。</small>
     </> : <>
       <InviteSummary info={info} recipient unconfirmed={!!error} />
+      {info.channel === 'syncthing' && !expired && <DiscoveryNotice web={web} />}
       {web ? <>
         <SpaceStorageSelect value={storage} onChange={setStorage} snapshot={ws.snapshot} disabled={busy || expired}
           directory={directory} select={setDirectory} preview={preview} />

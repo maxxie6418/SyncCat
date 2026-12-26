@@ -51,6 +51,7 @@ type Manager struct {
 	signals                           *liveSignals
 	resourceUndo                      map[string]ResourceChange
 	networkUndo                       map[string]networkHistory
+	inviteNetworkChanged              chan struct{}
 	tailnetPath                       func(device, address string) bool
 	beforePeerRegistration            func(device string) error
 }

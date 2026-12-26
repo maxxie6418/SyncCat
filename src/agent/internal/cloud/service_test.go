@@ -103,8 +103,10 @@ func TestWebDAVRoundTrip(t *testing.T) {
 	handler := &webdav.Handler{FileSystem: webdav.Dir(root), LockSystem: webdav.NewMemLS()}
 	secondRoot := t.TempDir()
 	second := &webdav.Handler{FileSystem: webdav.Dir(secondRoot), LockSystem: webdav.NewMemLS()}
-	var offline, denied, revoked, slow atomic.Bool
+	var offline, denied, revoked, slow, rejectMove, deletedTarget atomic.Bool
 	reading := make(chan struct{}, 1)
+	beforeRead := make(chan func() error, 1)
+	changed := make(chan error, 1)
 	svc := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if offline.Load() {
 			w.WriteHeader(503)
@@ -136,6 +138,20 @@ func TestWebDAVRoundTrip(t *testing.T) {
 		}
 		if denied.Load() && r.Method == "PUT" {
 			w.WriteHeader(403)
+			return
+		}
+		if r.Method == "GET" {
+			select {
+			case replace := <-beforeRead:
+				changed <- replace()
+			default:
+			}
+		}
+		if r.Method == "DELETE" && r.URL.Path == "/文 件.txt" {
+			deletedTarget.Store(true)
+		}
+		if rejectMove.Load() && r.Method == "MOVE" {
+			w.WriteHeader(http.StatusForbidden)
 			return
 		}
 		handler.ServeHTTP(w, r)
@@ -261,6 +277,43 @@ func TestWebDAVRoundTrip(t *testing.T) {
 	if items, _ := os.ReadDir(dst); len(items) != 1 {
 		t.Fatal("local temporary files leaked")
 	}
+	// Simulate a local editor saving another file under the selected name
+	// between the preflight and publication. The size and timestamp match,
+	// so only the identity captured before the GET can distinguish them.
+	before, err := os.Stat(local)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replacement := bytes.Repeat([]byte("x"), len(sample))
+	beforeRead <- func() error {
+		if err := os.Rename(local, local+".original"); err != nil {
+			return err
+		}
+		if err := os.WriteFile(local, replacement, 0600); err != nil {
+			return err
+		}
+		return os.Chtimes(local, before.ModTime(), before.ModTime())
+	}
+	request(download)
+	conflict := completed(t, s)
+	select {
+	case err := <-changed:
+		if err != nil {
+			t.Fatal(err)
+		}
+	default:
+		t.Fatal("expected a GET during the replacement test")
+	}
+	after, err := os.Stat(local)
+	if err != nil || before.Size() != after.Size() || !before.ModTime().Equal(after.ModTime()) {
+		t.Fatal("replacement must have the same size and modification time")
+	}
+	if conflict.State != "error" || conflict.Error != errChanged.Error() {
+		t.Fatalf("did not detect replacement: %s, %s", conflict.State, conflict.Error)
+	}
+	if got, err := os.ReadFile(local); err != nil || !bytes.Equal(got, replacement) {
+		t.Fatal("download overwrote the newer local file")
+	}
 	file.Name = "改名.txt"
 	request(Request{Action: "rename", ID: id, AccountRevision: state.Accounts[0].Revision, Entry: file})
 	if _, err := awaitCloud(t, s, Request{Action: "delete", ID: id, AccountRevision: state.Accounts[0].Revision, Entry: file}); !errors.Is(err, errChanged) {
@@ -269,6 +322,31 @@ func TestWebDAVRoundTrip(t *testing.T) {
 	request(Request{Action: "delete", ID: id, AccountRevision: state.Accounts[0].Revision, Entry: listRoot()[0]})
 	if len(listRoot()) != 0 {
 		t.Fatal("expected empty remote")
+	}
+	// An explicit replacement must not pre-delete the destination. Some
+	// WebDAV servers allow PUT and DELETE but refuse the final MOVE.
+	target := filepath.Join(root, filepath.Base(src))
+	if err := os.WriteFile(target, original, 0600); err != nil {
+		t.Fatal(err)
+	}
+	request(upload)
+	if got := completed(t, s); got.State != "error" || got.Error != errExists.Error() {
+		t.Fatal("unexpected default upload overwrite")
+	}
+	upload.Overwrite = true
+	rejectMove.Store(true)
+	request(upload)
+	failedMove := completed(t, s)
+	if failedMove.State != "error" || !failedMove.Retryable {
+		t.Fatal("failed publish must be retryable")
+	}
+	if got, err := os.ReadFile(target); err != nil || !bytes.Equal(got, original) || deletedTarget.Load() {
+		t.Fatal("failed MOVE lost the previous cloud file")
+	}
+	rejectMove.Store(false)
+	task(Request{Action: "retry", Task: failedMove.ID, Overwrite: true})
+	if got, err := os.ReadFile(target); err != nil || !bytes.Equal(got, sample) || deletedTarget.Load() {
+		t.Fatal("retry did not replace the previous version directly")
 	}
 	folder := filepath.Join(t.TempDir(), "目录")
 	if os.MkdirAll(filepath.Join(folder, "空目录"), 0700) != nil || os.WriteFile(filepath.Join(folder, "a.txt"), sample, 0600) != nil {

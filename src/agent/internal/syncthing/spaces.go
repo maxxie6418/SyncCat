@@ -269,8 +269,6 @@ type scanJob struct {
 	err  error // read only after done closes
 }
 
-// The official scan endpoint responds when the scan finishes, which can take minutes.
-
 func (m *Manager) queuePath(id, sub string) error {
 	if job := m.scans[id]; job != nil {
 		select {
@@ -282,6 +280,21 @@ func (m *Manager) queuePath(id, sub string) error {
 			return errors.New("此空间正在扫描其他路径，请稍后重试。")
 		}
 	}
+	// Syncthing promotes a nested scan to an ancestor if its immediate
+	// parent is absent from the local index. Do not scan sibling paths
+	// just because a new directory already exists on disk.
+	if slash := strings.LastIndexByte(sub, '/'); slash >= 0 {
+		q := url.Values{"folder": {id}, "file": {sub[:slash]}}
+		var indexed struct{ Local indexedFile }
+		check, cancel := context.WithTimeout(m.scanCtx, 2*time.Second)
+		err := m.rest(check, "GET", "db/file?"+q.Encode(), nil, &indexed)
+		cancel()
+		p := indexed.Local
+		if err != nil || p.Type != "FILE_INFO_TYPE_DIRECTORY" || p.Deleted || p.Invalid || p.Ignored || p.MustRescan {
+			return errors.New("未能确认上级目录已建立本机索引。为避免扩大扫描范围，本次未扫描，请稍后重试。")
+		}
+	}
+	// The scan endpoint responds only when the scan finishes, which can take minutes.
 	job := &scanJob{sub: sub, done: make(chan struct{})}
 	m.scans[id] = job
 	api := m.engineAPI

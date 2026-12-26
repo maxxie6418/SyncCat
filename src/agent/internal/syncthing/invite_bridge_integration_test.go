@@ -18,6 +18,56 @@ import (
 
 func TestInviteBridgeTCP(t *testing.T) { testInviteBridge(t, "") }
 
+func TestInviteBridgeNetworkChange(t *testing.T) {
+	OptInSync(t)
+	parent := NewLoopbackPeer(t, false)
+	parent.nativeSync = true
+	ctx := t.Context()
+	start := func() *InviteBridge {
+		t.Helper()
+		b, err := parent.NewInviteBridge(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(b.Close)
+		return b
+	}
+	sender, receiver := start(), start()
+	current, err := parent.discoveryRelay(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	change := NetworkRequest{Service: "relay", Mode: "off", Revision: current.Relay.Revision}
+	if _, err = parent.discoveryRelay(ctx, &change); err != nil || sender.Renew() != nil {
+		t.Fatal("no-op changed invitation network", err)
+	}
+	// Restore a prior configuration that allows relays but contains no
+	// relay listeners. Both generations are strictly loopback-only.
+	parent.networkUndo = map[string]networkHistory{"relay": {
+		Before: networkOptions{ListenAddresses: []string{parent.Address}, RelaysEnabled: true},
+		After:  current.Relay.Revision,
+	}}
+	change.Mode = "undo"
+	if _, err = parent.discoveryRelay(ctx, &change); err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range []*InviteBridge{sender, receiver} {
+		if b.Renew() == nil {
+			t.Fatal("old invitation network still reusable after changing relay settings")
+		}
+		select {
+		case <-b.Done():
+		case <-time.After(6 * time.Second):
+			t.Fatal("old invitation engine still running")
+		}
+	}
+	fresh := start()
+	var after networkOptions
+	if err := fresh.engine.rest(ctx, "GET", "config/options", nil, &after); err != nil || !after.RelaysEnabled || fresh.Renew() != nil {
+		t.Fatal("new engine failed to inherit settings", err)
+	}
+}
+
 func TestInviteBridgeRelay(t *testing.T) {
 	relay := os.Getenv("SYNCCAT_TEST_INVITE_RELAY")
 	if relay == "" {

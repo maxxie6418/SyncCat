@@ -271,6 +271,10 @@ func (m *Manager) discoveryRelay(ctx context.Context, q *NetworkRequest) (networ
 				m.networkUndo = make(map[string]networkHistory)
 			}
 			m.networkUndo[q.Service] = networkHistory{Before: o, After: applied.revision(q.Service)}
+			if m.inviteNetworkChanged != nil {
+				close(m.inviteNetworkChanged)
+				m.inviteNetworkChanged = nil
+			}
 			o = applied
 		}
 	}

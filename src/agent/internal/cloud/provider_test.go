@@ -128,7 +128,8 @@ func TestCloudWebDAVTransport(t *testing.T) {
 	if err := os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: svc.Certificate().Raw}), 0600); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
+	// Includes five launches and executable checks on cold Windows runners.
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
 	cmd := func(path string) error {
 		_, err := run(ctx, Account{Kind: "webdav", URL: svc.URL + path, User: "test", Password: "test-value"}, []string{"lsjson", "cloud:", "--stat"}, 1024, nil)

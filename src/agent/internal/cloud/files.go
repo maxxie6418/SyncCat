@@ -254,11 +254,28 @@ func upload(ctx context.Context, a Account, r Request, progress func(int64, int6
 	if found && (!r.Overwrite || r.Folder || existing.Folder || existing.Name != name || existing.Duplicate || existing.Unsupported != "") {
 		return errExists
 	}
+	dst := remote(path.Join(r.Path, name))
+	if found && (a.Kind == "drive" || a.Kind == "dropbox") {
+		// rclone moveto deletes an existing destination before renaming.
+		// Use the provider's file update API instead. Drive updates by ID
+		// and Dropbox commits the replacement at the end of the upload.
+		if _, err := checkEntry(ctx, a, existing); err != nil {
+			return err
+		}
+		local, err := r.localInfo()
+		if err != nil {
+			return err
+		}
+		if r.selection != nil && (local.Size() != r.selection.Size() || !local.ModTime().Equal(r.selection.ModTime())) {
+			return errChanged
+		}
+		_, err = run(ctx, a, []string{"copyto", r.Local, dst, "--ignore-times", "--inplace"}, 128<<10, progress)
+		return err
+	}
 	// Upload under an unguessable sibling first. A failed PUT must not leave
 	// a truncated final file or a partially populated destination directory.
 	tempName := ".synccat-upload-" + rand.Text()
 	tmp := remote(path.Join(r.Path, tempName))
-	dst := remote(path.Join(r.Path, name))
 	args := []string{"copyto", r.Local, tmp, "--immutable"}
 	if r.Folder {
 		args = []string{"copy", r.Local, tmp, "--create-empty-src-dirs", "--immutable"}
@@ -289,10 +306,14 @@ func upload(ctx context.Context, a Account, r Request, progress func(int64, int6
 		}
 	}
 	args = []string{"moveto", tmp, dst}
-	if !found {
-		args = append(args, "--immutable")
+	if found && a.Kind == "webdav" {
+		// The caller authorized this specific replacement and we just
+		// rechecked both objects. Let WebDAV do a single MOVE with
+		// Overwrite: T. A separate DELETE would lose the original when
+		// the server rejects MOVE or the connection drops between them.
+		args = append(args, "--ignore-times", "--no-check-dest")
 	} else {
-		args = append(args, "--ignore-times")
+		args = append(args, "--immutable")
 	}
 	if _, err = run(ctx, a, args, 128<<10, nil); err != nil {
 		return partialUpload(err, tempName)
@@ -367,6 +388,11 @@ func compareTree(ctx context.Context, a Account, source, local string) error {
 	return nil
 }
 
+func sameDownloadTarget(before, after os.FileInfo) bool {
+	return after.Mode().IsRegular() && os.SameFile(before, after) &&
+		before.Size() == after.Size() && before.ModTime().Equal(after.ModTime())
+}
+
 func download(ctx context.Context, a Account, r Request, progress func(int64, int64)) error {
 	dir, err := filepath.EvalSymlinks(r.Local)
 	if err != nil || !filepath.IsAbs(dir) {
@@ -379,6 +405,21 @@ func download(ctx context.Context, a Account, r Request, progress func(int64, in
 	}
 	if err != nil && !os.IsNotExist(err) {
 		return errLocal
+	}
+	if old != nil {
+		// Windows Lstat may defer loading the file ID until SameFile is
+		// called. Snapshot it from the open handle before the transfer,
+		// then close the handle so other applications can replace the file.
+		f, err := os.Open(dst)
+		if err != nil {
+			return errLocal
+		}
+		snapshot, err := f.Stat()
+		f.Close()
+		if err != nil || !sameDownloadTarget(old, snapshot) {
+			return errChanged
+		}
+		old = snapshot
 	}
 	// Publish only after successful transfer. Never merge an existing directory.
 	temp, err := os.MkdirTemp(dir, ".syncthing.synccat-cloud-*.tmp")
@@ -428,7 +469,7 @@ func download(ctx context.Context, a Account, r Request, progress func(int64, in
 			return errLocal
 		}
 		return nil
-	} else if err != nil || !os.SameFile(old, now) || old.Size() != now.Size() || !old.ModTime().Equal(now.ModTime()) {
+	} else if err != nil || !sameDownloadTarget(old, now) {
 		return errChanged
 	}
 	if os.Rename(partial, dst) != nil {

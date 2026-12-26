@@ -103,6 +103,57 @@ func TestRecoveryStale(t *testing.T) {
 	}
 }
 
+func TestRecoveryBatchWithSharedOriginal(t *testing.T) {
+	// Both copies were reviewed together. Applying the first changes the
+	// original, so the second must await a fresh review before any removal.
+	c, root, first := recoveryFixture(t, "main", "edit")
+	const second = "sample.sync-conflict-20260102-121212-HIJKLMN.txt"
+	writeSample(t, root, second, "next")
+	reviewSecond := func() recoveryReview {
+		t.Helper()
+		file, _, err := openRegular(root, second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer file.Close()
+		review, err := reviewFiles(root, recoveryName, file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return review
+	}
+	stale := reviewSecond()
+	ctx := t.Context()
+	applied, err := c.commitConflict(ctx, root, "space", recoveryCopy, recoveryName, "conflict", first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.commitConflict(ctx, root, "space", second, recoveryName, "original", stale); !errors.Is(err, errChanged) {
+		t.Fatalf("second item reused a stale review: %v", err)
+	}
+	checkSample(t, root, recoveryName, "edit")
+	checkSample(t, root, recoveryCopy, "")
+	checkSample(t, root, second, "next")
+	retried, err := c.commitConflict(ctx, root, "space", second, recoveryName, "original", reviewSecond())
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkSample(t, root, recoveryName, "edit")
+	checkSample(t, root, second, "")
+	archive, err := c.archiveRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer archive.Close()
+	before, after := applied["archives"].([]versionEntry), retried["archives"].([]versionEntry)
+	if len(before) != 2 || len(after) != 1 {
+		t.Fatal("unexpected per-item archive count")
+	}
+	checkSample(t, archive, before[0].ID+".data", "edit")
+	checkSample(t, archive, before[1].ID+".data", "main")
+	checkSample(t, archive, after[0].ID+".data", "next")
+}
+
 func TestRecoveryArchivesFirst(t *testing.T) {
 	for _, action := range []string{"restore", "original", "conflict"} {
 		t.Run(action+"/unavailable", func(t *testing.T) {

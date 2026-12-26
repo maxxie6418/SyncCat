@@ -17,8 +17,13 @@ async function exercise(web) {
   page.on('pageerror', error => errors.push(error.message));
   const snapshot = { nasStorage: web, nasHostRoot: '/vol1/1000/Sync', engineState: 'ready', deviceId: 'LOCAL', devices: [], invitations: [], spaces: [space('Old')] };
   const changes = [], focus = [];
-  let following = true;
+  let following = true, discovery = 'public', networkReads = 0;
   function native(query) {
+    if (query.kind === 'network') {
+      networkReads++;
+      if (!discovery) throw new Error('读取设置失败');
+      return { discovery: { mode: discovery } };
+    }
     if (query.kind === 'focus') return { paths: following && query.space === 'Old' ? ['笔记'] : [] };
     if (query.kind?.startsWith('focus_')) {
       focus.push(JSON.parse(JSON.stringify(query)));
@@ -73,6 +78,7 @@ async function exercise(web) {
     if (request.action === 'join') return { pendingId: ++joinAttempts === 1 ? 'offline' : 'join' };
     if (request.link.endsWith('/expired')) return { ...details, expiresAt: new Date(Date.now() + 700).toISOString() };
     if (request.link.endsWith('/pending')) return { pendingId: 'cancel' };
+    if (request.link.endsWith('/lan')) return { ...details, channel: 'lan' };
     return request.link === second ? { pendingId: 'inspect' } : details;
   }
   await page.route('**/*', route => {
@@ -85,7 +91,10 @@ async function exercise(web) {
       const { directory } = route.request().postDataJSON();
       return route.fulfill({ json: { names: !directory ? ['资料'] : directory === '资料' ? ['收件箱'] : [], selectable: !!directory } });
     }
-    if (pathname.includes('/native/')) return route.fulfill({ json: native(route.request().postDataJSON()) });
+    if (pathname.includes('/native/')) {
+      try { return route.fulfill({ json: native(route.request().postDataJSON()) }); }
+      catch (error) { return route.fulfill({ status: 503, json: { error: error.message } }); }
+    }
     if (pathname.endsWith('/file/availability')) return route.fulfill({ json: availability() });
     if (pathname.endsWith('/invites')) {
       try { return route.fulfill({ json: invite(route.request().postDataJSON()) }); }
@@ -198,6 +207,7 @@ async function exercise(web) {
     await page.evaluate(() => { window.refuseClipboard = true; });
     await click('生成并复制');
     await field('已生成的链接').waitFor();
+    assert.equal((await dialog.innerText()).includes('更改全局发现、同步中继设置'), channel === 'syncthing');
     assert.equal(await field('已生成的链接').inputValue(), 'https://receiver.invalid/#join=' + channel);
     await page.evaluate(() => { window.refuseClipboard = false; });
     await click('再次复制');
@@ -244,11 +254,23 @@ async function exercise(web) {
   if (web) await field('服务器目录名').fill('expired');
   await dialog.getByText(/邀请已到期/).waitFor();
   assert(await disabled('确认加入'));
+  const warning = dialog.getByText(/本机已关闭全局发现/);
+  assert.equal(await warning.count(), 0);
   assert.deepEqual(requests.filter(request => request.pendingId === 'cancel'),
     [{ action: 'poll', pendingId: 'cancel' }, { action: 'cancel_inspect', pendingId: 'cancel' }]);
+  const reads = networkReads;
+  discovery = 'off';
+  await click('更换链接');
+  await inspect('synccat://join/lan');
+  await dialog.getByText('办公室电脑').waitFor();
+  assert.equal(networkReads, reads);
+  assert.equal(await warning.count(), 0);
   await click('更换链接');
   await inspect(issued.link);
   await dialog.getByText('办公室电脑').waitFor();
+  await warning.waitFor();
+  assert.match(await warning.innerText(), web ? /管理策略 → 收发限速与固定地址/ : /请与发送方核对全局发现设置/);
+  assert.equal(networkReads, reads + 1);
   assert.match(await dialog.innerText(), /核验时在线/);
   assert.match(await dialog.innerText(), /接收端仅接收/);
   assert.equal(await field('邀请方式').count(), 0);
@@ -273,6 +295,7 @@ async function exercise(web) {
     await dialog.getByText('C:\\同步目录').waitFor();
   }
   await click('更换链接');
+  discovery = null; // A failed settings query must not prevent a verified join.
   assert.equal(await field('识别码').inputValue(), '');
   assert.equal(await field('邀请链接').inputValue(), '');
   await inspect(second);
@@ -303,6 +326,8 @@ async function exercise(web) {
     assert.deepEqual(released, [1, 2]);
   }
   assert.equal(requests.filter(item => item.action === 'join').length, 0);
+  assert.equal(networkReads, reads + 2);
+  assert.equal(await warning.count(), 0);
   await click('确认加入');
   await dialog.getByText(/暂时无法连接发送方/).waitFor();
   await dialog.getByText(web ? '/vol1/1000/Sync/资料/收件箱' : 'C:\\同步目录').waitFor();

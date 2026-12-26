@@ -21,9 +21,10 @@ $required = @(
     'TestDeviceNamesOnManagedEngines', 'TestDeviceIdentityExchange',
     'TestTransferPauseOnlyResumesOwnedSpaces', 'TestInviteJoinsAnUnpairedDeviceAndSyncs',
     'TestInviteRetriesFailedBinding', 'TestInviteRetryHonorsRemovedGrant',
-    'TestInviteBridgeTCP', 'TestInviteBridgeInheritsOnlyAuthorizedNetwork',
+    'TestInviteBridgeTCP', 'TestInviteBridgeInheritsOnlyAuthorizedNetwork', 'TestInviteBridgeNetworkChange',
     'TestLinkInvitationRules', 'TestServiceLinkInvitation', 'TestPeerSessionRoundTrip',
-    'TestProbePairedEngines', 'TestDesktopRecoveryPeers', 'TestFocusLifecycle', 'TestScopedScan'
+    'TestProbePairedEngines', 'TestDesktopRecoveryPeers', 'TestFocusLifecycle', 'TestScopedScan',
+    'TestFocusedScanAndFileEvidence'
 )
 if ($IsWindows) { $required += 'TestExplicitProxyExit' }
 else { $required += 'TestDirectoryResolverRefusesInternalPathsAndLinks' }
@@ -53,6 +54,7 @@ if ($Suite -ne 'Release') {
     }
 }
 $previousEngine = $env:SYNCCAT_TEST_ENGINE
+$previousRclone = $env:SYNCCAT_TEST_RCLONE
 $previousVersion = $env:SYNCCAT_TEST_ENGINE_VERSION
 $previousSync = $env:SYNCCAT_TEST_SYNC
 $previousLoad = $env:SYNCCAT_PRIORITY_LOAD
@@ -62,6 +64,15 @@ try {
     $env:SYNCCAT_TEST_ENGINE = $binary
     $env:SYNCCAT_TEST_ENGINE_VERSION = $lock.version
     $env:SYNCCAT_TEST_SYNC = '1'
+    if ($Suite -eq 'Release' -and $target -eq 'x86_64-pc-windows-msvc') {
+        # Only the Windows desktop package includes the independent cloud client.
+        # Use its exact pinned executable with an isolated local HTTPS fixture.
+        $cloudDir = Join-Path $PSScriptRoot '.cache/release-cloud'
+        $null = & (Join-Path $PSScriptRoot 'get-rclone.ps1') -Target $target -Destination $cloudDir
+        $env:SYNCCAT_TEST_RCLONE = Join-Path $cloudDir 'rclone.exe'
+        $packages += './internal/cloud'
+        $required += @('TestCloudAccountStore', 'TestCloudWebDAVTransport', 'TestWebDAVRoundTrip')
+    }
     if ($Suite -eq 'Continuity') {
         $env:SYNCCAT_PRIORITY_LOAD = 'long'
         $env:SYNCCAT_PRIORITY_TEST = 'concurrency'
@@ -81,6 +92,7 @@ try {
 } finally {
     Pop-Location
     $env:SYNCCAT_TEST_ENGINE = $previousEngine
+    $env:SYNCCAT_TEST_RCLONE = $previousRclone
     $env:SYNCCAT_TEST_ENGINE_VERSION = $previousVersion
     $env:SYNCCAT_TEST_SYNC = $previousSync
     $env:SYNCCAT_PRIORITY_LOAD = $previousLoad

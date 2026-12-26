@@ -1,9 +1,13 @@
 package syncthing
 
 import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -64,5 +68,40 @@ func TestFocusLifecycle(t *testing.T) {
 		if !(NativeRequest{Kind: kind}).Write() {
 			t.Fatal("unprotected focus action")
 		}
+	}
+}
+
+func TestScopedScanRequiresIndexedParent(t *testing.T) {
+	const parent = "图 & 文/组 #1"
+	for _, test := range []struct {
+		name  string
+		local indexedFile
+	}{
+		{"absent", indexedFile{}},
+		{"regular", indexedFile{Type: "FILE_INFO_TYPE_FILE"}},
+		{"deleted", indexedFile{Type: "FILE_INFO_TYPE_DIRECTORY", Deleted: true}},
+		{"ignored", indexedFile{Type: "FILE_INFO_TYPE_DIRECTORY", Ignored: true}},
+		{"invalid", indexedFile{Type: "FILE_INFO_TYPE_DIRECTORY", Invalid: true}},
+		{"rescan", indexedFile{Type: "FILE_INFO_TYPE_DIRECTORY", MustRescan: true}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != "GET" || r.URL.Path != "/rest/db/file" || r.URL.Query().Get("folder") != "space" || r.URL.Query().Get("file") != parent {
+					t.Error("unexpected scan or parent check")
+					http.NotFound(w, r)
+					return
+				}
+				// Knowing that a remote device has the directory is insufficient.
+				_ = json.NewEncoder(w).Encode(map[string]indexedFile{
+					"global": {Type: "FILE_INFO_TYPE_DIRECTORY"}, "local": test.local,
+				})
+			}))
+			defer server.Close()
+			m := Manager{engineAPI: engineAPI{client: server.Client(), address: strings.TrimPrefix(server.URL, "https://")},
+				scanCtx: t.Context(), scans: make(map[string]*scanJob)}
+			if err := m.queuePath("space", parent+"/笔记"); err == nil || len(m.scans) != 0 {
+				t.Fatal("queued a nested scan without an indexed local parent")
+			}
+		})
 	}
 }

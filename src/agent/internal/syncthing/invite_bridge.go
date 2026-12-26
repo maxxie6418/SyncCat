@@ -36,6 +36,7 @@ type InviteBridge struct {
 	id        string
 	addresses []string
 	done      chan struct{}
+	changed   <-chan struct{}
 	timer     *time.Timer
 	expires   time.Time
 	isolated  string // test fixture's loopback listener, never taken from a link
@@ -152,9 +153,15 @@ func (m *Manager) startInviteBridge(ctx context.Context, network networkOptions,
 	if err := child.rest(ctx, "PATCH", "config/options", options, nil); err != nil {
 		return nil, err
 	}
+	// This generation belongs to the manager gate. Closing its channel
+	// invalidates all outstanding invitations without waiting for a worker.
+	if m.inviteNetworkChanged == nil {
+		m.inviteNetworkChanged = make(chan struct{})
+	}
 	b := &InviteBridge{
 		engine: child, id: child.device, done: make(chan struct{}), isolated: isolated,
-		peers: make(map[string]time.Time), sent: make(map[string]InviteOffer), expires: time.Now().Add(bridgeLife),
+		changed: m.inviteNetworkChanged,
+		peers:   make(map[string]time.Time), sent: make(map[string]InviteOffer), expires: time.Now().Add(bridgeLife),
 	}
 	// The same explicitly configured private relay is usable by address
 	// even without any public discovery. Never import a link-supplied URL.
@@ -168,12 +175,30 @@ func (m *Manager) startInviteBridge(ctx context.Context, network networkOptions,
 	}
 	ready = true
 	b.timer = time.AfterFunc(bridgeLife, b.expire)
-	go func() { <-child.Done(); b.Close() }()
+	go func() {
+		select {
+		case <-child.Done():
+		case <-b.changed:
+		}
+		b.Close()
+	}()
 	return b, nil
 }
 
 func (b *InviteBridge) ID() string            { return b.id }
 func (b *InviteBridge) Done() <-chan struct{} { return b.done }
+
+// Retired also covers the time between a network change and process exit.
+func (b *InviteBridge) Retired() bool {
+	select {
+	case <-b.changed:
+		return true
+	case <-b.done:
+		return true
+	default:
+		return false
+	}
+}
 
 func (b *InviteBridge) expire() {
 	b.mu.Lock()
@@ -184,7 +209,7 @@ func (b *InviteBridge) expire() {
 }
 
 func (b *InviteBridge) active() error {
-	if b.engine == nil || !time.Now().Before(b.expires) {
+	if b.engine == nil || b.Retired() || !time.Now().Before(b.expires) {
 		return errBridgeClosed
 	}
 	select {

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"sync"
 	"testing"
@@ -36,6 +37,55 @@ func awaitInvite(t *testing.T, s *Service, request Request) (any, error) {
 		if _, ok := result.(*asyncInvite); !ok || err != nil {
 			return result, err
 		}
+	}
+}
+
+func TestRetiredBridgeDropsOnlyItsOwnLinks(t *testing.T) {
+	syncthing.OptInSync(t)
+	parent := syncthing.NewLoopbackPeer(t, false)
+	s := New(parent.Manager, make(chan struct{}, 1), "", "", Tailnet{})
+	t.Cleanup(s.Close)
+	ctx := t.Context()
+	folder := parent.Do(t, syncthing.Request{Action: "add_space", Path: t.TempDir()}).(syncthing.AddSpaceResult).SpaceID
+	engine, err := parent.NewIsolatedInviteBridge(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := s.runBridge(engine)
+	if err != nil {
+		t.Fatal(err)
+	}
+	issued, err := s.create(ctx, Request{Action: "create", Channel: channelST, Password: "0007", Mode: "sendreceive", FolderID: folder})
+	if err != nil {
+		t.Fatal(err)
+	}
+	packet, err := parseLink(issued.Link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, ok := decodeToken(packet.Token)
+	if !ok {
+		t.Fatal("missing invitation token")
+	}
+	other := &syncthing.InviteBridge{}
+	if _, err := s.redeemVia(ctx, token, "inspect", claim{}, netip.Addr{}, other); !errors.Is(err, errNetwork) {
+		t.Fatalf("replayed on replacement: %v", err)
+	}
+	s.mu.Lock()
+	s.links[[32]byte{1}] = &record{info: Info{Channel: channelLAN, Expires: issued.Expires}}
+	s.links[[32]byte{2}] = &record{bridge: other, info: Info{Channel: channelST, Expires: issued.Expires}}
+	s.mu.Unlock()
+	engine.Close()
+	select {
+	case <-b.done:
+	case <-time.After(8 * time.Second):
+		t.Fatal("bridge worker did not exit")
+	}
+	if _, err := s.redeemVia(ctx, token, "inspect", claim{}, netip.Addr{}, engine); !errors.Is(err, errExpired) {
+		t.Fatalf("retired link: %v", err)
+	}
+	if len(s.links) != 2 || s.links[[32]byte{1}] == nil || s.links[[32]byte{2}] == nil {
+		t.Fatal("unrelated links were removed")
 	}
 }
 

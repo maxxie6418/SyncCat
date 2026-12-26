@@ -30,7 +30,7 @@ func (s *Service) ensureBridge(ctx context.Context) (*invitationBridge, error) {
 	if s.closed {
 		return nil, errNetwork
 	}
-	if b := s.bridge; b != nil && b.engine.Renew() == nil {
+	if b := s.bridge; b != nil && !b.engine.Retired() && b.engine.Renew() == nil {
 		b.touch()
 		return b, nil
 	}
@@ -80,6 +80,17 @@ func (s *Service) acceptingOffers() bool {
 
 func (b *invitationBridge) serve(ctx context.Context, s *Service) {
 	defer close(b.done)
+	defer func() {
+		// A replacement may already be issuing links. Retire only this
+		// instance's links, outside the manager gate and bridge lock.
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		for token, inv := range s.links {
+			if inv.bridge == b.engine {
+				delete(s.links, token)
+			}
+		}
+	}()
 	defer b.cancel()
 	defer b.engine.Close()
 	ticker := time.NewTicker(400 * time.Millisecond)
@@ -166,7 +177,7 @@ func (b *invitationBridge) answer(ctx context.Context, s *Service, o syncthing.I
 	if _, err := inviteKEM.NewPublicKey(req.ReplyKey); err != nil {
 		return false
 	}
-	info, err := s.redeemVia(ctx, token, req.Action, req.Proof, netip.Addr{}, true)
+	info, err := s.redeemVia(ctx, token, req.Action, req.Proof, netip.Addr{}, b.engine)
 	result := offerReply{Info: info}
 	switch {
 	case err == nil:
@@ -236,6 +247,9 @@ func (r remoteInvite) exchangeOffer(ctx context.Context, action string, proof cl
 	case <-b.done:
 		return Info{}, errNetwork
 	case data := <-wait:
+		if b.engine.Retired() {
+			return Info{}, errNetwork
+		}
 		var result offerReply
 		reply := envelopeContext{"reply", peer, b.engine.ID(), ref.id}
 		if reply.open(key, data, &result) != nil {
