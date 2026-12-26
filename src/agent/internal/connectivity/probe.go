@@ -156,15 +156,15 @@ func probeLatency(conn net.Conn, initiator bool) (float64, error) {
 		return 0, err
 	}
 	var buf [8]byte
-	start := time.Now()
 	if initiator {
+		elapsed := probeStopwatch()
 		if _, err := conn.Write([]byte{1}); err != nil {
 			return 0, err
 		}
 		if _, err := io.ReadFull(conn, buf[:1]); err != nil || buf[0] != 2 {
 			return 0, errProbe
 		}
-		binary.BigEndian.PutUint64(buf[:], uint64(time.Since(start)))
+		binary.BigEndian.PutUint64(buf[:], uint64(elapsed()))
 		if _, err := conn.Write(buf[:]); err != nil {
 			return 0, err
 		}

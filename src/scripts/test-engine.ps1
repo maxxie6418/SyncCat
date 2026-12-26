@@ -20,14 +20,16 @@ $required = @(
     'TestManagedEngine', 'TestMarkerMigration', 'TestNativePeerLifecycle',
     'TestDeviceNamesOnManagedEngines', 'TestDeviceIdentityExchange',
     'TestTransferPauseOnlyResumesOwnedSpaces', 'TestInviteJoinsAnUnpairedDeviceAndSyncs',
-    'TestInviteRetriesFailedBinding', 'TestInviteRetryHonorsRemovedGrant'
+    'TestInviteRetriesFailedBinding', 'TestInviteRetryHonorsRemovedGrant',
+    'TestInviteBridgeTCP', 'TestInviteBridgeInheritsOnlyAuthorizedNetwork',
+    'TestLinkInvitationRules', 'TestServiceLinkInvitation', 'TestPeerSessionRoundTrip',
+    'TestProbePairedEngines', 'TestDesktopRecoveryPeers', 'TestFocusLifecycle', 'TestScopedScan'
 )
 if ($IsWindows) { $required += 'TestExplicitProxyExit' }
 else { $required += 'TestDirectoryResolverRefusesInternalPathsAndLinks' }
 $packages = @('./internal/syncthing', './internal/shareinvite', './internal/connectivity', './internal/webadmin')
-$options = @()
+$options = @('-tags=synccat_integration')
 if ($Suite -ne 'Release') {
-    $options += '-tags=synccat_integration'
     if ($Suite -eq 'Recovery') {
         $required = @('TestLoopbackRecovery', 'TestLoopbackRouteTransfer')
         $packages = @('./internal/syncthing', './internal/tailnet')
@@ -59,7 +61,7 @@ Push-Location (Join-Path $PSScriptRoot '../agent')
 try {
     $env:SYNCCAT_TEST_ENGINE = $binary
     $env:SYNCCAT_TEST_ENGINE_VERSION = $lock.version
-    if ($Suite -ne 'Release') { $env:SYNCCAT_TEST_SYNC = '1' }
+    $env:SYNCCAT_TEST_SYNC = '1'
     if ($Suite -eq 'Continuity') {
         $env:SYNCCAT_PRIORITY_LOAD = 'long'
         $env:SYNCCAT_PRIORITY_TEST = 'concurrency'

@@ -204,6 +204,17 @@ func TestProbeAgreement(t *testing.T) {
 	}
 }
 
+// The entire exchange can complete inside one Windows system clock tick.
+// It still needs a measured RTT and a valid, matching receiver receipt.
+func TestProbeShortSample(t *testing.T) {
+	a, b := probeConfigs(t, "tailnet", "both")
+	a.MaxBytes, b.MaxBytes = 1, 1
+	report := probeTestRun(t, a, b, &probeTestSockets{})
+	if report.Upload.Bytes != 1 || report.Download.Bytes != 1 {
+		t.Fatal("short transfer was not accounted for")
+	}
+}
+
 func TestProbeTimeBoundAndFraming(t *testing.T) {
 	for _, path := range []string{"tailnet", "lan-tcp"} {
 		a, b := probeConfigs(t, path, "both")

@@ -74,10 +74,11 @@ func (cfg ProbeConfig) measure(ctx context.Context, conn net.Conn, send bool) (*
 		}
 	} else {
 		start := time.Now()
+		sinceStart := probeStopwatch()
 		if _, err := conn.Write([]byte{probeReady}); err != nil {
 			return nil, err
 		}
-		count, elapsed, err := cfg.receive(ctx, conn, buf, start)
+		count, elapsed, err := cfg.receive(ctx, conn, buf, start, sinceStart)
 		if err != nil || count <= 0 || elapsed <= 0 {
 			return nil, errProbe
 		}
@@ -95,7 +96,7 @@ func (cfg ProbeConfig) measure(ctx context.Context, conn net.Conn, send bool) (*
 	return &ProbeSample{Bytes: n, ElapsedMs: float64(d) / float64(time.Millisecond), BytesPerSecond: float64(n) / d.Seconds()}, nil
 }
 
-func (cfg ProbeConfig) receive(ctx context.Context, conn net.Conn, buf []byte, start time.Time) (int64, time.Duration, error) {
+func (cfg ProbeConfig) receive(ctx context.Context, conn net.Conn, buf []byte, start time.Time, sinceStart func() time.Duration) (int64, time.Duration, error) {
 	end := start.Add(cfg.Duration)
 	if err := conn.SetDeadline(end.Add(probeGrace)); err != nil {
 		return 0, 0, err
@@ -125,7 +126,7 @@ func (cfg ProbeConfig) receive(ctx context.Context, conn net.Conn, buf []byte, s
 		n, err := io.ReadFull(conn, p)
 		if data && !draining {
 			count += int64(n)
-			elapsed = min(time.Since(start), cfg.Duration)
+			elapsed = min(sinceStart(), cfg.Duration)
 		}
 		var timeout net.Error
 		if !draining && errors.As(err, &timeout) && timeout.Timeout() && !time.Now().Before(end) {
