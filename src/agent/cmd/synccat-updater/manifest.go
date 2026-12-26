@@ -30,6 +30,8 @@ func verifyManifest(raw []byte, expected string) (updatefeed.Manifest, error) {
 	return releaseFeed("").VerifyManifest(raw, expected)
 }
 
+var errPackageMismatch = errors.New("更新包大小或 SHA-256 校验失败，请重新下载")
+
 func verifiedCopy(dst io.Writer, src io.Reader, pkg updatefeed.Artifact) error {
 	hash := sha256.New()
 	count, err := io.Copy(io.MultiWriter(dst, hash), io.LimitReader(src, pkg.Size+1))
@@ -37,15 +39,20 @@ func verifiedCopy(dst io.Writer, src io.Reader, pkg updatefeed.Artifact) error {
 		return err
 	}
 	if count != pkg.Size || hex.EncodeToString(hash.Sum(nil)) != strings.ToLower(pkg.SHA256) {
-		return errors.New("更新包校验失败，请重新下载")
+		return errPackageMismatch
 	}
 	return nil
 }
 
 func verifyPackage(folder, version, kind string) (string, error) {
-	raw, err := os.ReadFile(filepath.Join(folder, manifestName))
+	m, err := openOffline(filepath.Join(folder, manifestName), updatefeed.MaxManifest)
 	if err != nil {
 		return "", err
+	}
+	raw, err := io.ReadAll(io.LimitReader(m, updatefeed.MaxManifest+1))
+	m.Close()
+	if err != nil {
+		return "", errors.New("无法复验本地更新清单")
 	}
 	data, err := verifyManifest(raw, version)
 	if err != nil {
@@ -56,7 +63,7 @@ func verifyPackage(folder, version, kind string) (string, error) {
 		return "", errors.New("所选版本没有签名更新包")
 	}
 	file := filepath.Join(folder, pkg.Name)
-	input, err := os.Open(file)
+	input, err := openOffline(file, maxPackage)
 	if err != nil {
 		return "", err
 	}

@@ -4,7 +4,7 @@ SyncCat Docker 版可作为常驻服务节点部署到 Linux x86_64 服务器、
 
 ## 从 GitHub 仓库部署
 
-从 v0.6.0 起，Windows 和 Docker 从 GitHub 的 `main` 分支共同发版。Docker 源码部署使用 `src/deploy/docker/compose.source.yaml`。SyncCat 仓库为私有，先为服务器或部署平台配置仓库读取权限。服务器需要 Linux x86_64、Docker Engine、Compose v2，并能访问镜像和构建依赖的下载服务。[发版源码](https://github.com/maxxie6418/SyncCat/tree/main)
+从 v0.6.0 起，Windows 和 Docker 从 GitHub 的 `main` 分支共同发版。Docker 源码部署使用 `src/deploy/docker/compose.source.yaml`。服务器需要 Linux x86_64、Docker Engine、Compose v2，并能访问仓库、镜像和构建依赖的下载服务。[发版源码](https://github.com/maxxie6418/SyncCat/tree/main)
 
 ```bash
 git clone --branch main --single-branch https://github.com/maxxie6418/SyncCat.git
@@ -24,7 +24,9 @@ docker compose -p synccat -f src/deploy/docker/compose.source.yaml ps
 
 ### 接入网页更新
 
-在「系统设置 → 引擎与运行 → 应用更新」点「更新凭据」，粘贴对 SyncCat 仓库拥有 Contents 只读权限的 GitHub 细粒度令牌。网页验证签名发布清单后，将令牌保存在当前节点的私有状态卷。已登录即可检查更新，包括尚未接入宿主机更新器的节点。已保存凭据可从同一窗口更换或清除。
+在「系统设置 → 引擎与运行 → 应用更新」点「检查更新」。已登录即可检查，包括尚未接入宿主机更新器的节点。自 v0.8.1 起，未配置凭据的正式版直接读取公开的签名清单，按确认的版本下载，无需 GitHub 令牌。短时间重复检查可复用已验证的结果。勾选「跳过缓存」可主动刷新，遇到限流需等到提示的时间再试。
+
+需要访问私有发布时，在「更新凭据」粘贴对 SyncCat 仓库拥有 Contents 只读权限的 GitHub 细粒度令牌。网页验证签名发布清单后，将令牌保存在当前节点的私有状态卷。配置凭据后使用 GitHub API，可从同一窗口更换或清除凭据。
 
 安装更新需要接入 Linux amd64 宿主机更新器。Docker 发布包自 `v0.7.1` 起提供更新器与 `compose.update.yaml`。接入时保留原 Compose 项目名、主文件、`.env`、端口与数据卷。更新器只更新这个项目的 SyncCat 服务，网页仅连接一个按项目配置的本地套接字。
 
@@ -40,7 +42,48 @@ sudo python3 ./install-updater.py
 
 同机有多个节点时加 `--project 原项目名`。脚本支持原目录内使用 `.env` 和标准 Compose 文件的项目，支持叠加 `compose.nas.yaml`。配置哈希、镜像或数据挂载不匹配时停止。同步空闲后将短暂重启原服务，复核设备 ID、版本和引擎。失败时尝试恢复原配置与容器。不要同时操作 Compose 或升级。需要同时升级时，先校验正式包并导入其中的镜像，再加 `--version 版本号`（不含 v）。
 
-默认项目可用 `sudo systemctl status synccat-updater-synccat.service` 查看服务。接入后使用原部署的 `.env` 和包含 `compose.update.yaml` 的完整配置。网页刷新状态后应显示已接入，发现更高版本后可安装。未使用 systemd、有自定义配置或已经手工接入时，参照下节维护。
+默认项目可用 `sudo systemctl status synccat-updater-synccat.service` 查看服务。接入后使用原部署的 `.env` 和包含 `compose.update.yaml` 的完整配置。网页刷新状态后应显示已接入，发现更高版本后可安装。未使用 systemd、有自定义配置或已经手工接入时，参照[手动接入](#手动接入)维护。
+
+#### 升级已有宿主机更新器
+
+**容器和宿主机更新器需要分别升级。** 单独更新镜像会保留原更新器。已接入的项目再次运行 `install-updater.py` 只检查接入状态。要使用离线导入和按指定版本安装，请将两端都升级至 v0.8.1 或更高版本。旧容器没有离线导入页面，首次过渡可按上文离线包步骤更新镜像。新版网页会提示旧宿主机更新器的限制，旧更新器安装时可能重新选择最新版本。
+
+在独立目录下载并核对正式 Docker 离线包的来源和 SHA-256，再解压。进入新解压目录，核对包内文件。以下命令适用于用自动接入脚本安装的默认项目。多项目时将 `synccat` 改成原项目名。先核对服务路径和任务状态，确认没有正在检查、下载、等待或安装的更新。
+
+```bash
+project=synccat
+unit="synccat-updater-$project.service"
+binary="/var/lib/synccat-updater/updater-$project"
+socket="/var/lib/synccat-updater/$project/host.sock"
+sha256sum -c SHA256SUMS
+sudo systemctl show "$unit" --property=ExecStart
+sudo curl -fsS --unix-socket "$socket" http://localhost/status
+```
+
+确认校验通过、`ExecStart` 使用上面的 `binary` 且任务空闲后，在同一个终端执行。以下过程仅替换并重启该项目更新器，保留 Compose 项目、服务配置、套接字目录与所有数据卷。
+
+```bash
+(
+  set -e
+  backup="$(sudo mktemp "$binary.bak.XXXXXXXX")"
+  sudo cp -p "$binary" "$backup"
+  printf '更新器备份 %s\n' "$backup"
+  sudo install -m 0755 ./synccat-updater "$binary.new"
+  sudo mv -f "$binary.new" "$binary"
+  sudo systemctl restart "$unit"
+)
+sudo curl -fsS --unix-socket "$socket" http://localhost/status
+```
+
+服务启动后，状态中的 `offlineImport` 和 `pinnedUpdate` 应均为 `true`。若服务未能启动，检查该服务的日志，按上面的替换步骤将备份文件放回原位置并重启同一服务。手工接入的项目请按实际启动路径和原参数替换并重启更新器。无需重新部署容器或修改卷挂载。
+
+#### 从 Web 离线导入
+
+NAS 无法连接 GitHub 附件服务或遇到证书错误时，可在能访问 GitHub 的电脑上下载同一[正式版本](https://github.com/maxxie6418/SyncCat/releases)的 `synccat-update.json` 和 `SyncCat-v版本号-linux-amd64-docker.tar.gz`。保留原文件名和压缩格式。选择高于当前容器的正式版本。
+
+在「应用更新」点「离线导入」，选择上述两个文件，输入管理员密码，点「上传并安装」。签名清单上限为 32 KiB，离线包上限为 256 MiB。宿主机需有足够的暂存和镜像存储空间。使用反向代理时，确认上传限制能容纳这两个文件及表单开销。宿主机接收时限为 10 分钟。
+
+宿主机通过专属本地套接字接收文件，独立核对签名、版本、包名、字节数和 SHA-256，验证后等待同步空闲，再沿用原项目重建服务。容器无需访问 Docker 控制套接字。页面可能短暂断开，重连后核对版本、设备 ID 和引擎状态。
 
 #### 手动接入
 

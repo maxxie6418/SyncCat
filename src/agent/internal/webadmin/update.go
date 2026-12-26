@@ -13,10 +13,15 @@ import (
 	"syscall"
 	"time"
 
+	"golang.org/x/mod/semver"
+
 	"synccat/agent/internal/updatefeed"
 )
 
 type nodeUpdateStatus struct {
+	OfflineImport         bool   `json:"offlineImport,omitempty"`
+	PinnedUpdate          bool   `json:"pinnedUpdate,omitempty"`
+	RetryAt               int64  `json:"retryAt,omitempty"`
 	Supported             bool   `json:"supported"`
 	Available             bool   `json:"available"`
 	CanCheck              bool   `json:"canCheck"`
@@ -71,6 +76,9 @@ func (a *webAdmin) registerNodeUpdate(mux *http.ServeMux, cfg *Console) {
 	socket := cfg.UpdateSocket
 	credentialFile := filepath.Join(cfg.State, "web-update-credential")
 	feed := cfg.UpdateFeed
+	if feed.Cache == nil {
+		feed.Cache = new(updatefeed.Cache)
+	}
 	current := "v" + feed.Version
 	localCheck := updatefeed.ValidVersion(current) && feed.PublicKey != ""
 	dialer := net.Dialer{Timeout: time.Second}
@@ -81,7 +89,7 @@ func (a *webAdmin) registerNodeUpdate(mux *http.ServeMux, cfg *Console) {
 		}},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
-	requestHost := func(ctx context.Context, method, action, token string) (nodeUpdateStatus, error) {
+	requestHost := func(ctx context.Context, method, action string, headers http.Header) (nodeUpdateStatus, error) {
 		if socket == "" {
 			return nodeUpdateStatus{}, os.ErrNotExist
 		}
@@ -89,8 +97,8 @@ func (a *webAdmin) registerNodeUpdate(mux *http.ServeMux, cfg *Console) {
 		if err != nil {
 			return nodeUpdateStatus{}, err
 		}
-		if token != "" {
-			request.Header.Set("Authorization", "Bearer "+token)
+		if headers != nil {
+			request.Header = headers
 		}
 		reply, err := host.Do(request)
 		if err != nil {
@@ -120,7 +128,7 @@ func (a *webAdmin) registerNodeUpdate(mux *http.ServeMux, cfg *Console) {
 		if socket == "" {
 			return nodeUpdateStatus{Phase: "idle", HostError: "未接入宿主机更新器"}
 		}
-		status, err := requestHost(ctx, http.MethodGet, "status", "")
+		status, err := requestHost(ctx, http.MethodGet, "status", nil)
 		if err != nil {
 			_, statErr := os.Stat(socket)
 			message := "宿主机更新器无响应，请检查服务状态"
@@ -154,8 +162,15 @@ func (a *webAdmin) registerNodeUpdate(mux *http.ServeMux, cfg *Console) {
 			return
 		}
 		status := decorate(hostStatus(r.Context()), token)
-		if status.Available && token == "" {
-			reply, err := requestHost(r.Context(), http.MethodPost, "check", "")
+		refresh := r.URL.Query().Get("refresh") == "1"
+		// An older host still checks the release list. Where possible, let the
+		// newer container do public discovery without spending an API request.
+		if status.Available && token == "" && (status.PinnedUpdate || status.EnvironmentCredential || !localCheck) {
+			headers := make(http.Header)
+			if refresh {
+				headers.Set("X-SyncCat-Refresh", "1")
+			}
+			reply, err := requestHost(r.Context(), http.MethodPost, "check", headers)
 			if err == nil {
 				writeJSON(w, http.StatusOK, decorate(reply, token))
 				return
@@ -173,12 +188,17 @@ func (a *webAdmin) registerNodeUpdate(mux *http.ServeMux, cfg *Console) {
 		defer cancel()
 		client := feed
 		client.Token = token
-		found, err := client.Latest(ctx, "docker", current)
+		check := client.Latest
+		if refresh {
+			check = client.Refresh
+		}
+		found, err := check(ctx, "docker", current)
 		if err != nil {
-			consoleError(w, http.StatusBadGateway, err)
+			updateCheckError(w, err)
 			return
 		}
 		status.LocalCheck = true
+		status.RetryAt = 0
 		status.Error = ""
 		status.Phase, status.Version = "current", current
 		if found != "" {
@@ -189,7 +209,9 @@ func (a *webAdmin) registerNodeUpdate(mux *http.ServeMux, cfg *Console) {
 
 	mux.HandleFunc("POST /api/console/update", func(w http.ResponseWriter, r *http.Request) {
 		var input struct {
-			Password string `json:"password"`
+			Password      string `json:"password"`
+			Version       string `json:"version"`
+			RequirePinned bool   `json:"requirePinned"`
 		}
 		if !readJSON(w, r, &input) {
 			return
@@ -207,7 +229,22 @@ func (a *webAdmin) registerNodeUpdate(mux *http.ServeMux, cfg *Console) {
 			consoleError(w, http.StatusServiceUnavailable, errors.New(status.HostError))
 			return
 		}
-		status, err = requestHost(r.Context(), http.MethodPost, "update", token)
+		headers := make(http.Header)
+		if token != "" {
+			headers.Set("Authorization", "Bearer "+token)
+		}
+		if input.RequirePinned && !status.PinnedUpdate {
+			consoleError(w, http.StatusConflict, errors.New("宿主机更新器已变化，无法安装指定版本，请重新检查更新"))
+			return
+		}
+		if status.PinnedUpdate {
+			if !updatefeed.ValidVersion(input.Version) || semver.Prerelease(input.Version) != "" || semver.Compare(input.Version, current) <= 0 {
+				consoleError(w, http.StatusBadRequest, errors.New("请重新检查并确认更高的正式版本"))
+				return
+			}
+			headers.Set("X-SyncCat-Version", input.Version)
+		}
+		status, err = requestHost(r.Context(), http.MethodPost, "update", headers)
 		if err != nil {
 			consoleError(w, http.StatusServiceUnavailable, errors.New("宿主机更新器未配置或暂不可用"))
 			return
@@ -215,6 +252,7 @@ func (a *webAdmin) registerNodeUpdate(mux *http.ServeMux, cfg *Console) {
 		writeJSON(w, http.StatusOK, decorate(status, token))
 	})
 
+	mux.HandleFunc("POST /api/console/update/offline", a.offlineUpdate(feed, host, hostStatus))
 	mux.HandleFunc("GET /api/console/update/credential", func(w http.ResponseWriter, r *http.Request) {
 		token, err := loadUpdateToken(credentialFile)
 		if err != nil {
@@ -247,7 +285,7 @@ func (a *webAdmin) registerNodeUpdate(mux *http.ServeMux, cfg *Console) {
 		client.Token = token
 		found, err := client.Latest(ctx, "docker", "")
 		if err != nil {
-			consoleError(w, http.StatusBadGateway, err)
+			updateCheckError(w, err)
 			return
 		}
 		if found == "" {
@@ -271,4 +309,13 @@ func (a *webAdmin) registerNodeUpdate(mux *http.ServeMux, cfg *Console) {
 		}
 		writeJSON(w, http.StatusOK, "none")
 	})
+}
+
+func updateCheckError(w http.ResponseWriter, err error) {
+	if at := updatefeed.RetryAt(err); at != 0 {
+		w.Header().Set("Retry-After", time.Unix(at, 0).UTC().Format(http.TimeFormat))
+		writeJSON(w, http.StatusTooManyRequests, map[string]any{"error": err.Error(), "retryAt": at})
+		return
+	}
+	consoleError(w, http.StatusBadGateway, err)
 }

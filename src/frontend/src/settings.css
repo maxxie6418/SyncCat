@@ -21,6 +21,13 @@
 .about-update-actions > .btn { white-space: nowrap; }
 .about-update-start { min-width: 100px; }
 .about-update-message { overflow-wrap: anywhere; }
+.about-update-refresh { display: inline-flex; align-items: center; gap: 4px; padding: 4px 0; color: var(--text-secondary); font-size: 12px; }
+.about-update-refresh input { margin: 0; accent-color: var(--brand); }
+.about-update input[type=file] { overflow: hidden; text-overflow: ellipsis; }
+.about-update input::file-selector-button {
+  height: 100%; margin: 0 8px 0 -8px; padding-inline: 10px; border: 0; border-right: 1px solid var(--border);
+  background: var(--bg-subtle); color: var(--brand); cursor: pointer; font: inherit;
+}
 .rate-limit-form fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
 .rate-limit-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(118px, 100%), 1fr)); gap: 8px; }
 .rate-limit-fields input { min-width: 0; }

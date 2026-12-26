@@ -24,6 +24,7 @@ type output struct {
 	Downloaded int64  `json:"downloaded,omitempty"`
 	Total      int64  `json:"total,omitempty"`
 	Error      string `json:"error,omitempty"`
+	RetryAt    int64  `json:"retryAt,omitempty"`
 	Ready      bool   `json:"ready,omitempty"`
 }
 
@@ -107,6 +108,8 @@ func run(updates *json.Encoder) error {
 	privateFile := args.String("private-file", "", "new file for the signing seed")
 	dockerPath := args.String("docker", "", "Docker release archive to sign")
 	executable := args.String("app", "", "current SyncCat executable")
+	manifestFile := args.String("manifest", "", "signed offline manifest file")
+	packageFile := args.String("package", "", "local offline release file")
 	pid := args.Uint("pid", 0, "desktop process")
 	if err := args.Parse(os.Args[2:]); err != nil {
 		return err
@@ -119,6 +122,16 @@ func run(updates *json.Encoder) error {
 	}
 	if !updatefeed.ValidVersion("v"+appVersion) || updatefeed.PackageName("", *kind) == "" {
 		return errors.New("当前更新程序的版本或安装类型无效")
+	}
+	if action == "import" {
+		if (*kind != "installer" && *kind != "portable") || !filepath.IsAbs(*folder) {
+			return errors.New("请选择与当前桌面版本一致的离线更新包")
+		}
+		found, err := importDesktop(*folder, *kind, "v"+appVersion, *manifestFile, *packageFile)
+		if err != nil {
+			return err
+		}
+		return updates.Encode(output{Version: found})
 	}
 	ctx := context.Background()
 	feed := releaseFeed(os.Getenv("SYNCCAT_UPDATE_GITHUB_TOKEN"))
@@ -142,7 +155,8 @@ func run(updates *json.Encoder) error {
 		}
 		return updates.Encode(output{Version: found})
 	}
-	if !updatefeed.ValidVersion(*version) || semver.Compare(*version, "v"+appVersion) <= 0 || !filepath.IsAbs(*folder) {
+	if !updatefeed.ValidVersion(*version) || semver.Compare(*version, "v"+appVersion) <= 0 || !filepath.IsAbs(*folder) ||
+		(semver.Prerelease("v"+appVersion) == "" && semver.Prerelease(*version) != "") {
 		return errors.New("更新版本或暂存位置无效")
 	}
 	switch action {
@@ -164,7 +178,7 @@ func main() {
 	}
 	updates := json.NewEncoder(os.Stdout)
 	if err := run(updates); err != nil {
-		_ = updates.Encode(output{Error: err.Error()})
+		_ = updates.Encode(output{Error: err.Error(), RetryAt: updatefeed.RetryAt(err)})
 		os.Exit(1)
 	}
 }

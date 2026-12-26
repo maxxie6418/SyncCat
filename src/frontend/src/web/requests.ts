@@ -5,7 +5,8 @@ import type { LinkInviteRequest } from '../linkInvite';
 export const sessionExpired = 'synccat:session-expired';
 
 export class RequestError extends Error {
-  constructor(message: string, readonly status: number, readonly lockedUntil?: number, readonly inviteFailure?: unknown) {
+  constructor(message: string, readonly status: number, readonly lockedUntil?: number, readonly inviteFailure?: unknown,
+    readonly retryAt?: number) {
     super(message);
   }
 }
@@ -22,7 +23,7 @@ export async function request(path: string, options?: RequestInit) {
       window.dispatchEvent(new Event(sessionExpired));
     }
     const error = await response.json().catch(() => ({}));
-    throw new RequestError(error.error ?? '请求失败，请重试。', response.status, error.lockedUntil, error.inviteFailure);
+    throw new RequestError(error.error ?? '请求失败，请重试。', response.status, error.lockedUntil, error.inviteFailure, error.retryAt);
   }
   return response;
 }

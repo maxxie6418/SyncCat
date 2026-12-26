@@ -34,11 +34,14 @@ type dockerStatus struct {
 	Phase                 string `json:"phase"`
 	CredentialInput       bool   `json:"credentialInput"`
 	EnvironmentCredential bool   `json:"environmentCredential"`
+	OfflineImport         bool   `json:"offlineImport"`
+	PinnedUpdate          bool   `json:"pinnedUpdate"`
 }
 
 type dockerHost struct {
 	project, envFile, socketDir string
 	compose                     []string
+	cache                       updatefeed.Cache
 	mu                          sync.Mutex
 	status                      dockerStatus
 	busy                        bool
@@ -80,7 +83,7 @@ func serveDockerHost(args []string) error {
 		return errors.New("已有宿主机更新器占用此部署配置")
 	}
 	if *bootstrap {
-		return host.upgrade(context.Background(), true, *stage, *version, hostReleaseFeed())
+		return host.upgrade(context.Background(), true, *stage, *version, host.releaseFeed())
 	}
 
 	socket := filepath.Join(host.socketDir, "host.sock")
@@ -109,6 +112,7 @@ func serveDockerHost(args []string) error {
 	mux.HandleFunc("GET /status", host.handleStatus)
 	mux.HandleFunc("POST /check", host.handleCheck)
 	mux.HandleFunc("POST /update", host.handleUpdate)
+	mux.HandleFunc("POST /offline", host.handleOffline)
 	server := &http.Server{Handler: mux, ReadHeaderTimeout: 3 * time.Second, WriteTimeout: 5 * time.Second}
 	return server.Serve(listener)
 }
@@ -139,55 +143,79 @@ func (h *dockerHost) handleStatus(w http.ResponseWriter, _ *http.Request) {
 	writeDockerStatus(w, status)
 }
 
-func (h *dockerHost) handleCheck(w http.ResponseWriter, _ *http.Request) {
-	h.startTask(w, h.checkRelease)
+func (h *dockerHost) handleCheck(w http.ResponseWriter, r *http.Request) {
+	refresh := r.Header.Get("X-SyncCat-Refresh") == "1"
+	h.startTask(w, func() error { return h.checkRelease(refresh) })
 }
 
-func hostReleaseFeed() updatefeed.Client {
-	return releaseFeed(os.Getenv("SYNCCAT_UPDATE_GITHUB_TOKEN"))
+func (h *dockerHost) releaseFeed() updatefeed.Client {
+	feed := releaseFeed(os.Getenv("SYNCCAT_UPDATE_GITHUB_TOKEN"))
+	feed.Cache = &h.cache
+	return feed
 }
 
 func (h *dockerHost) handleUpdate(w http.ResponseWriter, r *http.Request) {
-	feed := hostReleaseFeed()
+	feed := h.releaseFeed()
 	if header := r.Header.Get("Authorization"); header != "" {
 		token, ok := strings.CutPrefix(header, "Bearer ")
 		if !ok || !updatefeed.ValidToken(token) {
-			http.Error(w, "invalid update credential", http.StatusBadRequest)
+			writeDockerError(w, http.StatusBadRequest, errors.New("更新凭据格式无效"))
 			return
 		}
 		feed.Token = token
 	}
-	h.startTask(w, func() error { return h.upgrade(context.Background(), false, "", "", feed) })
+	// Old Web clients have no header. A malformed pin must never turn into
+	// a request for the latest (potentially different) release.
+	version := r.Header.Get("X-SyncCat-Version")
+	if values := r.Header.Values("X-SyncCat-Version"); len(values) != 0 &&
+		(len(values) != 1 || !updatefeed.ValidVersion(version) || semver.Prerelease(version) != "") {
+		writeDockerError(w, http.StatusBadRequest, errors.New("请选择有效的正式发布版本"))
+		return
+	}
+	h.startTask(w, func() error { return h.upgrade(context.Background(), false, "", version, feed) })
+}
+
+func (h *dockerHost) beginTask() (dockerStatus, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.busy {
+		return h.status, false
+	}
+	h.busy = true
+	h.status = dockerStatus{Phase: "checking"}
+	return h.status, true
+}
+
+func (h *dockerHost) finishTask(err error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.busy = false
+	if err != nil {
+		h.status = dockerStatus{Phase: "idle", output: output{Error: err.Error(), RetryAt: updatefeed.RetryAt(err)}}
+	}
 }
 
 func (h *dockerHost) startTask(w http.ResponseWriter, run func() error) {
-	h.mu.Lock()
-	if !h.busy {
-		h.busy = true
-		h.status = dockerStatus{Phase: "checking"}
-		go func() {
-			err := run()
-			h.mu.Lock()
-			defer h.mu.Unlock()
-			h.busy = false
-			if err != nil {
-				h.status = dockerStatus{Phase: "idle", output: output{Error: err.Error()}}
-			}
-		}()
+	status, start := h.beginTask()
+	if start {
+		go func() { h.finishTask(run()) }()
 	}
-	status := h.status
-	h.mu.Unlock()
 	writeDockerStatus(w, status)
 }
 
-func (h *dockerHost) checkRelease() error {
+func (h *dockerHost) checkRelease(refresh bool) error {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	current, err := h.nodeStatus(ctx)
 	if err != nil {
 		return err
 	}
-	version, err := hostReleaseFeed().Latest(ctx, "docker", current.Version)
+	feed := h.releaseFeed()
+	check := feed.Latest
+	if refresh {
+		check = feed.Refresh
+	}
+	version, err := check(ctx, "docker", current.Version)
 	if err != nil {
 		return err
 	}
@@ -200,9 +228,18 @@ func (h *dockerHost) checkRelease() error {
 }
 
 func writeDockerStatus(w http.ResponseWriter, status dockerStatus) {
-	status.CredentialInput = true
-	status.EnvironmentCredential = hostReleaseFeed().Token != ""
+	writeDockerResponse(w, http.StatusOK, status)
+}
+
+func writeDockerError(w http.ResponseWriter, code int, err error) {
+	writeDockerResponse(w, code, dockerStatus{Phase: "idle", output: output{Error: err.Error(), RetryAt: updatefeed.RetryAt(err)}})
+}
+
+func writeDockerResponse(w http.ResponseWriter, code int, status dockerStatus) {
+	status.CredentialInput, status.OfflineImport, status.PinnedUpdate = true, true, true
+	status.EnvironmentCredential = os.Getenv("SYNCCAT_UPDATE_GITHUB_TOKEN") != ""
 	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
 	_ = json.NewEncoder(w).Encode(status)
 }
 
@@ -222,7 +259,7 @@ func (h *dockerHost) upgrade(parent context.Context, bootstrap bool, stage, vers
 	if bootstrap && semver.Compare(before.Version, "v0.7.1") >= 0 {
 		return errors.New("首次接入命令只用于尚未支持宿主机更新的旧服务节点")
 	}
-	if stage == "" {
+	if version == "" {
 		version, err = feed.Latest(ctx, "docker", before.Version)
 		if err != nil {
 			return err
@@ -234,6 +271,17 @@ func (h *dockerHost) upgrade(parent context.Context, bootstrap bool, stage, vers
 			}
 			return nil
 		}
+	}
+	// A local bootstrap archive bypasses discovery. Keep it on the stable
+	// channel, and never switch a stable node to a pre-release on upgrade.
+	if !updatefeed.ValidVersion(version) || (semver.Prerelease(version) != "" &&
+		(stage != "" || semver.Prerelease(before.Version) == "")) {
+		return errors.New("请选择有效的正式发布版本")
+	}
+	if semver.Compare(version, before.Version) <= 0 {
+		return errors.New("所选 Docker 版本没有高于运行中的版本")
+	}
+	if stage == "" {
 		stage, err = os.MkdirTemp("", "synccat-docker-update-")
 		if err != nil {
 			return errors.New("无法创建 Docker 更新暂存目录")
@@ -249,9 +297,6 @@ func (h *dockerHost) upgrade(parent context.Context, bootstrap bool, stage, vers
 		if err != nil {
 			return err
 		}
-	}
-	if semver.Compare(version, before.Version) <= 0 {
-		return errors.New("所选 Docker 版本没有高于运行中的版本")
 	}
 	archive, err := verifyPackage(stage, version, "docker")
 	if err != nil {

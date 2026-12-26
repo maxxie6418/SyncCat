@@ -755,6 +755,7 @@ fn main() {
             open_uninstaller,
             update::update_status,
             update::update_start,
+            update::update_import,
             update::update_credential_status,
             update::update_credential_save,
             update::update_credential_clear
