@@ -1,6 +1,6 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import type { AddSpaceResult, DeviceNetwork, ExitObservation, ObservationPage, ObservationQuery, ObservationStatus, Snapshot, SyncMode, TailnetStatus } from './model';
-import type { LinkInviteRequest } from './linkInvite';
+import type { InviteFolder, LinkInviteRequest } from './linkInvite';
 import type { RateLimits, RouteStrategy } from './model';
 import type { CloudRequest } from './cloud/model';
 
@@ -61,6 +61,8 @@ export const desktop = {
   add: async (label?: string) => (await invoke<AddSpaceResult | null>('add_space', { label })) ?? 'cancelled' as const,
   peer: (request: PeerRequest) => invoke<Snapshot>('peer_action', { request }),
   linkInvite: <T>(request: LinkInviteRequest) => invoke<T>('link_invite', { request }),
+  pickInviteFolder: (link: string) => invoke<InviteFolder | null>('pick_invite_folder', { link }),
+  releaseInviteFolder: (selectionId: number) => invoke<void>('release_invite_folder', { selectionId }),
   takeInviteLink: () => invoke<string | null>('take_invite_link'),
   takeTrayDestination: () => invoke<string | null>('take_tray_destination'),
   deviceNetwork: (request: DeviceNetworkRequest) => invoke<DeviceNetwork>('peer_action', { request }),

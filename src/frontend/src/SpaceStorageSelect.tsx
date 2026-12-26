@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import type { Ref } from 'react';
 import type { Snapshot, SpaceStorage } from './model';
 import { Icon } from './ui';
 import { api } from './web/requests';
@@ -7,13 +8,13 @@ type Listing = { names: string[]; selectable: boolean };
 type Props = {
   value: SpaceStorage; onChange: (value: SpaceStorage) => void;
   directory: string; select: (path: string) => void;
-  snapshot: Snapshot | null; disabled?: boolean;
+  snapshot: Snapshot | null; disabled?: boolean; preview?: Ref<HTMLElement>;
 };
 
 const endpoint = '/api/console/nas/directories';
 const join = (parent: string, name: string) => [parent, name].filter(Boolean).join('/');
 
-function NASPicker({ directory, select, snapshot, disabled }: Props) {
+function NASPicker({ directory, select, snapshot, disabled, preview }: Props) {
   const [current, setCurrent] = useState(directory);
   const [listing, setListing] = useState<Listing>();
   const [error, setError] = useState('');
@@ -54,7 +55,7 @@ function NASPicker({ directory, select, snapshot, disabled }: Props) {
 
   return <fieldset className="nas-picker" disabled={locked}>
     <legend>{directory ? '已选目录' : '当前目录'} · {snapshot?.nasHostRoot ? 'NAS' : '容器路径'}</legend>
-    <code>{join(root, current)}</code>
+    <code ref={preview}>{join(root, current)}</code>
     {directory ? <button className="text-btn" type="button" onClick={() => select('')}>更改目录</button> : <>
       <div className="nas-tools">
         <button type="button" className="text-btn" disabled={!current} onClick={() => visit(current.split('/').slice(0, -1).join('/'))}>上一级</button>
@@ -95,7 +96,7 @@ export function SpaceStorageSelect(props: Props) {
     </label>}
     {value === 'nas' ? <NASPicker {...props} /> : <>
       <label className="app-modal-field">服务器目录名<input required autoFocus disabled={disabled} maxLength={120} value={directory} onChange={e => select(e.target.value)} /></label>
-      <small className="storage-preview">Docker 卷 {snapshot?.volumeName || 'space-data'} · {snapshot?.volumeHostRoot ? '宿主机路径' : '容器路径'}<br />
+      <small ref={props.preview} className="storage-preview">Docker 卷 {snapshot?.volumeName || 'space-data'} · {snapshot?.volumeHostRoot ? '宿主机路径' : '容器路径'}<br />
         {join(snapshot?.volumeHostRoot || '/spaces', directory)}</small>
     </>}
   </>;

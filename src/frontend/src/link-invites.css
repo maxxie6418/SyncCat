@@ -1,0 +1,18 @@
+.link-invite .app-modal-frame, .link-invite .app-modal-body { grid-template-columns: minmax(0, 1fr); }
+.link-invite .app-modal-body { font-size: 12px; gap: 10px; line-height: 1.5; }
+.link-invite small { color: var(--text-secondary); font-size: 12px; }
+.link-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.link-summary, .link-folder {
+  display: grid; gap: 4px; padding: 10px; background: var(--bg-subtle);
+  grid-template-columns: minmax(0, 1fr); border-radius: var(--radius-sm);
+}
+.link-folder > div { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.link-invite code, .link-invite .storage-preview {
+  display: block; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text;
+}
+.link-invite code { font: 12px/1.5 var(--font-mono); }
+@media (max-width: 480px) {
+  .link-options { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .link-invite .app-modal-frame > footer { gap: 5px; padding-inline: 8px; }
+  .link-invite .app-modal-frame > footer .btn { padding-inline: 6px; font-size: 12px; }
+}

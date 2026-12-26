@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
-import type { FormEvent } from 'react';
+import type { FormEvent, SyntheticEvent } from 'react';
 import { Modal } from './Modal';
-import { dockerInviteLink } from './linkInvite';
-import type { CreatedLinkInvite, LinkInviteInfo } from './linkInvite';
+import { dockerInviteLink, inviteChannels, resolveInvite } from './linkInvite';
+import type { CreatedLinkInvite, InviteChannel, InviteFolder, LinkInviteInfo } from './linkInvite';
 import type { SpaceStorage } from './model';
+import { desktop } from './runtime';
 import { SpaceStorageSelect } from './SpaceStorageSelect';
 import type { Workspace } from './useWorkspace';
+import './link-invites.css';
 
 function message(error: unknown, ...secrets: string[]) {
   const text = error instanceof Error ? error.message : String(error);
@@ -15,15 +17,52 @@ function message(error: unknown, ...secrets: string[]) {
   return text;
 }
 
-function InviteSummary({ info }: { info: LinkInviteInfo }) {
+const validCode = (value: string) => /^[0-9]{4}$/.test(value);
+
+function CodeField({ value, disabled, change, focus }: {
+  value: string; disabled: boolean; change: (code: string) => void; focus?: boolean;
+}) {
+  // Do not truncate pasted codes. A fifth digit must invalidate the submission.
+  return <label className="app-modal-field">识别码（4 位数字）
+    <input type="password" inputMode="numeric" pattern="[0-9]{4}" required disabled={disabled}
+      data-dialog-focus={focus ? '' : undefined} autoComplete="off" value={value} aria-invalid={!!value && !validCode(value)}
+      onChange={event => change(event.target.value)} placeholder="请输入识别码" />
+  </label>;
+}
+
+function useExpired(expiresAt?: string) {
+  const [, update] = useState(0);
+  const expires = expiresAt ? Date.parse(expiresAt) : NaN;
+  const expired = Number.isFinite(expires) && expires <= Date.now();
+  useEffect(() => {
+    if (!Number.isFinite(expires) || expired) return;
+    const timer = window.setTimeout(() => update(n => n + 1), Math.max(0, expires - Date.now()) + 1);
+    return () => window.clearTimeout(timer);
+  }, [expired, expires]);
+  return expired;
+}
+
+function InviteSummary({ info, recipient, unconfirmed }: {
+  info: LinkInviteInfo; recipient?: boolean; unconfirmed?: boolean;
+}) {
   const expires = new Date(info.expiresAt);
-  return <>
-    <p><strong>{info.label || info.folderId}</strong> · {info.mode === 'receiveonly' ? '接收端仅接收' : '双向同步'}
-      {info.requiresPassword ? ' · 已设口令' : ' · 无口令'}</p>
-    <p>仅供一台设备加入 · {Number.isFinite(expires.getTime())
-      ? <time dateTime={info.expiresAt}>{expires.toLocaleString('zh-CN')} 到期</time> : '到期时间未知'}</p>
-    {info.mode === 'receiveonly' && <small>仅接收由接收端执行。加入后模式锁定，接收端的修改不会发回。</small>}
-  </>;
+  return <div className="link-summary">
+    <p><strong>{info.label || info.folderId}</strong> · {info.mode === 'receiveonly' ? '接收端仅接收' : '双向同步'}</p>
+    {recipient && <>
+      <p>来源设备　<strong>{info.sourceName || info.sourceDeviceId || '未知'}</strong>
+        {' · '}{unconfirmed || info.sourceOnline == null ? '在线状态待核实' : info.sourceOnline ? '核验时在线' : '核验时离线'}</p>
+      {info.sourceDeviceId && info.sourceName && <code>{info.sourceDeviceId}</code>}
+    </>}
+    <small>{inviteChannels[info.channel] || '旧版邀请'} · {Number.isFinite(expires.getTime())
+      ? <time className="mono" dateTime={info.expiresAt}>{expires.toLocaleString('zh-CN')} 到期</time> : '到期时间未知'}</small>
+    {info.mode === 'receiveonly' && <small>仅接收由接收端执行，加入后同步模式锁定。</small>}
+  </div>;
+}
+
+function Problem({ text }: { text: string }) {
+  const element = useRef<HTMLParagraphElement>(null);
+  useEffect(() => { element.current?.scrollIntoView({ block: 'nearest' }); }, [text]);
+  return <p ref={element} className="app-modal-problem" role="alert">{text}</p>;
 }
 
 type SendProps = { folderId: string; ws: Workspace; disabled: boolean };
@@ -34,6 +73,7 @@ export function SendLinkDialog({ folderId, ws, disabled, close }: SendProps & { 
   const onlyReceive = !!space?.type && space.type !== 'sendreceive';
   const [busy, setBusy] = useState(false);
   const [mode, setMode] = useState<LinkInviteInfo['mode']>('sendreceive');
+  const [channel, setChannel] = useState<InviteChannel>(ws.web ? 'https' : 'lan');
   const [password, setPassword] = useState('');
   const [receiveAt, setReceiveAt] = useState('');
   const [issued, setIssued] = useState<CreatedLinkInvite>();
@@ -41,6 +81,8 @@ export function SendLinkDialog({ folderId, ws, disabled, close }: SendProps & { 
   const [copied, setCopied] = useState(false);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
+  const expired = useExpired(issued?.expiresAt);
+  const blocked = busy || disabled || (view === 'result' ? expired : !validCode(password));
   const active = useRef(true);
   useEffect(() => {
     active.current = true;
@@ -55,7 +97,7 @@ export function SendLinkDialog({ folderId, ws, disabled, close }: SendProps & { 
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (busy || disabled || view === 'revoke') return;
+    if (blocked || view === 'revoke') return;
     const website = receiveAt.trim();
     setError('');
     setNotice('');
@@ -70,7 +112,7 @@ export function SendLinkDialog({ folderId, ws, disabled, close }: SendProps & { 
         catch { setError('请输入接收方 Docker 管理地址，如 https://sync.example.com。'); return; }
       }
       const result = await ws.commands.linkInvite<CreatedLinkInvite>({
-        action: 'create', folderId, mode: onlyReceive ? 'receiveonly' : mode, password,
+        action: 'create', folderId, mode: onlyReceive ? 'receiveonly' : mode, channel, password,
       });
       if (!active.current) return;
       const link = website ? dockerInviteLink(website, result.code) : result.link;
@@ -94,7 +136,7 @@ export function SendLinkDialog({ folderId, ws, disabled, close }: SendProps & { 
       setIssued(undefined);
       setPassword('');
       setView('edit');
-      setNotice('此空间已无未使用的邀请链接。已加入的设备不受影响。');
+      setNotice('已撤销此空间所有未使用的链接，已加入的设备不受影响。');
     } catch (reason) {
       setError(message(reason));
     } finally {
@@ -102,51 +144,58 @@ export function SendLinkDialog({ folderId, ws, disabled, close }: SendProps & { 
     }
   }
 
-  return <Modal title="空间邀请链接" size="medium" busy={busy} onCancel={close} onSubmit={submit}
+  return <Modal title="空间邀请链接" className="link-invite" size="medium" busy={busy} onCancel={close} onSubmit={submit}
     actions={view === 'revoke' ? <>
       <button className="btn" type="button" disabled={busy} onClick={() => changeView(issued ? 'result' : 'edit')}>取消</button>
       <button className="btn confirm-danger" type="button" disabled={busy || disabled} onClick={() => void revoke()}>确认撤销</button>
     </> : <>
       <button className="btn danger" type="button" disabled={busy || disabled} onClick={() => changeView('revoke')}>撤销未使用链接</button>
       {issued && <button className="btn" type="button" disabled={busy} onClick={() => changeView(view === 'result' ? 'edit' : 'result')}>
-        {view === 'result' ? '重新设置' : '返回已生成链接'}
+        {view === 'result' ? '新建链接' : '返回链接'}
       </button>}
-      <button className="btn primary" type="submit" disabled={busy || disabled}>
+      <button className="btn primary" type="submit" disabled={blocked}>
         {view === 'result' ? '再次复制' : '生成并复制'}
       </button>
     </>}>
     {notice && <p role="status">{notice}</p>}
     {view === 'revoke' ? <>
-      <p>撤销「{space?.label || folderId}」的未使用链接？撤销后，收件人无法再用它加入。</p>
-      <p>已使用的链接和现有共享不受影响。若要停止分享，请在同步信息中选择对应设备。</p>
+      <p>撤销「{space?.label || folderId}」的所有未使用链接？撤销后，收件人无法再用这些链接加入。</p>
+      <p>已加入的设备不受影响。若要停止分享，请在同步信息中选择对应设备。</p>
     </> : view === 'result' && issued ? <>
       <InviteSummary info={issued} />
-      {!busy && (copied ? <p role="status">已复制邀请链接。再次复制不会生成新链接。</p> : <>
-        <p role="alert">已生成邀请，自动复制失败。请手动复制下方链接。</p>
-        <label className="app-modal-field">已生成的链接
-          <input value={issued.link} readOnly autoComplete="off" spellCheck={false} onFocus={event => event.currentTarget.select()} />
-        </label>
-      </>)}
-      <small>请仅发给可信设备，关闭窗口后不再显示此链接。{issued.requiresPassword && '请另行告知口令。'}</small>
+      {expired ? <Problem text="邀请已到期，请新建链接。" /> : <>
+        {!busy && (copied ? <p role="status">已复制邀请链接。请另行告知对方 4 位识别码。</p> : <>
+          <p role="alert">自动复制失败，请手动复制链接并另行告知识别码。</p>
+          <label className="app-modal-field">已生成的链接
+            <input value={issued.link} readOnly autoComplete="off" spellCheck={false} onFocus={event => event.currentTarget.select()} />
+          </label>
+        </>)}
+        <small>请保持 SyncCat 在线，退出后需重新生成链接。关闭此窗口后无法再次复制。</small>
+      </>}
     </> : <>
-      <p>「{space?.label || folderId}」的链接有效期为 15 分钟，仅供一台设备加入。<strong>生成新链接会替换此空间未使用的旧链接。</strong></p>
-      <label className="app-modal-field">同步模式
-        <select disabled={busy || onlyReceive} value={onlyReceive ? 'receiveonly' : mode} onChange={event => setMode(event.target.value === 'receiveonly' ? 'receiveonly' : 'sendreceive')}>
-          <option value="sendreceive">双向同步</option>
-          <option value="receiveonly">接收端仅接收</option>
-        </select>
-      </label>
-      {(onlyReceive || mode === 'receiveonly') && <small>{onlyReceive && '当前空间只支持邀请对方仅接收。'}此限制由接收端执行。</small>}
-      <label className="app-modal-field">邀请口令（可选）
-        <input type="password" inputMode="numeric" pattern="[0-9]{4,12}" maxLength={12} disabled={busy}
-          autoComplete="off" value={password} onChange={event => setPassword(event.target.value)} placeholder="4 至 12 位数字" />
-      </label>
-      {issued?.requiresPassword && !password && <small>上次的口令不会沿用。留空将生成无口令链接。</small>}
+      <p><strong>{space?.label || folderId}</strong> · 2 小时内有效，仅限一台设备加入。新链接不影响已有链接。</p>
+      <div className="link-options">
+        <label className="app-modal-field">邀请方式
+          <select disabled={busy} value={channel} onChange={event => setChannel(event.target.value as InviteChannel)}>
+            {Object.entries(inviteChannels).map(([value, name]) =>
+              (ws.web || value !== 'https') && <option key={value} value={value}>{name}</option>)}
+          </select>
+        </label>
+        <label className="app-modal-field">同步模式
+          <select disabled={busy || onlyReceive} value={onlyReceive ? 'receiveonly' : mode} onChange={event => setMode(event.target.value === 'receiveonly' ? 'receiveonly' : 'sendreceive')}>
+            <option value="sendreceive">双向同步</option>
+            <option value="receiveonly">接收端仅接收</option>
+          </select>
+        </label>
+      </div>
+      {onlyReceive && <small>当前空间仅支持邀请对方接收，此限制由接收端执行。</small>}
+      <CodeField value={password} disabled={busy} change={setPassword} />
+      <small>请另行告知识别码，累计输错 5 次链接即失效。请保持 SyncCat 在线，退出后需重新生成链接。</small>
       <label className="app-modal-field">接收方 Docker 管理地址（可选）
         <input type="url" value={receiveAt} disabled={busy} autoComplete="off" onChange={event => setReceiveAt(event.target.value)} placeholder="用于生成直达接收节点的链接" />
       </label>
     </>}
-    {error && <p className="app-modal-problem" role="alert">{error}</p>}
+    {error && <Problem text={error} />}
   </Modal>;
 }
 
@@ -156,87 +205,115 @@ export function JoinLinkInvite({ initial, ws, onClose, onJoined }: {
   const [link, setLink] = useState(initial);
   const [info, setInfo] = useState<LinkInviteInfo>();
   const [password, setPassword] = useState('');
-  const [passwordAccepted, setPasswordAccepted] = useState(false);
   const [directory, setDirectory] = useState('');
   const [storage, setStorage] = useState<SpaceStorage>('default');
+  const [folder, setFolder] = useState<InviteFolder>();
   const [error, setError] = useState('');
-  const [busy, setBusy] = useState(Boolean(initial));
+  const [operation, setOperation] = useState<'inspect' | 'pick' | 'join'>();
+  const current = useRef<AbortController | null>(null);
+  const preview = useRef<HTMLElement>(null);
   const { commands, web } = ws;
-  const needPassword = info?.requiresPassword && !passwordAccepted;
-  const ready = info && !needPassword;
-  const blocked = busy || !link.trim() || Boolean(needPassword && !password) || Boolean(ready && web && !directory.trim());
-  const active = useRef(true);
+  const expired = useExpired(info?.expiresAt);
+  const busy = !!operation;
+  const validDirectory = storage === 'nas' ? ws.snapshot?.nasStorage && !!directory
+    : directory && !directory.startsWith('.') && directory.trim() === directory && !/[/\\\p{Cc}]/u.test(directory);
+  const blocked = busy || expired || !link.trim() || !validCode(password) || (info && !(web ? ws.snapshot && validDirectory : folder));
 
+  useEffect(() => () => current.current?.abort(), []);
+  useEffect(() => () => {
+    if (folder) void desktop.releaseInviteFolder(folder.selectionId).catch(() => {});
+  }, [folder]);
   useEffect(() => {
-    active.current = true;
-    let current = true;
-    if (initial) commands.linkInvite<LinkInviteInfo>({ action: 'inspect', link: initial })
-      .then(result => { if (current) setInfo(result); })
-      .catch(reason => { if (current) setError(message(reason, initial)); })
-      .finally(() => { if (current) setBusy(false); });
-    return () => { active.current = false; current = false; };
-  }, [commands, initial]);
+    if (directory || folder) preview.current?.scrollIntoView({ block: 'nearest' });
+  }, [directory, folder]);
 
   function changeLink() {
     setLink('');
     setInfo(undefined);
     setPassword('');
-    setPasswordAccepted(false);
     setDirectory('');
     setStorage('default');
+    setFolder(undefined);
     setError('');
   }
 
-  async function submit(event: FormEvent) {
-    event.preventDefault();
-    if (blocked) return;
-    setBusy(true);
+  async function pick() {
+    if (current.current || !info || expired) return;
+    const task = new AbortController();
+    current.current = task;
+    setOperation('pick');
     setError('');
     try {
-      if (!info || needPassword) {
-        const confirmed = await commands.linkInvite<LinkInviteInfo>({ action: 'inspect', link: link.trim(), password });
-        if (password) setPasswordAccepted(true);
-        setInfo(confirmed);
-      } else {
-        const folderId = await commands.linkInvite<string | null>({ action: 'join', link: link.trim(), password, directory, storage: web ? storage : undefined });
-        if (folderId && active.current) onJoined(folderId);
-      }
+      const selection = await desktop.pickInviteFolder(link.trim());
+      if (selection && task.signal.aborted) await desktop.releaseInviteFolder(selection.selectionId);
+      else if (selection) setFolder(selection);
     } catch (reason) {
-      const detail = message(reason, link.trim(), password);
-      if (needPassword || (info?.requiresPassword && detail.includes('口令'))) {
-        setPasswordAccepted(false);
-        setPassword('');
-      }
-      setError(detail);
+      if (!task.signal.aborted) setError(message(reason, link.trim(), password));
     } finally {
-      setBusy(false);
+      current.current = null;
+      setOperation(undefined);
     }
   }
 
-  return <Modal title="通过链接加入" size="medium" busy={busy} onCancel={onClose} onSubmit={submit} actions={<>
-    <button className="btn" type="button" disabled={busy} onClick={onClose}>取消</button>
+  async function submit(event: SyntheticEvent) {
+    event.preventDefault();
+    if (current.current || blocked) return;
+    const task = new AbortController();
+    current.current = task;
+    const credentials = { link: link.trim(), password };
+    setError('');
+    setOperation(info ? 'join' : 'inspect');
+    try {
+      if (!info) {
+        const confirmed = await resolveInvite<LinkInviteInfo>(commands.linkInvite, { action: 'inspect', ...credentials }, task.signal);
+        if (!task.signal.aborted) setInfo(confirmed);
+      } else {
+        const destination = web ? { directory, storage } : { selectionId: folder!.selectionId };
+        const id = await resolveInvite<string>(commands.linkInvite, { action: 'join', ...credentials, ...destination }, task.signal);
+        if (!task.signal.aborted) onJoined(id);
+      }
+    } catch (reason) {
+      if (task.signal.aborted) return;
+      if (!info) setPassword('');
+      setError(message(reason, credentials.link, password));
+    } finally {
+      current.current = null;
+      setOperation(undefined);
+    }
+  }
+
+  // Enter in a directory field must not claim an invitation. Joining requires
+  // activation of the confirmation button itself, by click or keyboard.
+  return <Modal title="通过链接加入" className="link-invite" size="medium" busy={busy && operation !== 'inspect'} onCancel={onClose}
+    onSubmit={event => info ? event.preventDefault() : void submit(event)} actions={<>
+    <button className="btn" type="button" disabled={busy && operation !== 'inspect'} onClick={onClose}>取消</button>
     {info && <button className="btn" type="button" disabled={busy} onClick={changeLink}>更换链接</button>}
-    <button className="btn primary" type="submit" disabled={blocked}>
-      {!info ? '查看邀请' : needPassword ? '验证口令' : web ? '确认加入' : '选择文件夹并加入'}
+    <button className="btn primary" type={info ? 'button' : 'submit'} onClick={info ? submit : undefined} disabled={blocked}>
+      {operation === 'inspect' ? '正在核验…' : operation === 'join' ? '正在加入…' : info ? '确认加入' : '核验邀请'}
     </button>
   </>}>
     {!info ? <>
       <label className="app-modal-field">邀请链接
-        <input value={link} onChange={event => { setLink(event.target.value); setError(''); }} maxLength={9216} autoFocus
-          autoComplete="off" spellCheck={false} placeholder="粘贴 SyncCat 邀请链接" disabled={busy} />
+        <input value={link} onChange={event => { setLink(event.target.value); setError(''); }} maxLength={9216} required
+          data-dialog-focus={!initial ? '' : undefined} autoComplete="off" spellCheck={false} placeholder="粘贴 SyncCat 邀请链接" disabled={busy} />
       </label>
-      <small>请确认发送方在线，可通过局域网、互通的 Tailnet 或 HTTPS 地址访问。查看邀请不会加入空间。</small>
-    </> : <InviteSummary info={info} />}
-    {needPassword ? <label className="app-modal-field">邀请口令
-      <input value={password} onChange={event => { setPassword(event.target.value); setError(''); }} type="password" inputMode="numeric"
-        pattern="[0-9]{4,12}" placeholder="4 至 12 位数字" maxLength={12} autoComplete="off" autoFocus disabled={busy} />
-    </label> : null}
-    {ready && web ? <>
-      <SpaceStorageSelect value={storage} onChange={setStorage} snapshot={ws.snapshot} disabled={busy}
-          directory={directory} select={setDirectory} />
-    </> : null}
-    {ready && <small>{web ? '请选择空目录或新建文件夹。' : '请选择已有空文件夹或新建文件夹。'}加入时会登记发送方设备并开始同步，请确认邀请来源可信。</small>}
-    {busy ? <small role="status">正在处理邀请…</small> : null}
-    {error ? <p className="app-modal-problem" role="alert">{error}</p> : null}
+      <CodeField value={password} change={value => { setPassword(value); setError(''); }} disabled={busy} focus={!!initial} />
+      <small>请向发送方单独获取 4 位识别码。累计输错 5 次，链接将失效。</small>
+    </> : <>
+      <InviteSummary info={info} recipient unconfirmed={!!error} />
+      {web ? <>
+        <SpaceStorageSelect value={storage} onChange={setStorage} snapshot={ws.snapshot} disabled={busy || expired}
+          directory={directory} select={setDirectory} preview={preview} />
+        {directory && !validDirectory && <Problem text={storage === 'nas' ? 'NAS 存储位置暂不可用。' : '请输入普通目录名，不能以点开头或包含路径分隔符和首尾空格。'} />}
+      </> : <div className="link-folder">
+        <div><strong>本地存储目录</strong>
+          <button className="btn" type="button" disabled={busy || expired} onClick={() => void pick()}>{folder ? '重新选择' : '选择目录'}</button>
+        </div>
+        {folder && <code ref={preview}>{folder.path}</code>}
+      </div>}
+      {!expired && <small>请选择空文件夹或新建文件夹。确认后将登记来源设备并加入该空间。</small>}
+    </>}
+    {(operation === 'inspect' || operation === 'join') && <small role="status">正在联系发送方，请保持双方在线，最长约 90 秒。</small>}
+    {expired ? <Problem text="邀请已到期，请向发送方索取新链接。" /> : error ? <Problem text={error} /> : null}
   </Modal>;
 }

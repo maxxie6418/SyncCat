@@ -46,15 +46,34 @@ async function exercise(web) {
     }
     return snapshot;
   }
-  const issued = { folderId: 'Old', label: 'Old', mode: 'receiveonly', requiresPassword: true,
-    link: 'synccat://join/sample', code: 'sample', expiresAt: new Date(Date.now() + 900000).toISOString() };
+  const issued = { folderId: 'Old', label: 'Old', mode: 'receiveonly', requiresPassword: true, channel: 'lan',
+    link: 'synccat://join/sample', code: 'sample', expiresAt: new Date(Date.now() + 7200000).toISOString() };
+  const details = { ...issued, folderId: 'New', label: 'New', channel: 'syncthing',
+    sourceName: '办公室电脑', sourceOnline: true, sourceDeviceId: 'SOURCE-'.repeat(8) + 'ABC' };
+  const longDirectory = 'C:\\' + 'very-long-name-'.repeat(12) + '\\空文件夹';
+  const released = [], picks = [];
+  const second = 'synccat://join/second';
+  const cancelling = Promise.withResolvers();
+  let initial = issued.link, joinAttempts = 0, inspections = 0;
   function invite(request) {
     requests.push(request);
-    if (request.action === 'create') return issued;
+    if (request.action === 'create') {
+      if (request.channel === 'lan') return issued;
+      return { ...issued, channel: request.channel, code: request.channel, link: 'synccat://join/' + request.channel };
+    }
     if (request.action === 'revoke') return null;
-    if (request.action === 'join') return 'New';
-    if (request.password && request.password !== '12345') throw new Error('邀请口令不正确。');
-    return { ...issued, folderId: 'New', label: 'New', requiresPassword: request.link === issued.link };
+    if (request.action === 'cancel_inspect') return null;
+    if (request.action === 'poll') {
+      if (request.pendingId === 'cancel') { cancelling.resolve(); return { pendingId: 'cancel' }; }
+      if (request.pendingId === 'inspect') return ++inspections === 1 ? { pendingId: 'inspect' } : details;
+      if (request.pendingId === 'join') return 'New';
+      throw new Error('暂时无法连接发送方。');
+    }
+    if (request.password !== '0007') throw new Error('邀请识别码不正确。');
+    if (request.action === 'join') return { pendingId: ++joinAttempts === 1 ? 'offline' : 'join' };
+    if (request.link.endsWith('/expired')) return { ...details, expiresAt: new Date(Date.now() + 700).toISOString() };
+    if (request.link.endsWith('/pending')) return { pendingId: 'cancel' };
+    return request.link === second ? { pendingId: 'inspect' } : details;
   }
   await page.route('**/*', route => {
     const { origin: host, pathname } = new URL(route.request().url());
@@ -77,6 +96,12 @@ async function exercise(web) {
     return route.fulfill({ json: { signedIn: true, items: [] } });
   });
   if (!web) await page.exposeFunction('command', (name, args) => {
+    if (name === 'take_invite_link') { const link = initial; initial = null; return link; }
+    if (name === 'pick_invite_folder') {
+      picks.push(args.link);
+      return picks.length === 3 ? null : { selectionId: picks.length, path: picks.length === 2 ? longDirectory : 'C:\\同步目录' };
+    }
+    if (name === 'release_invite_folder') { released.push(args.selectionId); return; }
     if (name === 'native_query') return native(args.query);
     if (name === 'local_file') return availability();
     if (name === 'link_invite') return invite(args.request);
@@ -89,12 +114,16 @@ async function exercise(web) {
   });
   await page.addInitScript(web => {
     window.copies = [];
-    Object.defineProperty(navigator, 'clipboard', { value: { writeText: text => window.copies.push(text) } });
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: text => {
+      if (window.refuseClipboard) throw new Error('clipboard unavailable');
+      window.copies.push(text);
+    } } });
     if (web) return;
     window.isTauri = true;
     window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
     window.__TAURI_INTERNALS__ = { metadata: { currentWindow: { label: 'main' } }, transformCallback: fn => fn,
-      invoke: (name, args) => window.command(name, ['link_invite', 'peer_action', 'accept_space', 'scan', 'native_query'].includes(name) ? args : null) };
+      invoke: (name, args) => window.command(name, ['link_invite', 'peer_action', 'accept_space', 'scan', 'native_query',
+        'pick_invite_folder', 'release_invite_folder'].includes(name) ? args : null) };
   }, web);
   const click = name => page.getByRole('button', { name, exact: true }).click();
   const dialog = page.locator('dialog[open]');
@@ -106,7 +135,19 @@ async function exercise(web) {
     await dialog.getByText('/vol1/1000/Sync/资料/收件箱').waitFor();
     await click('选择此目录');
   };
-  await page.goto(origin + (web ? '/web.html' : '/index.html'));
+  const disabled = name => dialog.getByRole('button', { name, exact: true }).isDisabled();
+  const invalidCodes = async action => {
+    for (const invalid of ['', '007', '00076', 'a0*7', '１２３４']) {
+      await field('识别码').fill(invalid);
+      assert(await disabled(action));
+    }
+  };
+  await page.goto(origin + (web ? '/web.html#join=sample' : '/index.html'));
+  await field('识别码').waitFor();
+  assert.equal(await field('邀请链接').inputValue(), issued.link);
+  assert(await disabled('核验邀请'));
+  assert.equal(requests.length, 0);
+  await click('取消');
   const buttonShare = () => page.getByRole('button', { name: '分享', exact: true }).isVisible();
   await click('同步空间');
   for (const [text, kind] of [['快扫', 'focus_scan'], ['取消关注', 'focus_remove']]) {
@@ -122,7 +163,13 @@ async function exercise(web) {
   if (await buttonShare()) await click('分享');
   await click('邀请链接');
   assert.equal(requests.length, 0);
-  await field('邀请口令').fill('12345');
+  assert.deepEqual(await field('邀请方式').locator('option').allTextContents(),
+    ['本地网络', 'Syncthing', 'Tailscale', ...(web ? ['已配置的 HTTPS 入口'] : [])]);
+  assert.match(await dialog.innerText(), /2 小时内有效/);
+  await invalidCodes('生成并复制');
+  await field('邀请方式').selectOption('lan');
+  await field('同步模式').selectOption('receiveonly');
+  await field('识别码').fill('0007');
   await click('生成并复制');
   await dialog.locator('time').waitFor();
   // A completed submit may leave no focused control in the dialog.
@@ -130,18 +177,43 @@ async function exercise(web) {
   await page.setViewportSize({ width: 1000, height: 700 });
   await page.locator('.spaces-view[data-compact="true"]').waitFor();
   assert.equal(await dialog.locator('time').getAttribute('datetime'), issued.expiresAt);
-  assert.match(await dialog.innerText(), /接收端仅接收.*已设口令/);
+  assert.match(await dialog.innerText(), /接收端仅接收/);
+  assert.match(await dialog.innerText(), /另行告知/);
+  assert(!((await dialog.innerText()).includes('0007')));
   await click('再次复制');
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.locator('.spaces-view[data-compact="false"]').waitFor();
-  assert.deepEqual(requests, [{ action: 'create', folderId: 'Old', mode: 'sendreceive', password: '12345' }]);
+  assert.deepEqual(requests, [{ action: 'create', folderId: 'Old', mode: 'receiveonly', channel: 'lan', password: '0007' }]);
   assert.deepEqual(await page.evaluate(() => window.copies), [issued.link, issued.link]);
+  assert.equal(await dialog.locator('time').getAttribute('datetime'), issued.expiresAt);
   await click('撤销未使用链接');
   await click('取消');
   assert.equal(requests.length, 1);
+  for (const channel of ['syncthing', 'tailscale', ...(web ? ['https'] : [])]) {
+    await click('新建链接');
+    assert.equal(await field('识别码').inputValue(), '');
+    await field('邀请方式').selectOption(channel);
+    await field('识别码').fill('0007');
+    await field('接收方 Docker 管理地址').fill('https://receiver.invalid');
+    await page.evaluate(() => { window.refuseClipboard = true; });
+    await click('生成并复制');
+    await field('已生成的链接').waitFor();
+    assert.equal(await field('已生成的链接').inputValue(), 'https://receiver.invalid/#join=' + channel);
+    await page.evaluate(() => { window.refuseClipboard = false; });
+    await click('再次复制');
+    await dialog.getByText(/已复制邀请链接/).waitFor();
+    assert.equal(await page.evaluate(() => window.copies.at(-1)), 'https://receiver.invalid/#join=' + channel);
+    assert.equal(requests.at(-1).channel, channel);
+  }
+  assert(requests.every(request => request.action === 'create'));
+  if (web) {
+    await page.setViewportSize({ width: 320, height: 568 });
+    assert(await dialog.locator('footer').evaluate(el => el.scrollWidth <= el.clientWidth));
+    await page.setViewportSize({ width: 1280, height: 720 });
+  }
   await click('撤销未使用链接');
   await click('确认撤销');
-  await field('邀请口令').waitFor();
+  await field('识别码').waitFor();
   assert.deepEqual(requests.at(-1), { action: 'revoke', folderId: 'Old' });
   await click('关闭弹窗');
 
@@ -149,29 +221,102 @@ async function exercise(web) {
   await filter.fill('Old');
   await click('通过链接加入');
   await field('邀请链接').fill(issued.link);
-  await click('查看邀请');
-  await field('邀请口令').fill('9999');
-  await click('验证口令');
-  await dialog.getByText('邀请口令不正确。', { exact: false }).waitFor();
-  assert.equal(await field('邀请口令').inputValue(), '');
-  await field('邀请口令').fill('12345');
-  await click('验证口令');
-  if (web) await field('服务器目录名').fill('old-directory');
+  await invalidCodes('核验邀请');
+  assert.equal(requests.at(-1).action, 'revoke');
+  await field('识别码').fill('9999');
+  await click('核验邀请');
+  await dialog.getByText('邀请识别码不正确。', { exact: false }).waitFor();
+  assert.equal(await field('识别码').inputValue(), '');
+  assert.equal(await dialog.locator('time').count(), 0);
+  assert.deepEqual(requests.filter(item => item.action === 'inspect'), [{ action: 'inspect', link: issued.link, password: '9999' }]);
+  const inspect = async link => {
+    await field('邀请链接').fill(link);
+    await field('识别码').fill('0007');
+    await click('核验邀请');
+  };
+  await inspect('synccat://join/pending');
+  await dialog.getByRole('status').waitFor();
+  await Promise.race([cancelling.promise, page.waitForTimeout(3000)]);
+  await click('取消');
+  await click('通过链接加入');
+  await inspect('synccat://join/expired');
+  await dialog.locator('time').waitFor();
+  if (web) await field('服务器目录名').fill('expired');
+  await dialog.getByText(/邀请已到期/).waitFor();
+  assert(await disabled('确认加入'));
+  assert.deepEqual(requests.filter(request => request.pendingId === 'cancel'),
+    [{ action: 'poll', pendingId: 'cancel' }, { action: 'cancel_inspect', pendingId: 'cancel' }]);
   await click('更换链接');
-  await field('邀请链接').fill('synccat://join/second');
-  await click('查看邀请');
+  await inspect(issued.link);
+  await dialog.getByText('办公室电脑').waitFor();
+  assert.match(await dialog.innerText(), /核验时在线/);
+  assert.match(await dialog.innerText(), /接收端仅接收/);
+  assert.equal(await field('邀请方式').count(), 0);
+  assert(await disabled('确认加入'));
+  if (web) {
+    for (const invalid of ['../escape', '/root', 'a\\b', 'space ', '.hidden']) {
+      await field('服务器目录名').fill(invalid);
+      assert(await disabled('确认加入'));
+    }
+    const longName = 'long'.repeat(29);
+    await field('服务器目录名').fill(longName);
+    await page.setViewportSize({ width: 320, height: 568 });
+    const preview = dialog.locator('.storage-preview');
+    assert((await preview.innerText()).includes('/spaces/' + longName));
+    assert(await preview.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight));
+    assert(await dialog.locator('footer').evaluate(el => el.scrollWidth <= el.clientWidth));
+    await field('服务器目录名').press('Enter');
+    assert.equal(joinAttempts, 0);
+    await page.setViewportSize({ width: 1280, height: 720 });
+  } else {
+    await click('选择目录');
+    await dialog.getByText('C:\\同步目录').waitFor();
+  }
+  await click('更换链接');
+  assert.equal(await field('识别码').inputValue(), '');
+  assert.equal(await field('邀请链接').inputValue(), '');
+  await inspect(second);
+  await dialog.getByText('办公室电脑').waitFor();
+  await dialog.getByText(details.sourceDeviceId).waitFor();
+  assert.match(await dialog.innerText(), /Syncthing/);
+  assert(await disabled('确认加入'));
+  assert.equal(inspections, 2);
   if (web) {
     assert.equal(await field('服务器目录名').inputValue(), '');
     await chooseNAS();
+    await click('更改目录');
+    assert(await disabled('确认加入'));
+    await click('选择此目录');
+  } else {
+    assert.deepEqual(released, [1]);
+    await click('选择目录');
+    const preview = dialog.locator('.link-folder code');
+    await preview.waitFor();
+    assert.equal(await preview.textContent(), longDirectory);
+    assert(await preview.evaluate(el => el.clientHeight > 25 && el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight));
+    await click('重新选择'); // native cancellation keeps the prior selection
+    await dialog.getByRole('button', { name: '重新选择', disabled: false }).waitFor();
+    assert.equal(await preview.textContent(), longDirectory);
+    await click('重新选择');
+    await dialog.getByText('C:\\同步目录').waitFor();
+    assert.deepEqual(picks, [issued.link, second, second, second]);
+    assert.deepEqual(released, [1, 2]);
   }
-  await click(web ? '确认加入' : '选择文件夹并加入');
+  assert.equal(requests.filter(item => item.action === 'join').length, 0);
+  await click('确认加入');
+  await dialog.getByText(/暂时无法连接发送方/).waitFor();
+  await dialog.getByText(web ? '/vol1/1000/Sync/资料/收件箱' : 'C:\\同步目录').waitFor();
+  assert.match(await dialog.innerText(), /接收端仅接收/);
+  assert.match(await dialog.innerText(), /在线状态待核实/);
+  assert.equal(joinAttempts, 1);
+  await click('确认加入');
   await page.getByText('已加入，正在读取空间').waitFor();
-  if (web) {
-    assert.equal(requests.at(-1).storage, 'nas');
-    assert.equal(requests.at(-1).directory, '资料/收件箱');
-  }
-  assert.equal(requests.at(-1).password, '');
-  assert.equal(requests.at(-1).link, 'synccat://join/second');
+  const joinRequest = { action: 'join', link: second, password: '0007',
+    ...(web ? { storage: 'nas', directory: '资料/收件箱' } : { selectionId: 4 }) };
+  assert.deepEqual(requests.filter(item => item.action === 'join'), [joinRequest, joinRequest]);
+  assert.deepEqual(requests.filter(item => item.action === 'poll'),
+    ['cancel', 'inspect', 'inspect', 'offline', 'join'].map(pendingId => ({ action: 'poll', pendingId })));
+  if (!web) assert.deepEqual(released, [1, 2, 4]);
   assert.equal(await filter.inputValue(), '');
   assert.equal(await page.locator('.sp-entry[aria-current="true"]').count(), 0);
   snapshot.spaces.push(space('New'));

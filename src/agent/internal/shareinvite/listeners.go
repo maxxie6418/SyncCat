@@ -32,17 +32,23 @@ func (s *Service) invitationServer(ctx context.Context, pair tls.Certificate, ta
 	return server
 }
 
-func (s *Service) endpoints(ctx context.Context, pair tls.Certificate) ([]endpoint, error) {
-	if s.spaces != "" {
+func (s *Service) endpoints(ctx context.Context, pair tls.Certificate, channel string) ([]endpoint, error) {
+	if channel != channelTS && channel != channelLAN && !(channel == channelHTTPS && s.spaces != "") {
+		return nil, errors.New("请选择可用的邀请方式。")
+	}
+	if s.spaces != "" && channel != channelTS {
 		address := endpoint{Origin: strings.TrimSuffix(s.origin, "/")}
 		if !address.valid() {
 			return nil, errors.New("请先为 Docker 节点配置对端可访问的 HTTPS 管理地址，再复制邀请。")
+		}
+		if channel == channelLAN && (!address.ip().IsPrivate() || isTailnet(address.ip())) {
+			return nil, errors.New("当前管理地址不是局域网地址，请选择已配置的 HTTPS 入口或其他邀请方式。")
 		}
 		return []endpoint{address}, nil
 	}
 	s.wireMu.Lock()
 	defer s.wireMu.Unlock()
-	if s.wire == nil {
+	if channel == channelLAN && s.wire == nil {
 		listener, err := net.Listen("tcp", ":0")
 		if err != nil {
 			return nil, errors.New("无法启动桌面局域网邀请入口。")
@@ -52,23 +58,36 @@ func (s *Service) endpoints(ctx context.Context, pair tls.Certificate) ([]endpoi
 		go func(server *http.Server) { _ = server.ServeTLS(listener, "", "") }(s.wire)
 	}
 	var result []endpoint
-	if s.tailnet.Listen != nil && s.tailWire == nil {
-		if listener, addr, err := s.tailnet.Listen(ctx, s.nativePort); err == nil && listener != nil {
-			s.tailAddr = addr
-			s.tailWire = s.invitationServer(ctx, pair, true)
-			go func(server *http.Server) {
-				_ = server.ServeTLS(listener, "", "")
-				s.wireMu.Lock()
-				defer s.wireMu.Unlock()
-				if s.tailWire == server {
-					s.tailWire = nil
-					s.tailAddr = netip.Addr{}
+	if channel == channelTS {
+		if s.tailnet.Listen != nil && s.tailWire == nil {
+			if s.nativePort == "" {
+				// Reserve a random port number without exposing a LAN listener.
+				local, err := net.Listen("tcp", "127.0.0.1:0")
+				if err != nil {
+					return nil, errNetwork
 				}
-			}(s.tailWire)
+				s.nativePort = strconv.Itoa(local.Addr().(*net.TCPAddr).Port)
+				local.Close()
+			}
+			if listener, addr, err := s.tailnet.Listen(ctx, s.nativePort); err == nil && listener != nil {
+				s.tailAddr = addr
+				s.tailPort = s.nativePort
+				s.tailWire = s.invitationServer(ctx, pair, true)
+				go func(server *http.Server) {
+					_ = server.ServeTLS(listener, "", "")
+					s.wireMu.Lock()
+					defer s.wireMu.Unlock()
+					if s.tailWire == server {
+						s.tailWire = nil
+						s.tailAddr = netip.Addr{}
+					}
+				}(s.tailWire)
+			}
 		}
-	}
-	if s.tailAddr.IsValid() {
-		result = append(result, endpoint{Origin: "https://" + net.JoinHostPort(s.tailAddr.String(), s.nativePort), Pinned: true})
+		if !s.tailAddr.IsValid() {
+			return nil, errors.New("请先连接 Tailscale，再生成邀请链接。")
+		}
+		return []endpoint{{Origin: "https://" + net.JoinHostPort(s.tailAddr.String(), s.tailPort), Pinned: true}}, nil
 	}
 	interfaces, _ := net.Interfaces()
 	seen := make(map[netip.Addr]bool)
@@ -94,7 +113,7 @@ func (s *Service) endpoints(ctx context.Context, pair tls.Certificate) ([]endpoi
 		}
 	}
 	if len(result) == 0 {
-		return nil, errors.New("当前没有可用于邀请的局域网或 Tailnet 地址。")
+		return nil, errors.New("当前没有可用于邀请的局域网地址。")
 	}
 	return result, nil
 }

@@ -24,29 +24,33 @@ import (
 )
 
 const (
-	lifetime = 15 * time.Minute
-	maxLinks = 64
-	maxCode  = 8192
-	prefix   = "synccat://join/"
+	lifetime     = 15 * time.Minute
+	linkLifetime = 2 * time.Hour
+	maxCode      = 8192
+	prefix       = "synccat://join/"
 )
 
 var (
-	errExpired  = errors.New("邀请已失效，请让发送方重新复制链接。")
-	errPassword = errors.New("邀请口令不正确。")
+	errExpired  = errors.New("邀请已失效，请让发送方重新生成链接。")
+	errPassword = errors.New("邀请识别码不正确。")
 	errUsed     = errors.New("此邀请已被另一台设备使用。")
-	errLimited  = errors.New("口令尝试次数过多，请稍后再试。")
+	errLimited  = errors.New("识别码累计输错 5 次，邀请已失效，请重新生成链接。")
 	errNetwork  = errors.New("暂时无法连接发送方，请确认对方在线和邀请网络可达。")
 	errProof    = errors.New("无法核验邀请设备的身份。")
 	errBinding  = errors.New("空间已登记，请在 Tailnet 可用后重试绑定。")
 )
 
 type Info struct {
-	FolderID string    `json:"folderId"`
-	Label    string    `json:"label"`
-	Mode     string    `json:"mode"`
-	Password bool      `json:"requiresPassword"`
-	Expires  time.Time `json:"expiresAt"`
-	Port     uint16    `json:"syncPort,omitempty"`
+	Channel        string    `json:"channel,omitempty"`
+	SourceName     string    `json:"sourceName,omitempty"`
+	SourceDeviceID string    `json:"sourceDeviceId,omitempty"`
+	SourceOnline   bool      `json:"sourceOnline,omitempty"`
+	FolderID       string    `json:"folderId"`
+	Label          string    `json:"label"`
+	Mode           string    `json:"mode"`
+	Password       bool      `json:"requiresPassword"`
+	Expires        time.Time `json:"expiresAt"`
+	Port           uint16    `json:"syncPort,omitempty"`
 }
 
 type Created struct {
@@ -56,6 +60,8 @@ type Created struct {
 }
 
 type Request struct {
+	Channel   string `json:"channel,omitempty"`
+	PendingID string `json:"pendingId,omitempty"`
 	PeerFields
 	Action    string `json:"action"`
 	FolderID  string `json:"folderId,omitempty"`
@@ -76,16 +82,17 @@ type audience struct {
 }
 
 type record struct {
-	target    *audience
-	issuer    string
-	info      Info
-	salt      []byte
-	password  []byte
-	claimant  string
-	complete  bool
-	added     bool
-	failures  int
-	lockUntil time.Time
+	receipt  string
+	target   *audience
+	issuer   string
+	info     Info
+	salt     []byte
+	password []byte
+	claimant string
+	complete bool
+	added    bool
+	failures int
+	attempts [5]string
 }
 
 // Only a device created by this specific invitation may complete a failed
@@ -106,13 +113,18 @@ type Tailnet struct {
 }
 
 type Service struct {
-	peers   *peerHub
-	manager *syncthing.Manager
-	gate    chan struct{}
-	origin  string
-	spaces  string
-	tailnet Tailnet
-	pending map[pendingBinding]time.Time // protected by the local manager gate
+	receipts receipts
+	peers    *peerHub
+	jobs     asyncInvites
+	bridgeMu sync.Mutex
+	bridge   *invitationBridge
+	closed   bool
+	manager  *syncthing.Manager
+	gate     chan struct{}
+	origin   string
+	spaces   string
+	tailnet  Tailnet
+	pending  map[pendingBinding]time.Time // protected by the local manager gate
 
 	mu    sync.Mutex
 	links map[[32]byte]*record
@@ -122,6 +134,7 @@ type Service struct {
 	wire       *http.Server
 	tailWire   *http.Server
 	nativePort string
+	tailPort   string
 	tailAddr   netip.Addr
 }
 
@@ -141,6 +154,15 @@ func (s *Service) Local(ctx context.Context, operation func() error) error {
 }
 
 func (s *Service) Close() {
+	s.jobs.close()
+	s.bridgeMu.Lock()
+	s.closed = true
+	bridge := s.bridge
+	s.bridge = nil
+	s.bridgeMu.Unlock()
+	if bridge != nil {
+		bridge.stop()
+	}
 	if s.peers != nil {
 		s.peers.close()
 	}
@@ -161,6 +183,34 @@ func (s *Service) Command(ctx context.Context, request Request) (any, error) {
 		}
 		return s.peers.command(ctx, request)
 	}
+	if request.Action == "cancel_inspect" {
+		s.jobs.cancelInspect(request.PendingID)
+		return nil, nil
+	}
+	if request.Action == "poll" {
+		return s.jobs.poll(request.PendingID)
+	}
+	if request.Action == "join" || request.Action == "inspect" {
+		packet, err := parseLink(request.Link)
+		if err != nil {
+			return nil, err
+		}
+		if packet.Version == 2 && !validPassword(request.Password) {
+			return nil, errPINFormat
+		}
+		// A retired bridge cannot answer discovery. Report expiry without
+		// opening a connection. The sender still enforces its own deadline.
+		if packet.Version == 2 && !packet.Expires.After(s.now()) {
+			return nil, errExpired
+		}
+		if packet.Channel == channelST {
+			return s.jobs.start(request.Action == "inspect", func(ctx context.Context) (any, error) { return s.execute(ctx, request) })
+		}
+	}
+	return s.execute(ctx, request)
+}
+
+func (s *Service) execute(ctx context.Context, request Request) (any, error) {
 	switch request.Action {
 	case "create":
 		return s.create(ctx, request)
@@ -168,7 +218,7 @@ func (s *Service) Command(ctx context.Context, request Request) (any, error) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		for token, invite := range s.links {
-			if invite.info.FolderID == request.FolderID && invite.claimant == "" {
+			if invite.info.FolderID == request.FolderID && !invite.complete && !invite.added {
 				delete(s.links, token)
 			}
 		}
@@ -178,9 +228,29 @@ func (s *Service) Command(ctx context.Context, request Request) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		info, _, err := remote.call(ctx, "inspect", claim{Password: request.Password})
+		rec := s.receipts.get(remote.link)
+		if rec.done {
+			return nil, errUsed
+		}
+		info, _, err := remote.preview(ctx, request.Password, rec.nonce != "")
+		if err == nil {
+			s.receipts.remember(remote.link, info, time.Now())
+		}
 		return info, err
 	case "join":
+		packet, err := parseLink(request.Link)
+		if err != nil {
+			return nil, err
+		}
+		if packet.Version == 2 {
+			rec := s.receipts.get(packet)
+			if rec.done {
+				return nil, errUsed
+			}
+			if rec.nonce == "" {
+				return nil, errors.New("请先查看邀请并确认来源设备。")
+			}
+		}
 		return s.join(ctx, request)
 	default:
 		return nil, errors.New("未知的链接邀请操作。")
@@ -192,7 +262,7 @@ func passwordHash(password string, salt []byte) ([]byte, error) {
 }
 
 func validPassword(password string) bool {
-	if len(password) < 4 || len(password) > 12 {
+	if len(password) != 4 {
 		return false
 	}
 	for _, ch := range password {
@@ -218,10 +288,13 @@ func (s *Service) createFor(ctx context.Context, request Request, target *audien
 	if request.Mode != "sendreceive" && request.Mode != "receiveonly" {
 		return Created{}, errors.New("请选择邀请的同步模式。")
 	}
+	if target == nil && !validPassword(request.Password) {
+		return Created{}, errPINFormat
+	}
 	var salt, password []byte
 	if request.Password != "" {
 		if !validPassword(request.Password) {
-			return Created{}, errors.New("邀请口令须为 4 至 12 位数字。")
+			return Created{}, errPINFormat
 		}
 		salt = make([]byte, 16)
 		if _, err := rand.Read(salt); err != nil {
@@ -233,6 +306,8 @@ func (s *Service) createFor(ctx context.Context, request Request, target *audien
 			return Created{}, err
 		}
 	}
+	secret := make([]byte, 32)
+	rand.Read(secret)
 	var packet link
 	var info Info
 	err := s.Local(ctx, func() error {
@@ -244,11 +319,29 @@ func (s *Service) createFor(ctx context.Context, request Request, target *audien
 		if err != nil {
 			return err
 		}
-		var endpoints []endpoint
+		packet = link{Version: 1, Issuer: device}
+		ttl := lifetime
 		if target == nil {
-			endpoints, err = s.endpoints(ctx, pair)
-			if err != nil {
-				return err
+			ttl = linkLifetime
+			packet.Version = 2
+			packet.Channel = request.Channel
+			if packet.Channel == "" {
+				packet.Channel = channelLAN
+				if s.spaces != "" {
+					packet.Channel = channelHTTPS
+				}
+			}
+			if packet.Channel == channelST {
+				b, e := s.ensureBridge(ctx)
+				if e != nil {
+					return e
+				}
+				packet.BridgeID, packet.BridgeKey = b.engine.ID(), b.private.PublicKey().Bytes()
+			} else {
+				packet.Endpoints, err = s.endpoints(ctx, pair, packet.Channel)
+				if err != nil {
+					return err
+				}
 			}
 		} else {
 			// A targeted offer must use an existing pinned Tailnet endpoint.
@@ -256,43 +349,55 @@ func (s *Service) createFor(ctx context.Context, request Request, target *audien
 			if !target.endpoint.Pinned || !target.endpoint.valid() || !isTailnet(target.endpoint.ip()) {
 				return errNetwork
 			}
-			endpoints = []endpoint{target.endpoint}
+			packet.Endpoints = []endpoint{target.endpoint}
 		}
-		packet = link{Version: 1, Issuer: device, Endpoints: endpoints}
 		mode := request.Mode
 		if space.Mode != "sendreceive" {
 			mode = "receiveonly"
 		}
+		packet.Token = base64.RawURLEncoding.EncodeToString(secret)
+		expires := s.now().Add(ttl).UTC()
+		if packet.Version == 2 {
+			packet.Expires = expires
+			packet.Certificate = pair.Certificate[0]
+			packet.Signature, err = signData(pair, packet.proof())
+			if err != nil {
+				return err
+			}
+		}
 		info = Info{FolderID: space.ID, Label: space.Label, Mode: mode, Password: password != nil,
-			Expires: s.now().Add(lifetime).UTC(), Port: port}
+			Expires: expires, Port: port, Channel: packet.Channel}
+		if target == nil {
+			info.SourceDeviceID = device
+			info.SourceName, err = s.manager.LocalName(ctx)
+			if err != nil {
+				return err
+			}
+			info.SourceOnline = true
+		}
 		return nil
 	})
 	if err != nil {
 		return Created{}, err
 	}
-	secret := make([]byte, 32)
-	if _, err := rand.Read(secret); err != nil {
-		return Created{}, err
-	}
-	packet.Token = base64.RawURLEncoding.EncodeToString(secret)
 	data, err := json.Marshal(packet)
 	if err != nil {
 		return Created{}, err
 	}
 	code := base64.RawURLEncoding.EncodeToString(data)
+	if len(code) > maxCode {
+		return Created{}, errProof
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for token, prior := range s.links {
-		if !prior.info.Expires.After(s.now()) || prior.info.FolderID == info.FolderID && prior.claimant == "" {
+		if !prior.info.Expires.After(s.now()) {
 			delete(s.links, token)
 		}
 	}
-	if len(s.links) >= maxLinks {
-		return Created{}, errors.New("有效邀请较多，请等待旧邀请过期后重试。")
-	}
 	s.links[sha256.Sum256(secret)] = &record{target: target, issuer: packet.Issuer, info: info, salt: salt, password: password}
 	address := prefix + code
-	if s.origin != "" {
+	if s.origin != "" && packet.Channel == channelHTTPS {
 		address = s.origin + "/#invite=" + code
 	}
 	return Created{Link: address, Code: code, Info: info}, nil
@@ -303,9 +408,19 @@ func (s *Service) join(ctx context.Context, request Request) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	info, endpoint, err := remote.call(ctx, "inspect", claim{})
+	receipt := s.receipts.get(remote.link)
+	info, endpoint, err := remote.preview(ctx, request.Password, receipt.nonce != "")
 	if err != nil {
 		return "", err
+	}
+	if remote.link.Version == 2 {
+		if receipt.nonce == "" {
+			s.receipts.remember(remote.link, info, time.Now())
+			receipt = s.receipts.get(remote.link)
+		}
+		if receipt.info != info {
+			return "", errProof
+		}
 	}
 	req := syncthing.Request{ID: info.FolderID, DeviceID: remote.link.Issuer, Mode: info.Mode, Label: info.Label, Path: request.Path}
 	ip := endpoint.ip()
@@ -333,6 +448,11 @@ func (s *Service) join(ctx context.Context, request Request) (string, error) {
 			return err
 		}
 		proof = claim{Token: remote.link.Token, Device: device, Certificate: pair.Certificate[0], Password: request.Password}
+		if remote.link.Version == 2 {
+			proof.Operation = "claim"
+			proof.Receipt = receipt.nonce
+			proof.Attempt = randomID()
+		}
 		return proof.sign(remote.link.Issuer, pair)
 	})
 	if err != nil {
@@ -346,13 +466,20 @@ func (s *Service) join(ctx context.Context, request Request) (string, error) {
 		return "", errProof
 	}
 	var addresses []string
-	if !bindTailnet && info.Port != 0 {
+	if !bindTailnet && info.Port != 0 && remote.link.Channel != channelST {
 		origin, _ := url.Parse(endpoint.Origin)
 		addresses = []string{"tcp://" + net.JoinHostPort(origin.Hostname(), strconv.Itoa(int(info.Port))), "dynamic"}
 	}
 	err = s.Local(ctx, func() error {
 		if bindTailnet && s.tailnet.Verify != nil && !s.tailnet.Verify(ctx, ip) {
 			return errNetwork
+		}
+		if s.receipts.get(remote.link).done {
+			if err := s.checkGrant(ctx, info, req.DeviceID); err != nil {
+				return err
+			}
+			_, err := s.manager.CheckLinkDestination(ctx, req)
+			return err
 		}
 		now := s.now()
 		for key, expires := range s.pending {
@@ -383,6 +510,7 @@ func (s *Service) join(ctx context.Context, request Request) (string, error) {
 			if retry {
 				return errBinding
 			}
+			s.receipts.complete(remote.link)
 			return nil
 		}
 		if err := s.bindDevice(ctx, req.DeviceID, ip, added || retry); err != nil {
@@ -390,6 +518,7 @@ func (s *Service) join(ctx context.Context, request Request) (string, error) {
 			return err
 		}
 		delete(s.pending, key)
+		s.receipts.complete(remote.link)
 		return nil
 	})
 	if err != nil {
@@ -418,6 +547,10 @@ func (s *Service) bindDevice(ctx context.Context, device string, ip netip.Addr, 
 }
 
 func (s *Service) redeem(ctx context.Context, token [32]byte, action string, req claim, tailPeer netip.Addr) (Info, error) {
+	return s.redeemVia(ctx, token, action, req, tailPeer, false)
+}
+
+func (s *Service) redeemVia(ctx context.Context, token [32]byte, action string, req claim, tailPeer netip.Addr, viaBridge bool) (Info, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	invite := s.links[token]
@@ -425,10 +558,36 @@ func (s *Service) redeem(ctx context.Context, token [32]byte, action string, req
 		return Info{}, errExpired
 	}
 	info := invite.info
+	if (info.Channel == channelST) != viaBridge || info.Channel != "" && (info.Channel == channelTS) != tailPeer.IsValid() {
+		return Info{}, errNetwork
+	}
+	if info.Channel != "" {
+		if req.Operation != action || !validAttempt(req.Attempt) {
+			return Info{}, errProof
+		}
+		if action == "inspect" && invite.claimant != "" {
+			return Info{}, errUsed
+		}
+		if action != "inspect" && !validAttempt(req.Receipt) {
+			return Info{}, errProof
+		}
+		if action == "resume" {
+			peer, err := req.verify(invite.issuer)
+			if err != nil {
+				return Info{}, err
+			}
+			if invite.claimant != "" && (invite.claimant != peer || invite.receipt != req.Receipt) {
+				return Info{}, errUsed
+			}
+		}
+		if !validPassword(req.Password) {
+			return Info{}, errPassword
+		}
+	}
 	if tailPeer.IsValid() && s.tailnet.SyncPort != 0 {
 		info.Port = s.tailnet.SyncPort
 	}
-	if action == "inspect" {
+	if action == "inspect" || action == "resume" {
 		if target := invite.target; target != nil {
 			err := s.Local(ctx, func() error {
 				if !isTailnet(tailPeer) || s.tailnet.Verify == nil || !s.tailnet.Verify(ctx, tailPeer) || !target.verify(ctx, tailPeer, target.device) {
@@ -440,15 +599,43 @@ func (s *Service) redeem(ctx context.Context, token [32]byte, action string, req
 				return Info{}, err
 			}
 		}
-		if req.Password != "" {
-			if err := invite.checkPassword(req.Password, s.now()); err != nil {
+		if req.Password != "" || len(invite.password) > 0 {
+			if err := invite.checkPassword(req.Password, req.Attempt); err != nil {
+				if errors.Is(err, errLimited) {
+					delete(s.links, token)
+				}
 				return Info{}, err
 			}
+		}
+		if info.Channel != "" {
+			err := s.Local(ctx, func() error {
+				issuer, _, err := s.manager.InviteIdentity(ctx)
+				if err != nil {
+					return errNetwork
+				}
+				if issuer != invite.issuer {
+					return errExpired
+				}
+				space, _, err := s.manager.InviteSpace(ctx, info.FolderID)
+				if err != nil || space.Label != info.Label || info.Mode == "sendreceive" && space.Mode != info.Mode {
+					return errExpired
+				}
+				if invite.claimant != "" {
+					return s.checkGrant(ctx, info, invite.claimant)
+				}
+				return nil
+			})
+			if err != nil {
+				return Info{}, err
+			}
+		}
+		if !info.Expires.After(s.now()) {
+			return Info{}, errExpired
 		}
 		return info, nil
 	}
 	granted, err := s.grant(ctx, invite, info, req, tailPeer)
-	if errors.Is(err, errExpired) {
+	if errors.Is(err, errExpired) || errors.Is(err, errLimited) {
 		delete(s.links, token)
 	}
 	return granted, err
@@ -461,13 +648,11 @@ func (s *Service) grant(ctx context.Context, invite *record, info Info, req clai
 	if err != nil {
 		return Info{}, err
 	}
-	if invite.claimant != "" && invite.claimant != device {
+	if invite.claimant != "" && (invite.claimant != device || invite.receipt != req.Receipt) {
 		return Info{}, errUsed
 	}
-	if !invite.complete {
-		if err := invite.checkPassword(req.Password, s.now()); err != nil {
-			return Info{}, err
-		}
+	if err := invite.checkPassword(req.Password, req.Attempt); err != nil {
+		return Info{}, err
 	}
 	err = s.Local(ctx, func() error {
 		if !invite.info.Expires.After(s.now()) {
@@ -499,11 +684,12 @@ func (s *Service) grant(ctx context.Context, invite *record, info Info, req clai
 				return errBinding
 			}
 		} else {
-			invite.claimant = device
 			invite.added, err = s.manager.AuthorizeLinkInvite(ctx, info.FolderID, device, info.Mode)
 			if err != nil {
 				return err
 			}
+			invite.claimant = device
+			invite.receipt = req.Receipt
 		}
 		if tailPeer.IsValid() && s.tailnet.Bind != nil {
 			return s.bindDevice(ctx, device, tailPeer, invite.added)
@@ -517,25 +703,35 @@ func (s *Service) grant(ctx context.Context, invite *record, info Info, req clai
 	return info, nil
 }
 
-func (invite *record) checkPassword(password string, now time.Time) error {
+// Count each failed user submission once, including when the same request
+// is retried over another endpoint. A failed attempt ID can never be reused
+// to test another PIN. Correct previews do not reset the counter.
+func (invite *record) checkPassword(password, attempt string) error {
 	if len(invite.password) == 0 {
 		return nil
 	}
-	if invite.lockUntil.After(now) {
+	if invite.failures >= len(invite.attempts) {
 		return errLimited
 	}
 	if !validPassword(password) {
-		password = ""
-	}
-	digest, err := passwordHash(password, invite.salt)
-	if err != nil || subtle.ConstantTimeCompare(digest, invite.password) != 1 {
-		invite.failures++
-		if invite.failures >= 5 {
-			invite.failures = 0
-			invite.lockUntil = now.Add(time.Minute)
-		}
 		return errPassword
 	}
-	invite.failures = 0
-	return nil
+	for _, id := range invite.attempts {
+		if id != "" && id == attempt {
+			return errPassword
+		}
+	}
+	digest, err := passwordHash(password, invite.salt)
+	if err != nil {
+		return errProof
+	}
+	if subtle.ConstantTimeCompare(digest, invite.password) == 1 {
+		return nil
+	}
+	invite.attempts[invite.failures] = attempt
+	invite.failures++
+	if invite.failures == len(invite.attempts) {
+		return errLimited
+	}
+	return errPassword
 }

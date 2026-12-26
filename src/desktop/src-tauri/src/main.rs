@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 
+mod invite_folder;
 mod notes;
 mod observation;
 mod sidecar;
@@ -434,14 +435,12 @@ async fn peer_action(request: PeerRequest, backend: State<'_, Backend>) -> Comma
 #[derive(Deserialize, Serialize)]
 #[serde(tag = "action", rename_all = "snake_case", rename_all_fields = "camelCase")]
 enum LinkInviteRequest {
-    Create { folder_id: String, mode: String, password: String },
+    Create { folder_id: String, mode: String, channel: String, password: String },
     Revoke { folder_id: String },
-    Inspect {
-        link: String,
-        #[serde(default, skip_serializing_if = "String::is_empty")]
-        password: String,
-    },
-    Join { link: String, password: String },
+    Inspect { link: String, password: String },
+    Join { link: String, password: String, #[serde(skip_serializing)] selection_id: u64 },
+    Poll { pending_id: String },
+    CancelInspect { pending_id: String },
     PeerStatus,
     PeerInvite { node: String, folder_id: String, mode: String },
     PeerProbe { device_id: String, path: String, direction: String, #[serde(rename = "maxMiB")] max_mib: u8, seconds: u8, consent: bool },
@@ -471,14 +470,23 @@ fn session_commands_keep_consent_and_only_the_native_picker_can_supply_a_directo
 }
 
 #[test]
-fn invite_inspection_forwards_the_optional_password() {
+fn link_invite_forwards_the_code_and_never_a_webview_path() {
     for input in [
-        json!({"action": "inspect", "link": "example"}),
-        json!({"action": "inspect", "link": "example", "password": "0420"}),
+        json!({"action":"create","folderId":"work","mode":"sendreceive","channel":"lan","password":"0007"}),
+        json!({"action":"inspect","link":"example","password":"0007"}),
+        json!({"action":"join","link":"example","password":"0007"}),
+        json!({"action":"poll","pendingId":"handle"}),
+        json!({"action":"cancel_inspect","pendingId":"handle"}),
     ] {
-        let request: LinkInviteRequest = serde_json::from_value(input.clone()).unwrap();
+        let mut posted = input.clone();
+        posted["selectionId"] = json!(42);
+        posted["directory"] = json!("/untrusted");
+        posted["path"] = json!("/untrusted");
+        let request: LinkInviteRequest = serde_json::from_value(posted).unwrap();
         assert_eq!(json!(request), input);
     }
+    assert!(serde_json::from_value::<LinkInviteRequest>(json!({"action":"inspect","link":"example"})).is_err());
+    assert!(serde_json::from_value::<LinkInviteRequest>(json!({"action":"join","link":"example","password":"0007","path":"/untrusted"})).is_err());
 }
 
 #[tauri::command]
@@ -486,9 +494,13 @@ async fn link_invite(
     request: LinkInviteRequest,
     window: WebviewWindow,
     backend: State<'_, Backend>,
+    folders: State<'_, invite_folder::InviteFolders>,
 ) -> CommandResult {
     let mut payload = json!({"action":"link_invite","invite":request});
-    if matches!(request, LinkInviteRequest::Join { .. } | LinkInviteRequest::PeerJoin { .. }) {
+    if let LinkInviteRequest::Join { link, selection_id, .. } = &request {
+        invite_folder::check_window(&window)?;
+        payload["path"] = json!(folders.path(link, *selection_id)?);
+    } else if matches!(request, LinkInviteRequest::PeerJoin { .. }) {
         let Some(path) = choose_space_folder(&window, "选择空文件夹或新建文件夹以加入同步空间").await? else { return Ok(Value::Null); };
         payload["path"] = json!(path);
     }
@@ -625,6 +637,7 @@ fn create_main_window(app: &AppHandle) -> tauri::Result<()> {
     let window = WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?
         .on_page_load(move |window, payload| {
             if matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
+                window.state::<invite_folder::InviteFolders>().reset();
                 notes::loaded(window.app_handle(), &loading);
             }
         })
@@ -635,6 +648,7 @@ fn create_main_window(app: &AppHandle) -> tauri::Result<()> {
     let handle = app.clone();
     window.on_window_event(move |event| {
         if matches!(event, tauri::WindowEvent::Destroyed) {
+            handle.state::<invite_folder::InviteFolders>().reset();
             notes::destroyed(&handle, &closing);
         }
     });
@@ -686,6 +700,7 @@ fn main() {
         .plugin(tauri_plugin_deep_link::init())
         .manage(Mutex::new(()))
         .manage(notes::Notes::default())
+        .manage(invite_folder::InviteFolders::default())
         .manage(InviteLink::default())
         .manage(tray::Tray::default())
         .invoke_handler(tauri::generate_handler![
@@ -714,6 +729,8 @@ fn main() {
             add_space,
             peer_action,
             link_invite,
+            invite_folder::pick_invite_folder,
+            invite_folder::release_invite_folder,
             take_invite_link,
             observation::observation_query,
             observation::observation_change,

@@ -115,12 +115,12 @@ func TestInviteRetriesFailedBinding(t *testing.T) {
 		}
 		return node.WritePeerRouting(ctx, device, address, nil)
 	}
-	create := Request{Action: "create", FolderID: folder, Mode: "sendreceive"}
+	create := Request{Action: "create", Channel: channelTS, Password: "0007", FolderID: folder, Mode: "sendreceive"}
 	invite, err := sender.create(ctx, create)
 	if err != nil {
 		t.Fatal(err)
 	}
-	join := Request{Action: "join", Link: invite.Link, Path: to}
+	join := Request{Action: "join", Password: "0007", Link: invite.Link, Path: to}
 	if _, err := receiving.join(ctx, join); !errors.Is(err, errNetwork) || sent.Load() != 0 || len(source.Snapshot(ctx).Devices) != 0 {
 		t.Fatalf("a stale incoming connection authorized a peer: %v", err)
 	}
@@ -137,12 +137,12 @@ func TestInviteRetriesFailedBinding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	proof := claim{Token: remote.link.Token, Device: device, Certificate: pair.Certificate[0]}
+	proof := claim{Operation: "claim", Attempt: randomID(), Password: "0007", Token: remote.link.Token, Device: device, Certificate: pair.Certificate[0]}
 	if err := proof.sign(remote.link.Issuer, pair); err != nil {
 		t.Fatal(err)
 	}
 	token, _ := decodeToken(proof.Token)
-	if _, err := sender.redeem(ctx, token, "claim", proof, netip.Addr{}); !errors.Is(err, errBinding) || sent.Load() != 1 {
+	if _, err := sender.redeem(ctx, token, "claim", proof, netip.Addr{}); !errors.Is(err, errNetwork) || sent.Load() != 1 {
 		t.Errorf("LAN retry finished a pending Tailnet binding: %v", err)
 	}
 	validReceiver := receiving.tailnet.Verify
@@ -242,11 +242,11 @@ func TestInviteRetryHonorsRemovedGrant(t *testing.T) {
 	}
 	newJoin := func() Request {
 		t.Helper()
-		invite, err := sender.create(ctx, Request{Action: "create", FolderID: folder, Mode: "sendreceive"})
+		invite, err := sender.create(ctx, Request{Action: "create", Channel: channelTS, Password: "0007", FolderID: folder, Mode: "sendreceive"})
 		if err != nil {
 			t.Fatal(err)
 		}
-		return Request{Action: "join", Link: invite.Link, Path: t.TempDir()}
+		return Request{Action: "join", Password: "0007", Link: invite.Link, Path: t.TempDir()}
 	}
 	failure := errors.New("binding failed")
 	var sent, received atomic.Int32

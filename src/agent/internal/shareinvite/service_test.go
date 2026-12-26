@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -22,28 +23,43 @@ func TestInvitePasswordAndExpiry(t *testing.T) {
 	s := New(nil, make(chan struct{}, 1), "", "", Tailnet{})
 	s.now = func() time.Time { return now }
 	token := sha256.Sum256([]byte("fixture"))
-	salt := []byte("fixture salt")
-	hash, err := passwordHash("1273", salt)
+	salt := []byte("fixture")
+	hash, err := passwordHash("0007", salt)
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.links[token] = &record{info: Info{Expires: now.Add(lifetime)}, salt: salt, password: hash}
-	for i := 0; i < 5; i++ {
-		if _, err := s.redeem(t.Context(), token, "inspect", claim{Password: "1111"}, netip.Addr{}); !errors.Is(err, errPassword) {
-			t.Fatalf("incorrect password accepted: %v", err)
+	r := &record{info: Info{Expires: now.Add(linkLifetime)}, salt: salt, password: hash}
+	s.links[token] = r
+	test := func(pin, id string, want error) {
+		t.Helper()
+		_, err := s.redeem(t.Context(), token, "inspect", claim{Password: pin, Attempt: id}, netip.Addr{})
+		if !errors.Is(err, want) {
+			t.Fatalf("got %v, want %v", err, want)
 		}
 	}
-	if _, err := s.redeem(t.Context(), token, "inspect", claim{Password: "1273"}, netip.Addr{}); !errors.Is(err, errLimited) {
-		t.Fatalf("password limit missing: %v", err)
+	for _, pin := range []string{"", "7", "12345", "ab00", " 007", "０００７"} {
+		if validPassword(pin) {
+			t.Fatal("accepted invalid PIN")
+		}
+		test(pin, randomID(), errPassword)
 	}
+	for range 4 {
+		id := randomID()
+		test("0008", id, errPassword)
+		test("0008", id, errPassword)
+		test("0007", id, errPassword)
+		test("0007", randomID(), nil)
+		now = now.Add(15 * time.Minute)
+	}
+	test("0008", randomID(), errLimited)
+	test("0007", randomID(), errExpired)
 	now = now.Add(time.Minute)
-	if _, err := s.redeem(t.Context(), token, "inspect", claim{Password: "1273"}, netip.Addr{}); err != nil {
-		t.Fatalf("password still refused after the lock expired: %v", err)
-	}
-	now = now.Add(lifetime)
-	if _, err := s.redeem(t.Context(), token, "inspect", claim{}, netip.Addr{}); !errors.Is(err, errExpired) {
-		t.Fatalf("expired invitation accepted: %v", err)
-	}
+	test("0007", randomID(), errExpired)
+	s.links[token] = &record{info: Info{Expires: now.Add(linkLifetime)}, salt: salt, password: hash}
+	now = now.Add(2*time.Hour - time.Nanosecond)
+	test("0007", randomID(), nil)
+	now = now.Add(time.Nanosecond)
+	test("0007", randomID(), errExpired)
 }
 
 func TestInvitationAdvertisesTheSyncPortOfItsNetwork(t *testing.T) {
@@ -77,6 +93,10 @@ func testNode(t *testing.T, binary string) (*syncthing.Manager, *Service) {
 }
 
 func inviteNode(t *testing.T, binary, host string) (*syncthing.Manager, *Service) {
+	return configuredInviteNode(t, binary, host, "", "")
+}
+
+func configuredInviteNode(t *testing.T, binary, host, relay, discovery string) (*syncthing.Manager, *Service) {
 	t.Helper()
 	// Bootstrap a disposable profile, then give its native TCP listener an
 	// explicit port. The invitation supplies the address. LAN broadcasts,
@@ -103,6 +123,14 @@ func inviteNode(t *testing.T, binary, host string) (*syncthing.Manager, *Service
 	const initial = "tcp://127.0.0.1:0"
 	if err != nil || bytes.Count(cfg, []byte(initial)) != 1 {
 		t.Fatal("expected a local-only profile before the first snapshot")
+	}
+	if relay != "" {
+		addr = relay
+		if discovery != "" {
+			d := strings.ReplaceAll(discovery, "&", "&amp;")
+			cfg = bytes.Replace(cfg, []byte("<globalAnnounceEnabled>false</globalAnnounceEnabled>"), []byte("<globalAnnounceEnabled>true</globalAnnounceEnabled><globalAnnounceServer>"+d+"</globalAnnounceServer>"), 1)
+		}
+		cfg = bytes.Replace(cfg, []byte("<relaysEnabled>false</relaysEnabled>"), []byte("<relaysEnabled>true</relaysEnabled>"), 1)
 	}
 	if err := os.WriteFile(file, bytes.Replace(cfg, []byte(initial), []byte(addr), 1), 0600); err != nil {
 		t.Fatal(err)
@@ -146,7 +174,7 @@ func TestInviteJoinsAnUnpairedDeviceAndSyncs(t *testing.T) {
 	if _, err := sender.Command(ctx, Request{Action: "revoke", FolderID: folder}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := receiving.Command(ctx, Request{Action: "inspect", Link: first.Link}); !errors.Is(err, errExpired) {
+	if _, err := receiving.Command(ctx, Request{Action: "inspect", Link: first.Link, Password: "1792"}); !errors.Is(err, errExpired) {
 		t.Fatalf("revoked invite returned %v", err)
 	}
 	published, err := sender.create(ctx, create)
@@ -167,7 +195,7 @@ func TestInviteJoinsAnUnpairedDeviceAndSyncs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	forged := claim{Device: receiverID, Certificate: pair.Certificate[0], Token: base64.RawURLEncoding.EncodeToString(make([]byte, 32))}
+	forged := claim{Operation: "claim", Receipt: randomID(), Password: "1792", Attempt: randomID(), Device: receiverID, Certificate: pair.Certificate[0], Token: base64.RawURLEncoding.EncodeToString(make([]byte, 32))}
 	if err := forged.sign(remote.link.Issuer, pair); err != nil {
 		t.Fatal(err)
 	}

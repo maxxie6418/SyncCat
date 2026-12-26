@@ -3513,6 +3513,7 @@ dependencies = [
 name = "synccat"
 version = "0.0.0"
 dependencies = [
+ "dunce",
  "libc",
  "open",
  "rfd",

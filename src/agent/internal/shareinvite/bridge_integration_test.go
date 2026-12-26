@@ -1,0 +1,185 @@
+//go:build synccat_integration
+
+package shareinvite
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"sync"
+	"testing"
+	"time"
+
+	"synccat/agent/internal/syncthing"
+)
+
+func awaitInvite(t *testing.T, s *Service, request Request) (any, error) {
+	t.Helper()
+	result, err := s.Command(t.Context(), request)
+	if err != nil {
+		return nil, err
+	}
+	task, ok := result.(*asyncInvite)
+	if !ok {
+		t.Fatal("expected pending invitation")
+	}
+	for {
+		select {
+		case <-t.Context().Done():
+			return nil, t.Context().Err()
+		case <-time.After(200 * time.Millisecond):
+		}
+		result, err = s.Command(t.Context(), Request{Action: "poll", PendingID: task.PendingID})
+		if _, ok := result.(*asyncInvite); !ok || err != nil {
+			return result, err
+		}
+	}
+}
+
+// Force all four Syncthing instances through a private loopback relay. No
+// public discovery, LAN broadcasts, NAT or direct TCP listeners are used.
+func TestInviteOverPrivateRelay(t *testing.T) {
+	binary := os.Getenv("SYNCCAT_TEST_ENGINE")
+	if binary == "" {
+		t.Skip("set SYNCCAT_TEST_ENGINE and SYNCCAT_TEST_ENGINE_VERSION")
+	}
+	relay := privateRelay(t)
+	var queries sync.Map
+	lookup := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		id := r.URL.Query().Get("device")
+		if r.Method != "GET" || len(id) != 63 {
+			http.Error(w, "invalid lookup", http.StatusBadRequest)
+			return
+		}
+		queries.Store(id, true)
+		_ = json.NewEncoder(w).Encode(map[string][]string{"addresses": {relay}})
+	}))
+	t.Cleanup(lookup.Close)
+	discovery := lookup.URL + "/?noannounce&insecure"
+	ctx := t.Context()
+	a, send := configuredInviteNode(t, binary, "127.0.0.1", relay, discovery)
+	b, receive := configuredInviteNode(t, binary, "127.0.0.1", relay, discovery)
+	for _, s := range []*Service{send, receive} {
+		engine, err := s.manager.NewDiscoveryTestBridge(ctx, relay, discovery)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.runBridge(engine); err != nil {
+			t.Fatal(err)
+		}
+	}
+	src, dst := t.TempDir(), t.TempDir()
+	added, err := a.Action(ctx, syncthing.Request{Action: "add_space", Path: src})
+	if err != nil {
+		t.Fatal(err)
+	}
+	folder := added.(syncthing.AddSpaceResult).SpaceID
+	create := Request{Action: "create", Password: "0007", Mode: "sendreceive", Channel: channelST, FolderID: folder}
+	issued, err := send.create(ctx, create)
+	if err != nil {
+		t.Fatal(err)
+	}
+	packet, err := parseLink(issued.Link)
+	if err != nil || len(packet.Endpoints) != 0 || packet.Channel != channelST || send.wire != nil || send.tailWire != nil {
+		t.Fatal("not isolated")
+	}
+	// Even if the source has retired its temporary identity, a stale link
+	// must report expiry immediately, without starting discovery or polling.
+	stale := New(nil, make(chan struct{}, 1), "", "", Tailnet{})
+	t.Cleanup(stale.Close)
+	stale.now = func() time.Time { return issued.Expires }
+	for _, action := range []string{"inspect", "join"} {
+		if _, err := stale.Command(ctx, Request{Action: action, Link: issued.Link, Password: create.Password}); !errors.Is(err, errExpired) {
+			t.Fatalf("offline expiry for %s: %v", action, err)
+		}
+	}
+	extended := packet
+	extended.Expires = issued.Expires.Add(time.Hour)
+	changed, err := json.Marshal(extended)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := parseLink(prefix + base64.RawURLEncoding.EncodeToString(changed)); err == nil {
+		t.Fatal("accepted a modified expiry time")
+	}
+	// Substitution of a different, well-formed invitation key must be caught
+	// before sending even a preview or trying to contact a replacement route.
+	other, err := inviteKEM.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	packet.BridgeKey = other.PublicKey().Bytes()
+	modified, err := json.Marshal(packet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := parseLink(prefix + base64.RawURLEncoding.EncodeToString(modified)); err == nil {
+		t.Fatal("modified invitation accepted")
+	}
+
+	spare, err := send.create(ctx, create)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := Request{Action: "inspect", Link: spare.Link, Password: "0006"}
+	for i, want := range []error{errPassword, errPassword, errPassword, errPassword, errLimited} {
+		if _, err := awaitInvite(t, receive, request); !errors.Is(err, want) {
+			t.Fatalf("PIN submission %d: %v", i+1, err)
+		}
+	}
+	request.Password = create.Password
+	if _, err := awaitInvite(t, receive, request); !errors.Is(err, errExpired) {
+		t.Fatalf("PIN limit: %v", err)
+	}
+	t.Log("Exactly five wrong PINs consumed only the second invitation")
+	request.Link = issued.Link
+	result, err := awaitInvite(t, receive, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := result.(Info)
+	if !info.SourceOnline || info.SourceDeviceID != packet.Issuer || info.SourceName == "" || info.FolderID != folder {
+		t.Fatal("incomplete preview")
+	}
+	if len(a.Snapshot(ctx).Devices) != 0 || len(b.Snapshot(ctx).Devices) != 0 {
+		t.Fatal("unverified or preview peer on main engine")
+	}
+	t.Log("Correct PIN and verified preview, no user-space authorization yet")
+	join := Request{Action: "join", Link: issued.Link, Password: create.Password, Path: dst}
+	result, err = awaitInvite(t, receive, join)
+	if err != nil || result != folder {
+		t.Fatalf("join: %v", err)
+	}
+	if _, err := awaitInvite(t, receive, request); !errors.Is(err, errUsed) {
+		t.Fatalf("consumed link: %v", err)
+	}
+	if len(a.Snapshot(ctx).Devices) != 1 || len(b.Snapshot(ctx).Devices) != 1 {
+		t.Fatal("wrong number of registered peers")
+	}
+	t.Log("Joined from B only, link consumed, temporary identities excluded")
+	if _, ok := queries.Load(packet.BridgeID); !ok {
+		t.Fatal("invitation bypassed discovery")
+	}
+	transfer := func(from, to string, node *syncthing.Manager, file string) {
+		passFile(t, ctx, from, to, file, func() {
+			if _, err := node.Action(ctx, syncthing.Request{Action: "scan", ID: folder}); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+	transfer(src, dst, a, "out.txt")
+	transfer(dst, src, b, "in.txt")
+	bid, _, err := b.InviteIdentity(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, queriedA := queries.Load(packet.Issuer)
+	_, queriedB := queries.Load(bid)
+	if !queriedA && !queriedB {
+		t.Fatal("no discovery request for real peer")
+	}
+	t.Log("Verified dynamic lookup and two-way transfer via private relay")
+}

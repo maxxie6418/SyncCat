@@ -12,6 +12,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -27,7 +28,28 @@ import (
 	"synccat/agent/internal/syncthing"
 )
 
-const apiPath = "/api/invite/v1/"
+const (
+	apiPath      = "/api/invite/v1/"
+	channelLAN   = "lan"
+	channelTS    = "tailscale"
+	channelST    = "syncthing"
+	channelHTTPS = "https"
+)
+
+var errPINFormat = errors.New("请填写 4 位数字识别码。")
+
+func randomID() string {
+	var value [16]byte
+	rand.Read(value[:])
+	return hex.EncodeToString(value[:])
+}
+func validAttempt(id string) bool {
+	if len(id) != 32 {
+		return false
+	}
+	_, err := hex.DecodeString(id)
+	return err == nil
+}
 
 type endpoint struct {
 	Origin     string `json:"origin"`
@@ -36,13 +58,22 @@ type endpoint struct {
 }
 
 type link struct {
-	Version   int        `json:"version"`
-	Issuer    string     `json:"issuer"`
-	Token     string     `json:"token"`
-	Endpoints []endpoint `json:"endpoints"`
+	Certificate []byte     `json:"certificate,omitempty"`
+	Signature   []byte     `json:"signature,omitempty"`
+	Expires     time.Time  `json:"expiresAt,omitzero"`
+	Channel     string     `json:"channel,omitempty"`
+	BridgeID    string     `json:"bridgeId,omitempty"`
+	BridgeKey   []byte     `json:"bridgeKey,omitempty"`
+	Version     int        `json:"version"`
+	Issuer      string     `json:"issuer"`
+	Token       string     `json:"token"`
+	Endpoints   []endpoint `json:"endpoints,omitempty"`
 }
 
 type claim struct {
+	Receipt     string `json:"receipt,omitempty"`
+	Operation   string `json:"operation,omitempty"`
+	Attempt     string `json:"attempt,omitempty"`
 	Token       string `json:"token"`
 	Device      string `json:"device,omitempty"`
 	Certificate []byte `json:"certificate,omitempty"`
@@ -51,40 +82,61 @@ type claim struct {
 }
 
 func (c claim) proof(issuer string) []byte {
+	if c.Operation != "" {
+		return []byte(strings.Join([]string{"SyncCat F70 v2", issuer, c.Token, c.Device, c.Operation, c.Attempt, c.Receipt}, "\x00"))
+	}
 	return []byte("SyncCat F70 v1\x00" + issuer + "\x00" + c.Token + "\x00" + c.Device)
 }
 
+// Pin the route and isolated identity to the real source before the
+// receiving device sends the PIN. The PIN itself is never part of the URL.
+func (l link) proof() []byte {
+	l.Signature = nil
+	raw, _ := json.Marshal(l)
+	return append([]byte("SyncCat link v2\x00"), raw...)
+}
 func (c *claim) sign(issuer string, certificate tls.Certificate) error {
+	sig, err := signData(certificate, c.proof(issuer))
+	c.Signature = sig
+	return err
+}
+func signData(certificate tls.Certificate, message []byte) ([]byte, error) {
 	signer, ok := certificate.PrivateKey.(crypto.Signer)
 	if !ok {
-		return errProof
+		return nil, errProof
 	}
 	var data []byte
 	var opts crypto.SignerOpts
 	switch signer.Public().(type) {
 	case ed25519.PublicKey:
-		data, opts = c.proof(issuer), crypto.Hash(0)
+		data, opts = message, crypto.Hash(0)
 	case *ecdsa.PublicKey, *rsa.PublicKey:
-		digest := sha256.Sum256(c.proof(issuer))
+		digest := sha256.Sum256(message)
 		data, opts = digest[:], crypto.SHA256
 	default:
-		return errProof
+		return nil, errProof
 	}
 	signature, err := signer.Sign(rand.Reader, data, opts)
 	if err != nil {
-		return errProof
+		return nil, errProof
 	}
-	c.Signature = signature
-	return nil
+	return signature, nil
 }
 
 func (c claim) verify(issuer string) (string, error) {
 	if len(c.Device) != 63 || strings.ToUpper(c.Device) != c.Device || c.Device == issuer || !syncthing.CertificateMatchesDevice(c.Certificate, c.Device) {
 		return "", errProof
 	}
-	certificate, err := x509.ParseCertificate(c.Certificate)
-	if err != nil {
+	if !verifySignature(c.Certificate, c.proof(issuer), c.Signature) {
 		return "", errProof
+	}
+	return c.Device, nil
+}
+
+func verifySignature(der, message, sig []byte) bool {
+	certificate, err := x509.ParseCertificate(der)
+	if err != nil {
+		return false
 	}
 	var algorithm x509.SignatureAlgorithm
 	switch certificate.PublicKey.(type) {
@@ -95,12 +147,9 @@ func (c claim) verify(issuer string) (string, error) {
 	case *rsa.PublicKey:
 		algorithm = x509.SHA256WithRSA
 	default:
-		return "", errProof
+		return false
 	}
-	if certificate.CheckSignature(algorithm, c.proof(issuer), c.Signature) != nil {
-		return "", errProof
-	}
-	return strings.ToUpper(c.Device), nil
+	return certificate.CheckSignature(algorithm, message, sig) == nil
 }
 
 func decodeToken(token string) ([32]byte, bool) {
@@ -135,19 +184,60 @@ func parseLink(input string) (link, error) {
 	}
 	decoded, err := base64.RawURLEncoding.DecodeString(code)
 	var parsed link
-	if err != nil || json.Unmarshal(decoded, &parsed) != nil || parsed.Version != 1 ||
-		len(parsed.Endpoints) == 0 || len(parsed.Endpoints) > 8 || len(parsed.Issuer) != 63 {
+	if err != nil || json.Unmarshal(decoded, &parsed) != nil || len(parsed.Issuer) != 63 || !parsed.validRoute() {
 		return link{}, fail
-	}
-	for _, address := range parsed.Endpoints {
-		if !address.valid() {
-			return link{}, fail
-		}
 	}
 	if _, ok := decodeToken(parsed.Token); !ok {
 		return link{}, fail
 	}
+	if parsed.Version == 2 && (!syncthing.CertificateMatchesDevice(parsed.Certificate, parsed.Issuer) || !verifySignature(parsed.Certificate, parsed.proof(), parsed.Signature)) {
+		return link{}, fail
+	}
 	return parsed, nil
+}
+
+func (l link) validRoute() bool {
+	if l.Version == 2 && l.Expires.IsZero() {
+		return false
+	}
+	if l.Version == 2 && l.Channel == channelST {
+		if len(l.Endpoints) != 0 || len(l.BridgeID) != 63 || l.BridgeID == l.Issuer {
+			return false
+		}
+		_, err := inviteKEM.NewPublicKey(l.BridgeKey)
+		return err == nil
+	}
+	if len(l.Endpoints) == 0 || len(l.Endpoints) > 8 || l.BridgeID != "" || len(l.BridgeKey) != 0 {
+		return false
+	}
+	for _, e := range l.Endpoints {
+		if !e.valid() {
+			return false
+		}
+		if l.Version == 1 && l.Channel == "" {
+			continue
+		}
+		if l.Version != 2 {
+			return false
+		}
+		switch l.Channel {
+		case channelTS:
+			if !e.Pinned || !isTailnet(e.ip()) {
+				return false
+			}
+		case channelLAN:
+			if !e.ip().IsPrivate() || isTailnet(e.ip()) {
+				return false
+			}
+		case channelHTTPS:
+			if e.Pinned {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 var (
@@ -189,7 +279,7 @@ func (e endpoint) valid() bool {
 
 func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	action, ok := strings.CutPrefix(r.URL.Path, apiPath)
-	if !ok || (action != "inspect" && action != "claim") {
+	if !ok || (action != "inspect" && action != "claim" && action != "resume") {
 		http.NotFound(w, r)
 		return
 	}
@@ -214,6 +304,12 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	ip, _ := netip.ParseAddrPort(r.RemoteAddr)
 	tailPeer := netip.Addr{}
+	// The dedicated desktop listener must not accept public connections.
+	// Docker HTTPS requests enter via its separately configured web handler.
+	if r.Context().Value(tailnetListener{}) == false && (!ip.Addr().Unmap().IsPrivate() || isTailnet(ip.Addr())) {
+		w.WriteHeader(http.StatusForbidden)
+		return
+	}
 	if r.Context().Value(tailnetListener{}) == true {
 		if !isTailnet(ip.Addr()) {
 			w.WriteHeader(http.StatusForbidden)
@@ -243,6 +339,7 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 type remoteInvite struct {
+	service        *Service
 	link           link
 	dial           func(context.Context, string, string) (net.Conn, error)
 	capture        func(context.Context, netip.Addr) context.Context
@@ -255,7 +352,10 @@ func (s *Service) remote(ctx context.Context, input string) (remoteInvite, error
 	if err != nil {
 		return remoteInvite{}, err
 	}
-	remote := remoteInvite{link: link}
+	remote := remoteInvite{link: link, service: s, requireTailnet: link.Channel == channelTS}
+	if link.Channel == channelST || link.Channel == channelLAN || link.Channel == channelHTTPS {
+		return remote, nil
+	}
 	if s.tailnet.Dialer != nil {
 		err = s.Local(ctx, func() error {
 			remote.dial = s.tailnet.Dialer(ctx)
@@ -273,8 +373,39 @@ func (s *Service) remote(ctx context.Context, input string) (remoteInvite, error
 	return remote, err
 }
 
+func (r remoteInvite) preview(ctx context.Context, password string, resume bool) (Info, endpoint, error) {
+	if r.link.Version == 1 {
+		return r.call(ctx, "inspect", claim{Password: password})
+	}
+	if !validPassword(password) {
+		return Info{}, endpoint{}, errPINFormat
+	}
+	c := claim{Token: r.link.Token, Password: password, Operation: "inspect", Attempt: randomID()}
+	if resume {
+		c.Operation = "resume"
+		c.Receipt = r.service.receipts.get(r.link).nonce
+		err := r.service.Local(ctx, func() error {
+			id, pair, err := r.service.manager.InviteIdentity(ctx)
+			if err != nil {
+				return err
+			}
+			c.Device = id
+			c.Certificate = pair.Certificate[0]
+			return c.sign(r.link.Issuer, pair)
+		})
+		if err != nil {
+			return Info{}, endpoint{}, err
+		}
+	}
+	return r.call(ctx, c.Operation, c)
+}
+
 func (r remoteInvite) call(ctx context.Context, action string, proof claim) (Info, endpoint, error) {
 	proof.Token = r.link.Token
+	if r.link.Channel == channelST {
+		info, err := r.exchangeOffer(ctx, action, proof)
+		return info, endpoint{}, err
+	}
 	for _, address := range r.link.Endpoints {
 		r.usedTailnet = new(atomic.Bool)
 		info, err := r.exchange(ctx, address, action, proof)
@@ -287,6 +418,9 @@ func (r remoteInvite) call(ctx context.Context, action string, proof claim) (Inf
 }
 
 func (r remoteInvite) claim(ctx context.Context, address endpoint, proof claim) (Info, error) {
+	if r.link.Channel == channelST {
+		return r.exchangeOffer(ctx, "claim", proof)
+	}
 	if address.Pinned && isTailnet(address.ip()) {
 		r.requireTailnet = address.viaTailnet
 		if !address.viaTailnet {
@@ -373,9 +507,7 @@ func (r remoteInvite) exchange(ctx context.Context, address endpoint, action str
 	switch response.StatusCode {
 	case http.StatusOK:
 		var info Info
-		if json.NewDecoder(io.LimitReader(response.Body, 4096)).Decode(&info) != nil ||
-			info.FolderID == "" || len(info.FolderID) > 128 || len(info.Label) > 512 ||
-			info.Expires.IsZero() || (info.Mode != "sendreceive" && info.Mode != "receiveonly") {
+		if json.NewDecoder(io.LimitReader(response.Body, 8192)).Decode(&info) != nil || !r.validInfo(info) {
 			return Info{}, errProof
 		}
 		return info, nil
@@ -392,4 +524,16 @@ func (r remoteInvite) exchange(ctx context.Context, address endpoint, action str
 	default:
 		return Info{}, errNetwork
 	}
+}
+
+func (r remoteInvite) validInfo(info Info) bool {
+	if info.FolderID == "" || len(info.FolderID) > 128 || len(info.Label) > 512 || len(info.SourceName) > 1024 ||
+		info.Expires.IsZero() || (info.Mode != "sendreceive" && info.Mode != "receiveonly") {
+		return false
+	}
+	if r.link.Version == 1 {
+		return info.Channel == ""
+	}
+	return info.Password && info.Channel == r.link.Channel && info.SourceOnline &&
+		info.SourceDeviceID == r.link.Issuer && info.Expires.Equal(r.link.Expires)
 }
