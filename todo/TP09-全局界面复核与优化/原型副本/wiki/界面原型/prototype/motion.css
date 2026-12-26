@@ -1,0 +1,45 @@
+/* 页面只改变透明度，浮层仅在打开时移动。 */
+:root { --preview-ease-out: cubic-bezier(.22, 1, .36, 1); }
+
+:is(.view-page:not(.hidden), .settings-pane:not([hidden])) {
+  animation: preview-page-in 160ms var(--preview-ease-out);
+}
+
+:is(.preview-dialog[open], .overview-notice-panel:not([hidden]), .space-invitation:not(.hidden), .identity-popover.open, .dpeer-editor:not([hidden]), .tray-preview:not([hidden]), .toast-item) {
+  animation: preview-overlay-in 180ms var(--preview-ease-out);
+}
+
+.preview-modal-layer:not([hidden]) { animation: preview-backdrop-in 160ms var(--preview-ease-out); }
+
+:is(.btn, .icon-btn, .nav-item, .segmented > button) {
+  transition-property: background-color, border-color, color, box-shadow, filter, transform, translate;
+  transition-duration: 140ms;
+  transition-timing-function: var(--preview-ease-out);
+}
+
+:is(.btn, .icon-btn, .nav-item, .segmented > button):enabled:active { translate: 0 2px; }
+
+@keyframes preview-page-in {
+  from { opacity: .9; }
+  to { opacity: 1; }
+}
+
+@keyframes preview-overlay-in {
+  from { opacity: .82; translate: 0 3px; }
+  to { opacity: 1; translate: 0 0; }
+}
+
+@keyframes preview-backdrop-in {
+  from { background-color: transparent; }
+  to { background-color: var(--modal-scrim); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+
+  :is(.btn, .icon-btn, .nav-item, .segmented > button):enabled:active { translate: none; }
+  :is(.icon-btn, .identity-card):hover { transform: none; }
+}
