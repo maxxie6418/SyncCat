@@ -219,9 +219,9 @@ export function UpdateControls({ web = false }: { web?: boolean }) {
   const message = web || usable ? ((!confirming && problem) || credentialNotice || (!checked && status?.error)
     || cooldown || result || (!status ? unavailable : '')) : unavailable;
   return <div className="about-update">
-    {dirty && <small className="about-update-message" data-copyable>安装更新前，请先保存或取消编辑文件草稿。</small>}
+    {dirty && <small className="about-update-message">安装更新前，请先保存或取消编辑文件草稿。</small>}
     {message ? <small className="about-update-message mono" role="status">{message}</small> : null}
-    {web && status && <small className="about-update-message" data-copyable>
+    {web && status && <small className="about-update-message">
       {status.hostError || (legacyHost ? '宿主机更新器版本较旧' : status.available ? '宿主机更新器已接入' : '宿主机更新器状态未知')}
     </small>}
     <div className="about-update-actions">

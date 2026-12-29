@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react';
 import { Modal } from '../Modal';
 import { desktop } from '../runtime';
 import { errorMessage } from '../web/consoleState';
+import { CredentialGuide, dropboxRedirect } from './CredentialGuide';
 import { providers, type Account, type CloudRequest, type Provider } from './model';
 
 type Submit = (form: FormData) => CloudRequest;
@@ -53,6 +54,7 @@ export function AccountDialog({ action, account, dropbox, close, complete }: {
   action: AccountAction; account?: Account; dropbox?: boolean; close: () => void; complete: () => void;
 }) {
   const [kind, setKind] = useState<Provider>(account?.kind ?? 'webdav');
+  const [guide, setGuide] = useState(false);
   const oauth = kind !== 'webdav';
   if (account && (action === 'reauth' || action === 'remove')) {
     const remove = action === 'remove';
@@ -84,7 +86,7 @@ export function AccountDialog({ action, account, dropbox, close, complete }: {
     return { ...fields, url, user, password };
   }
 
-  return <CommandDialog title={account ? '编辑账号' : '添加网盘账号'} close={close} complete={complete}
+  return <><CommandDialog title={account ? '编辑账号' : '添加网盘账号'} close={close} complete={complete}
     request={save} confirm={oauth ? account ? '保存' : '前往浏览器授权' : '验证并保存'}>
     <div className="cloud-fields">
       <label className="app-modal-field">网盘服务<select value={kind} disabled={!!account}
@@ -102,9 +104,12 @@ export function AccountDialog({ action, account, dropbox, close, complete }: {
         <label className="app-modal-field">{kind === 'drive' ? 'Client Secret' : 'App Secret'}
           <input name="clientSecret" type="password" required autoComplete="new-password" /></label>
       </div>
-      <small>{kind === 'drive' ? '请使用已启用 Drive API 的 Google 桌面应用 OAuth 凭据。'
-        : '请使用 Dropbox 应用凭据，并将回调地址设为 http://127.0.0.1:53682/。'}无需填写网盘登录密码。</small>
-      <p>请在浏览器中授权访问已有文件。完成后回到任务列表查看结果。</p>
+      <div className="cloud-guide-hint">
+        <small>{kind === 'drive' ? '请在创建桌面应用凭据的同一项目中启用 Google Drive API。'
+          : <>请将 Dropbox 回调地址设为 <span className="mono">{dropboxRedirect}</span></>}</small>
+        <button type="button" className="text-btn" aria-haspopup="dialog" onClick={() => setGuide(true)}>如何获取？</button>
+      </div>
+      <p>无需填写网盘密码。在浏览器中授权后，回到「云端任务」查看结果。</p>
     </div> : <>
       <label className="app-modal-field">WebDAV 地址<input name="url" type="url" required placeholder="https://nas.example.com/dav/"
         defaultValue={account?.url} autoComplete="off" spellCheck={false} /></label>
@@ -115,5 +120,6 @@ export function AccountDialog({ action, account, dropbox, close, complete }: {
       </div>
       <small>飞牛等 NAS 需先开启 HTTPS WebDAV。请选择普通文件目录，避开独立冷备仓库。</small>
     </>}
-  </CommandDialog>;
+  </CommandDialog>
+  {guide && oauth && <CredentialGuide kind={kind} close={() => setGuide(false)} />}</>;
 }

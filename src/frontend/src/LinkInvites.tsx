@@ -53,13 +53,13 @@ function InviteSummary({ info, recipient, unconfirmed }: {
   return <div className="link-summary">
     <p><strong>{info.label || info.folderId}</strong> · {info.mode === 'receiveonly' ? '接收端仅接收' : '双向同步'}</p>
     {recipient && <>
-      <p data-copyable>来源设备　<strong>{info.sourceName || info.sourceDeviceId || '未知'}</strong>
+      <p>来源设备　<strong>{info.sourceName || info.sourceDeviceId || '未知'}</strong>
         {' · '}{unconfirmed || info.sourceOnline == null ? '在线状态待核实' : info.sourceOnline ? '核验时在线' : '核验时离线'}</p>
       {info.sourceDeviceId && info.sourceName && <code>{info.sourceDeviceId}</code>}
     </>}
     <small>{inviteChannels[info.channel] || '旧版邀请'} · {Number.isFinite(expires.getTime())
       ? <time className="mono" dateTime={info.expiresAt}>{expires.toLocaleString('zh-CN')} 到期</time> : '到期时间未知'}</small>
-    {info.mode === 'receiveonly' && <small data-copyable>仅接收由接收端执行，加入后同步模式锁定。</small>}
+    {info.mode === 'receiveonly' && <small>仅接收由接收端执行，加入后同步模式锁定。</small>}
   </div>;
 }
 
@@ -93,7 +93,7 @@ function InviteLog({ id, failure }: { id: string; failure: Failure }) {
     }
   }
 
-  return <div className="invite-failure-log" id={id} data-copyable>
+  return <div className="invite-failure-log" id={id}>
     <div className="invite-log-head">
       <span>{header}</span>
       <button type="button" className="text-btn" aria-label="复制日志" onClick={() => void copyLog()}>

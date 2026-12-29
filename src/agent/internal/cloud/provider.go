@@ -27,6 +27,11 @@ var (
 	errCloudTool     = errors.New("网盘组件缺失或校验失败，请重新安装完整的 SyncCat。")
 	errCloudNotFound = errors.New("未找到网盘文件或目录，请刷新后重试。")
 	errCloudFull     = errors.New("存储空间不足，请检查本机或网盘剩余容量。")
+	errCloudRate     = errors.New("网盘请求过于频繁，请稍后重试。")
+	errDriveAPI      = errors.New("Google Drive API 尚未启用或未生效。请在 Client ID 所属项目中启用该 API，等待几分钟后重试。")
+	errDrivePolicy   = errors.New("组织策略限制了 Google Drive 应用访问，请联系 Google Workspace 管理员。")
+	errDriveQuota    = errors.New("Google Drive API 请求配额已用尽。请检查项目配额或等待配额恢复后重试。")
+	errDriveDownload = errors.New("该 Google Drive 文件已达到下载限额，请稍后重试。")
 	errCloudLimit    = errors.New("网盘返回的内容过大，请缩小范围或下载后查看。")
 	errCloudCommand  = errors.New("网盘操作未完成，请刷新后核对目标再重试。")
 	rcloneExecutable = func() (string, error) {
@@ -284,6 +289,13 @@ func (d *cloudDiagnostics) consume() {
 		return
 	}
 	msg := strings.ToLower(event.Msg)
+	// A single Google 403 covers configuration, quota, account and file
+	// errors. Check its reason before looking for bare HTTP codes, which
+	// may occur in the project number or the URL inside the message.
+	if _, detail, ok := strings.Cut(msg, "googleapi: error 403:"); ok {
+		d.failure = driveForbidden(detail)
+		return
+	}
 	has := func(parts ...string) bool {
 		for _, p := range parts {
 			if strings.Contains(msg, p) {
@@ -293,19 +305,44 @@ func (d *cloudDiagnostics) consume() {
 		return false
 	}
 	switch {
+	case has("missing_scope"):
+		d.failure = errDropboxScope
+	case has("googleapi: error 429:", "rate limit", "ratelimitexceeded"):
+		d.failure = errCloudRate
 	case has("401", "invalid_grant", "unauthorized", "expired_access_token", "invalid_access_token", "invalid credentials", "invalid_client", "token has been expired"):
 		d.failure = errCloudAuth
 	case has("quotaexceeded", "507 insufficient", "no space left", "storagequotaexceeded", "insufficient_space"):
 		d.failure = errCloudFull
-	case has("403", "forbidden", "permission denied", "access denied", "insufficientpermissions", "missing_scope"):
+	case has("403", "forbidden", "permission denied", "access denied", "insufficientpermissions"):
 		d.failure = errCloudDenied
 	case has("404", "not found", "not_found"):
 		d.failure = errCloudNotFound
 	case has("certificate", "x509:"):
 		d.failure = errors.New("网盘证书验证失败，请检查 HTTPS 地址和证书。")
-	case has("429", "rate limit", "ratelimitexceeded"):
-		d.failure = errors.New("网盘请求过于频繁，请稍后重试。")
+	case has("429"):
+		d.failure = errCloudRate
 	case has("timeout", "connection", "dial tcp", "no such host", "network", "eof", "502 bad gateway", "503 service unavailable", "504 gateway timeout"):
 		d.failure = errCloudOffline
+	}
+}
+
+func driveForbidden(detail string) error {
+	switch {
+	case strings.Contains(detail, "accessnotconfigured"), strings.Contains(detail, "service_disabled"), strings.Contains(detail, "google drive api has not been used"):
+		return errDriveAPI
+	case strings.Contains(detail, "insufficientpermissions"), strings.Contains(detail, "access_token_scope_insufficient"), strings.Contains(detail, "insufficient authentication scopes"):
+		return errDriveScope
+	case strings.Contains(detail, "domainpolicy"):
+		return errDrivePolicy
+	case strings.Contains(detail, "storagequotaexceeded"):
+		return errCloudFull
+	case strings.Contains(detail, "downloadquotaexceeded"):
+		return errDriveDownload
+	case strings.Contains(detail, "ratelimitexceeded"), strings.Contains(detail, "rate limit"):
+		return errCloudRate
+	case strings.Contains(detail, "dailylimitexceeded"), strings.Contains(detail, "quotaexceeded"):
+		return errDriveQuota
+	default:
+		return errCloudDenied
 	}
 }

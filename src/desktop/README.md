@@ -12,7 +12,13 @@
 | Google Drive | 启用 Drive API 的桌面应用 OAuth 客户端 ID 和密钥，然后在本机浏览器登录 | 当前支持普通文件和目录，跳过 Google 原生文档和快捷方式。删除上级文件夹会影响其中所有内容。 |
 | Dropbox | 应用密钥对，允许访问已有文件的应用范围，回调地址设为 `http://127.0.0.1:53682/` | 能列出和传输的内容取决于应用权限。浏览器授权时请核对账号和范围。 |
 
-Google 和 Dropbox 当前需要自行准备应用注册资料。Google 访问已有普通文件与读写操作申请完整 Drive 范围。参考 [Google 桌面授权配置](https://developers.google.com/workspace/drive/api/quickstart/go)、[Drive 权限说明](https://developers.google.com/workspace/drive/api/guides/api-specific-auth)和 [Dropbox 授权指南](https://developers.dropbox.com/oauth-guide)。Dropbox 申请 `account_info.read`、`files.metadata.read`、`files.metadata.write`、`files.content.read` 和 `files.content.write`。网盘登录密码只在对应服务的授权页面输入。不要把密钥或回调网址发给他人。
+添加 Google Drive 或 Dropbox 时，点凭据下方的「如何获取？」查看步骤。教程链接用默认浏览器打开，点「返回填写」或按 Esc 可以继续填写。账号密码只在网盘官方页面输入，切勿分享应用密钥、凭据文件或授权后浏览器地址栏里的完整网址。
+
+**Google Drive**　自用可通过[个人模式](https://console.cloud.google.com/auth/overview/personal)创建 Desktop app，仅创建者账号可以授权。关闭创建窗口前保存 Client ID 和 Client Secret。已有应用可在[客户端列表](https://console.cloud.google.com/auth/clients)核对 Client ID 所属项目。选择同一项目[启用 Google Drive API](https://console.cloud.google.com/flows/enableapi?apiid=drive.googleapis.com)。访问已有文件需要[完整 Drive 权限](https://developers.google.com/workspace/drive/api/guides/api-specific-auth)。
+
+浏览器返回后请在「云端任务」查看结果。若提示 API 未启用或未生效，先核对项目，启用几分钟后重试。若提示授权范围不足，用原账号重新授权并允许访问全部文件。首次添加失败时账号不会保存，请重新添加。若提示组织策略或限额，请按提示联系管理员或等待额度恢复。
+
+**Dropbox**　在[应用控制台](https://www.dropbox.com/developers/apps)选择 Full Dropbox，配置上表的回调地址并允许公共客户端（Allow public clients）。在 Permissions 启用 `account_info.read`、`files.metadata.read`、`files.metadata.write`、`files.content.read` 和 `files.content.write`，点 Submit 后再授权。详见 [Dropbox 授权指南](https://docs.dropboxapi.com/dropbox-api/docs/oauth)。
 
 ### 飞牛的接入方式
 

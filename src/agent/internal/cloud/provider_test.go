@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"io"
@@ -63,6 +64,40 @@ func TestCloudProgressAndLimits(t *testing.T) {
 	for _, v := range cloudEnvironment() {
 		if strings.HasPrefix(strings.ToUpper(v), "RCLONE_") {
 			t.Fatal("inherited rclone override")
+		}
+	}
+}
+
+func TestCloudProviderFailures(t *testing.T) {
+	// The rclone Drive backend includes the project ID in some messages.
+	// Substrings such as 401 must not override a 403 with a known reason.
+	const drive = "Failed to create file system for \"cloud:\": couldn't find root directory ID: googleapi: Error 403: project 401404 PRIVATE, "
+	for _, test := range []struct {
+		message string
+		want    error
+	}{
+		{drive + "accessNotConfigured", errDriveAPI},
+		{drive + "SERVICE_DISABLED", errDriveAPI},
+		{drive + "insufficientPermissions", errDriveScope},
+		{drive + "ACCESS_TOKEN_SCOPE_INSUFFICIENT", errDriveScope},
+		{drive + "domainPolicy", errDrivePolicy},
+		{drive + "userRateLimitExceeded", errCloudRate},
+		{drive + "dailyLimitExceeded", errDriveQuota},
+		{drive + "storageQuotaExceeded", errCloudFull},
+		{drive + "downloadQuotaExceeded", errDriveDownload},
+		{"googleapi: Error 403: PRIVATE, insufficientFilePermissions", errCloudDenied},
+		{"googleapi: Error 429: PRIVATE project 401403", errCloudRate},
+		{"missing_scope PRIVATE", errDropboxScope},
+		{"403 Forbidden PRIVATE", errCloudDenied},
+	} {
+		d := &cloudDiagnostics{}
+		line, err := json.Marshal(map[string]string{"level": "critical", "msg": test.message})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = d.Write(append(line, '\n'))
+		if d.failure != test.want || strings.Contains(d.failure.Error(), "PRIVATE") {
+			t.Errorf("expected a sanitized %v failure", test.want)
 		}
 	}
 }

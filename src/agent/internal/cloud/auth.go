@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 )
@@ -25,12 +26,25 @@ var (
 	errCloudAuth    = errors.New("网盘登录已失效或授权未完成，请核对凭据后重新授权。")
 	errCloudOffline = errors.New("无法连接网盘，请检查网络和服务地址后重试。")
 	errCloudDenied  = errors.New("当前账号没有所需权限，请检查网盘授权与目录权限。")
+	errDriveScope   = errors.New("Google Drive 未授予完整文件访问权限。请重新授权，允许查看和管理所有云端硬盘文件。")
+	errDropboxScope = errors.New("Dropbox 应用缺少授权。请在 Permissions 勾选教程中的五项权限，点击 Submit 后重新授权。")
 	browserLaunch   = openCloudBrowser
 	tokenClient     = &http.Client{
 		Timeout:       20 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 )
+
+// A file operation may wrap an authorization error with details specific
+// to that file. Keep only the account-level message on the profile.
+func authorizationFailure(err error) error {
+	for _, failure := range []error{errCloudAuth, errDriveScope, errDropboxScope} {
+		if errors.Is(err, failure) {
+			return failure
+		}
+	}
+	return nil
+}
 
 type authProvider struct {
 	login, token, scope, listen string
@@ -187,9 +201,13 @@ func exchangeToken(ctx context.Context, account Account, p authProvider, form ur
 		return "", errCloudAuth
 	}
 	if reply.Scope != "" {
+		granted := strings.Fields(reply.Scope)
 		for _, scope := range strings.Fields(p.scope) {
-			if !strings.Contains(" "+reply.Scope+" ", " "+scope+" ") {
-				return "", errCloudDenied
+			if !slices.Contains(granted, scope) {
+				if account.Kind == "dropbox" {
+					return "", errDropboxScope
+				}
+				return "", errDriveScope
 			}
 		}
 	}

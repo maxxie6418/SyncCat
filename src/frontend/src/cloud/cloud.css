@@ -153,6 +153,33 @@
 .cloud-dialog fieldset, .cloud-oauth { display: grid; min-width: 0; margin: 0; padding: 0; border: 0; gap: 12px; }
 .cloud-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .cloud-dialog :is(small, p) { line-height: 1.55; }
+.cloud-guide-hint, .cloud-guide-address { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.cloud-guide-hint .text-btn, .cloud-guide-address .text-btn { font-size: 12px; padding: 3px 0; }
+.cloud-guide-hint .text-btn:hover, .cloud-guide-address .text-btn:hover, .cloud-guide-link:hover { text-decoration: underline; }
+.cloud-guide::backdrop { background: transparent; }
+.cloud-guide .app-modal-body { grid-template-columns: minmax(0, 1fr); font-size: 12px; line-height: 1.55; }
+.cloud-guide ol { display: grid; gap: 10px; padding: 0; margin: 0; list-style: none; counter-reset: step; }
+.cloud-guide li { position: relative; padding-left: 30px; counter-increment: step; }
+.cloud-guide li::before {
+  content: counter(step);
+  position: absolute;
+  left: 0;
+  width: 20px;
+  border-radius: 50%;
+  text-align: center;
+  font: 600 12px/20px var(--font-mono);
+  color: var(--brand);
+  background: var(--brand-soft);
+}
+.cloud-guide strong { font-size: 13px; font-weight: 600; }
+.cloud-guide p { margin-top: 3px; color: var(--text-secondary); }
+.cloud-guide-link { padding: 0; border: 0; color: var(--brand); background: transparent; font-weight: 600; }
+.cloud-guide-link > span { margin-left: 2px; }
+.cloud-guide .app-modal-problem { display: block; white-space: pre-line; }
+.cloud-guide code { font: 12px/1.6 var(--font-mono); }
+.cloud-guide-scopes { display: flex; flex-wrap: wrap; gap: 3px 8px; }
+.cloud-guide-scopes code, .cloud-guide-address { padding: 1px 6px; background: var(--bg-sidebar); border-radius: 4px; }
+.cloud-guide-address { margin-top: 5px; padding: 3px 8px; }
 .cloud-dialog .cloud-path { font-weight: 600; padding: 8px 10px; background: var(--bg-sidebar); border-radius: 7px; }
 .cloud-overwrite { display: flex; align-items: center; gap: 6px; font-size: 12px; }
 .cloud-dialog .file-preview-text, .cloud-dialog .file-preview-image { margin: 0; min-width: 0; max-width: 100%; }

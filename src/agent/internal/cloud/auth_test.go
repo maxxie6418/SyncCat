@@ -137,7 +137,7 @@ func TestCloudOAuthFailsClosed(t *testing.T) {
 		want     error
 	}{
 		{400, `{"error":"invalid_grant","error_description":"secret"}`, errCloudAuth},
-		{200, `{"access_token":"value","expires_in":1200,"scope":"https://www.googleapis.com/auth/drive.file"}`, errCloudDenied},
+		{200, `{"access_token":"value","expires_in":1200,"scope":"https://www.googleapis.com/auth/drive.file"}`, errDriveScope},
 		{200, `{"access_token":"value","expires_in":1200}`, errCloudAuth},
 		{302, "", errCloudAuth},
 	} {
@@ -147,6 +147,14 @@ func TestCloudOAuthFailsClosed(t *testing.T) {
 		if _, err := exchangeToken(ctx, account, p, url.Values{"grant_type": {"authorization_code"}}); !errors.Is(err, test.want) {
 			t.Fatal(err)
 		}
+	}
+	dropbox := Account{Kind: "dropbox", ClientID: "test", ClientSecret: "test"}
+	p, _ = oauthProvider(dropbox)
+	tokenClient = &http.Client{Transport: cloudTokenRoundTrip(func(*http.Request) (*http.Response, error) {
+		return cloudTokenReply(200, `{"access_token":"value","expires_in":1200,"scope":"account_info.read files.content.read"}`), nil
+	})}
+	if _, err := exchangeToken(ctx, dropbox, p, url.Values{}); !errors.Is(err, errDropboxScope) {
+		t.Fatal(err)
 	}
 	cancel()
 	if _, err := authorize(ctx, account); !errors.Is(err, context.Canceled) {

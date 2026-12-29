@@ -24,6 +24,7 @@ const root = [
 ];
 let delayed;
 let cancelPicker = true;
+let failGuide = false;
 const button = (page, name) => page.getByRole('button', { name, exact: true });
 const latest = action => requests.findLast(request => request.action === action);
 const task = { id: 'up', account: 'a', name: '项目.txt', action: 'upload', path: '图册', target: 'X:\\项目.txt',
@@ -33,6 +34,7 @@ async function cloud(request) {
   const { action, id, path } = request;
   if (action === 'status') return status;
   requests.push(request);
+  if (action === 'open_guide' && failGuide) throw new Error('无法打开默认浏览器，请复制网址手动访问。\nhttps://console.cloud.google.com/auth/clients');
   if (action === 'list') {
     if (id === 'a' && delayed) return delayed.promise;
     if (path === '图册') return Array.from({ length: 110 }, (_, i) => ({
@@ -76,6 +78,7 @@ async function fixture(web) {
   if (!web) {
     await page.exposeFunction('cloudStub', cloud);
     await page.addInitScript(data => {
+      Object.defineProperty(navigator, 'clipboard', { value: { async writeText(text) { window.copied = text; } } });
       window.isTauri = true;
       window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
       window.__TAURI_INTERNALS__ = {
@@ -119,6 +122,7 @@ async function verify() {
   await visible('连接你的第一个网盘');
   await click('添加账号');
   assert.equal(await dialog.locator('option[value=dropbox]').count(), 0);
+  assert.equal(await button(dialog, '如何获取？').count(), 0);
   await page.getByLabel('账号名称').fill('飞牛');
   await page.getByLabel('WebDAV 地址').fill('http://fixture.invalid/dav');
   await page.getByLabel('用户名').fill('fixture');
@@ -148,11 +152,47 @@ async function verify() {
   await dialog.locator('select').selectOption('dropbox');
   await dialog.getByText(/53682/).waitFor();
   await page.getByLabel('App Secret').fill('other-app');
+  const guide = page.locator('.cloud-guide');
+  async function checkGuide(title, ids) {
+    const before = requests.length;
+    await submit('如何获取？');
+    await guide.getByRole('heading', { name: title }).waitFor();
+    const body = guide.locator('.app-modal-body');
+    assert(await body.evaluate(el => el.scrollWidth <= el.clientWidth && el.clientHeight > 150));
+    assert.equal(await guide.locator('li').count(), 4);
+    assert.equal(await guide.locator('p').first().evaluate(el => getComputedStyle(el).userSelect), 'text');
+    if (process.env.SYNCCAT_SCREENSHOTS) await guide.screenshot({ path: join(process.env.SYNCCAT_SCREENSHOTS, ids[0] + '.png') });
+    for (const link of await guide.getByRole('link').all()) await link.click();
+    assert.deepEqual(requests.slice(before), ids.map(id => ({ action: 'open_guide', id })));
+    assert.equal(page.url(), origin + '/index.html');
+  }
+  await page.setViewportSize({ width: 760, height: 540 });
+  await checkGuide('如何获取 Dropbox 凭据？', ['dropbox-create', 'dropbox-apps']);
+  assert.deepEqual(await guide.locator('.cloud-guide-scopes code').allTextContents(),
+    ['account_info.read', 'files.metadata.read', 'files.metadata.write', 'files.content.read', 'files.content.write']);
+  await button(guide, '复制回调地址').click();
+  assert.equal(await page.evaluate(() => window.copied), 'http://127.0.0.1:53682/');
+  await page.keyboard.press('Escape');
+  await guide.waitFor({ state: 'hidden' });
+  assert.equal(await page.getByLabel('App Secret').inputValue(), 'other-app');
   await dialog.locator('select').selectOption('drive');
   assert.equal(await page.getByLabel('Client Secret').inputValue(), '');
   await page.getByLabel('Client ID').fill('test-client');
   await page.getByLabel('Client Secret').fill('test-app');
   await page.getByLabel('账号名称').fill('工作盘');
+  if (process.env.SYNCCAT_SCREENSHOTS) await dialog.screenshot({ path: join(process.env.SYNCCAT_SCREENSHOTS, 'cloud-credentials.png') });
+  await checkGuide('如何获取 Google Drive 凭据？', ['google-personal', 'google-clients', 'google-drive-api']);
+  assert.equal(await guide.getByText(/Dropbox/).count(), 0);
+  failGuide = true;
+  await guide.getByRole('link', { name: '客户端列表' }).click();
+  await guide.getByRole('alert').filter({ hasText: 'https://console.cloud.google.com/auth/clients' }).waitFor();
+  failGuide = false;
+  await button(guide, '返回填写').click();
+  await guide.waitFor({ state: 'hidden' });
+  assert.equal(await page.getByLabel('账号名称').inputValue(), '工作盘');
+  assert.equal(await page.getByLabel('Client ID').inputValue(), 'test-client');
+  assert.equal(await page.getByLabel('Client Secret').inputValue(), 'test-app');
+  await page.setViewportSize({ width: 1160, height: 760 });
   await submit('前往浏览器授权');
   await dialog.waitFor({ state: 'hidden' });
   assert.equal(latest('save').clientSecret, 'test-app');

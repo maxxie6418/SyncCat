@@ -29,8 +29,10 @@ export function objectRef({ path, folder, size, modified, objectId }: CloudEntry
   return { path, folder, size, modified, objectId };
 }
 
+export type GuidePage = 'google-personal' | 'google-drive-api' | 'google-clients' | 'dropbox-create' | 'dropbox-apps';
 export type CloudRequest =
   | { action: 'status' }
+  | { action: 'open_guide'; id: GuidePage }
   | { action: 'save'; id?: string; accountRevision?: string; name: string; kind: Provider; url?: string; user?: string; password?: string; clientId?: string; clientSecret?: string }
   | { action: 'reauth' | 'remove' | 'check'; id: string; accountRevision?: string }
   | ({ id: string; accountRevision?: string } & (

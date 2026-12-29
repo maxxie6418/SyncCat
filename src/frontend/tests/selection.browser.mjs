@@ -79,11 +79,14 @@ async function exercise(web) {
   await page.keyboard.press('Escape');
   await tip.waitFor({ state: 'hidden' });
   await page.getByRole('button', { name: '快速检索' }).click();
-  assert.equal(await selection(page.locator('dialog[open] h2')), 'none');
+  const dialog = page.locator('dialog[open]');
+  await drag(dialog.locator('h2'), '搜索 SyncCat');
+  assert.equal(await selection(dialog.getByRole('button', { name: '关闭弹窗' })), 'none');
   const search = page.getByLabel('搜索页面、空间、设备和文件活动');
   await search.fill('示例文本');
   await search.press('ControlOrMeta+a');
   assert.deepEqual(await search.evaluate(el => [el.selectionStart, el.selectionEnd]), [0, 4]);
+  await drag(dialog.getByText('没有匹配结果'), '没有匹配结果');
   await page.getByRole('button', { name: '关闭弹窗' }).click();
   await page.locator('.table-link').filter({ hasText: '测试空间' }).click();
   await page.getByRole('button', { name: '复制本地路径' }).click();
@@ -98,7 +101,18 @@ async function exercise(web) {
   assert.deepEqual(blocked, [], '短提示不应挡住空间操作');
   await page.getByRole('button', { name: '复制 Folder ID' }).click();
   assert.deepEqual(await page.evaluate(() => window.copies), ['/data/example', 'space']);
-  await toast.waitFor({ state: 'hidden' });
+  await page.locator('.notification-stack > *').first().waitFor({ state: 'hidden' });
+  await page.getByRole('button', { name: '重命名', exact: true }).click();
+  assert.equal(await selection(dialog.locator('label')), 'text');
+  const hint = dialog.locator('small').first();
+  await drag(hint, await hint.innerText());
+  await dialog.getByRole('button', { name: '取消' }).click();
+  await page.locator('.nav-item').filter({ hasText: '系统设置' }).click();
+  await page.getByRole('tab', { name: '同步与体验' }).click();
+  const description = page.getByText('仅打开当前队列时查询');
+  await drag(description, '');
+  await page.keyboard.press('ControlOrMeta+a');
+  assert.equal(await page.evaluate(() => getSelection().toString()), '');
   assert.deepEqual(errors, []);
   await page.close();
 }

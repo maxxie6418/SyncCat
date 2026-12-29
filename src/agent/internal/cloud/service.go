@@ -262,6 +262,9 @@ var errBusy = errors.New("账号正在处理任务，请稍后重试。")
 // Command is called by the serialized native IPC loop. Even a disconnected
 // server must not block engine maintenance, tray snapshots or a cancellation.
 func (s *Service) Command(r Request) (any, error) {
+	if r.Action == "open_guide" {
+		return openGuide(r.ID)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for id, t := range s.tickets {
@@ -409,13 +412,13 @@ func (s *Service) recordAccess(id string, err error) {
 	if !ok {
 		return
 	}
-	switch {
+	switch auth := authorizationFailure(err); {
 	case err == nil:
 		p.State = "ready"
 		p.Error = ""
-	case errors.Is(err, errCloudAuth):
+	case auth != nil:
 		p.State = "auth"
-		p.Error = errCloudAuth.Error()
+		p.Error = auth.Error()
 	case errors.Is(err, errCloudOffline), errors.Is(err, context.DeadlineExceeded):
 		p.State = "error"
 		p.Error = errCloudOffline.Error()
@@ -547,14 +550,15 @@ func (s *Service) start(r Request) (bool, error) {
 				t.State = "cancelled"
 				t.Error = "已中止，请核对已完成文件。"
 			}
-			t.Retryable = transfer && r.selection != nil && !errors.Is(failure, errCloudAuth) && !errors.Is(failure, errReplaced)
+			auth := authorizationFailure(failure) != nil
+			t.Retryable = transfer && r.selection != nil && !auth && !errors.Is(failure, errReplaced)
 			if !t.Retryable {
 				t.retry = nil
 			}
 			if p, ok := s.profiles[a.ID]; ok && !transfer && r.Action != "save" {
 				p.State = "error"
 				p.Checked = time.Now().UTC().Format(time.RFC3339)
-				if errors.Is(failure, errCloudAuth) || r.Action == "reauth" {
+				if auth || r.Action == "reauth" {
 					p.State = "auth"
 				}
 				p.Error = t.Error
@@ -584,6 +588,9 @@ func (s *Service) verify(parent context.Context, r Request, a Account) error {
 	probe, stop := context.WithTimeout(ctx, 40*time.Second)
 	defer stop()
 	if _, err = run(probe, a, []string{"lsjson", "cloud:", "--stat"}, 1<<20, nil); err != nil {
+		if a.Kind == "drive" && errors.Is(err, errCloudDenied) {
+			return errors.New("无法读取 Google Drive 根目录。请确认 Client ID 所属项目已启用 Google Drive API，并核对授权账号。")
+		}
 		return err
 	}
 	p := profile(a)
