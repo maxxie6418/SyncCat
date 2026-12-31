@@ -12,6 +12,7 @@ import { useScanAll, type Workspace } from './useWorkspace';
 import { useConflicts } from './useConflicts';
 import type { ConflictNotice } from './useConflicts';
 import { SpaceActivity, SpaceInvitations, SpaceSharing } from './SpaceSharing';
+import { SpaceAccess } from './sharing/SpaceAccess';
 import { SpacePath } from './SpacePath';
 import { SpaceStorageSelect } from './SpaceStorageSelect';
 import { SyncModeSettings } from './SyncModeSettings';
@@ -188,6 +189,9 @@ function Details({ space, ws, change, openBrowser, openActivity, showConflict, o
   space: Space; change: (value: Change) => void; back?: () => void;
 }) {
   const conflicts = useConflicts(ws);
+  const [access, setAccess] = useState(false);
+  const canShare = space.type !== 'receiveencrypted';
+  if (access && canShare) return <SpaceAccess ws={ws} space={space} close={() => setAccess(false)} />;
   const matches = conflicts.value?.items.filter(item => item.space === space.id) ?? [];
   const disabled = !!ws.pending;
   const status = spaceStatus(space);
@@ -197,6 +201,7 @@ function Details({ space, ws, change, openBrowser, openActivity, showConflict, o
       {back && <button type="button" className="btn sp-back" onClick={back}><Icon name="next" />返回目录</button>}
       <div className="sp-title"><i aria-hidden="true" style={{ background: spaceAccent(ws.snapshot!.spaces.indexOf(space)) }} /><h1 title={space.label || space.id}>{space.label || space.id}</h1><Badge status={status} /></div>
       <div className="sp-tools">
+        {canShare && <button type="button" className="btn" disabled={disabled} onClick={() => setAccess(true)}>共享设置</button>}
         <button className="btn sp-square" title="扫描此空间" aria-label="扫描此空间" disabled={disabled || space.paused} onClick={() => void ws.scan(space.id)}><Icon name="refresh" /></button>
         <button className="btn sp-square" title="浏览空间" aria-label="浏览空间" disabled={disabled}
           onClick={() => openBrowser(space.id)}><Icon name="folder" /></button>

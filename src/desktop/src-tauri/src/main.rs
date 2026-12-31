@@ -200,6 +200,79 @@ async fn local_recovery(mut request: Value, window: WebviewWindow, backend: Stat
 }
 
 #[tauri::command]
+async fn sharing(
+    request: Value,
+    window: WebviewWindow,
+    backend: State<'_, Backend>,
+) -> CommandResult {
+    if window.label() != "main" {
+        return Err("只能从桌面主窗口管理共享。".into());
+    }
+    let op = request["op"].as_str().ok_or("无效的共享操作。")?;
+    if !matches!(
+        op,
+        "status"
+            | "login"
+            | "logout"
+            | "open"
+            | "retry"
+            | "drop-pending"
+            | "directories"
+            | "local-directories"
+            | "files"
+            | "share"
+            | "revoke"
+            | "ai"
+            | "invite"
+            | "unbind"
+            | "restore"
+            | "purge"
+            | "empty"
+            | "tunnel"
+            | "reset"
+    ) {
+        return Err("不支持的共享操作。".into());
+    }
+    let authorize = op == "tunnel" && request["tunnel"]["op"] == "authorize";
+    let mut result = backend
+        .request(json!({"action":"sharing", "sharing":request}))
+        .await?;
+    if op == "open" {
+        let target = PathBuf::from(result.as_str().ok_or("本机 AI 区暂不可用。")?);
+        if !target.is_absolute()
+            || !target.is_dir()
+            || target.file_name() != Some(std::ffi::OsStr::new("AI 区"))
+        {
+            return Err("本机 AI 区路径无效。".into());
+        }
+        tauri::async_runtime::spawn_blocking(move || open::that_detached(target))
+            .await
+            .map_err(|_| "无法打开 AI 区。")?
+            .map_err(|_| "无法打开 AI 区。")?;
+        return Ok(Value::Null);
+    }
+    if authorize {
+        let target = tauri::Url::parse(result["tunnel"]["url"].as_str().ok_or("授权入口不可用。")?)
+            .map_err(|_| "授权地址无效。")?;
+        if target.scheme() != "https"
+            || target.host_str() != Some("dash.cloudflare.com")
+            || target.path() != "/oauth2/auth"
+            || !target.username().is_empty()
+            || target.password().is_some()
+            || target.port().is_some()
+        {
+            return Err("请核对 Cloudflare 官方授权入口。".into());
+        }
+        tauri::async_runtime::spawn_blocking(move || open::that_detached(target.as_str()))
+            .await
+            .map_err(|_| "无法打开系统浏览器。")?
+            .map_err(|_| "无法打开系统浏览器。")?;
+        result["tunnel"]["url"] = Value::Null;
+    }
+    Ok(result)
+}
+
+#[tauri::command]
 async fn private_note(note: Value, window: WebviewWindow, backend: State<'_, Backend>) -> CommandResult {
     if window.label() != "main" {
         return Err("只允许桌面主窗口使用笔记。".into());
@@ -711,6 +784,7 @@ fn main() {
             tailnet_change,
             tailnet_logout,
             replica_key,
+            sharing,
             private_note,
             cloud,
             local_recovery,

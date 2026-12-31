@@ -45,6 +45,8 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node tests/invites.browser.mjs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node tests/sharing.browser.mjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node tests/updates.browser.mjs
       - name: Stage the verified Windows packages
         id: stage
@@ -96,6 +98,7 @@ jobs:
           npm run build
           node tests/drafts.browser.mjs
           node tests/invites.browser.mjs
+          node tests/sharing.browser.mjs
           node tests/updates.browser.mjs
       - name: Verify the Docker package and start the Web console
         shell: bash

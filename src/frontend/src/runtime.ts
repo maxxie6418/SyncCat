@@ -38,6 +38,7 @@ export const desktop = {
     return phase !== 'idle' && phase !== 'current';
   },
   replica: (id: string, op: 'share' | 'verify' | 'export', deviceId = '') => invoke<boolean>('replica_key', { id, deviceId, op }),
+  sharing: <T>(request: object) => invoke<T>('sharing', { request }),
   privateNote: <T>(note: object) => invoke<T>('private_note', { note }),
   cloud: <T>(request: CloudRequest) => invoke<T>('cloud', { request }),
   localRecovery: <T>(request: object) => invoke<T>('local_recovery', { request }),
