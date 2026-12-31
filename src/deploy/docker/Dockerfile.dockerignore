@@ -17,6 +17,10 @@
 !agent/internal/tailnet/*.go
 !agent/internal/shareinvite/
 !agent/internal/shareinvite/*.go
+!agent/internal/sharing/
+!agent/internal/sharing/*.go
+!agent/internal/tunnel/
+!agent/internal/tunnel/*.go
 !agent/internal/updatefeed/
 !agent/internal/updatefeed/*.go
 !agent/internal/syncthing/
@@ -35,6 +39,7 @@
 !scripts/licenses/
 !scripts/licenses/*.txt
 !scripts/rclone.lock.json
+!scripts/cloudflared.lock.json
 !scripts/syncthing.lock.json
 !scripts/desktop-update-public-key.txt
 frontend/node_modules

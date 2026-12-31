@@ -160,6 +160,12 @@ func (a *auth) save(state authState) error {
 }
 
 func (a *auth) login(username, password string) (string, time.Time, error) {
+	return a.authenticate(username, password, false)
+}
+
+// A short-lived sharing unlock stays on this server and cannot log the
+// administrator out of the Web console. Password changes clear both.
+func (a *auth) authenticate(username, password string, sharingOnly bool) (string, time.Time, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	now := a.now()
@@ -175,6 +181,12 @@ func (a *auth) login(username, password string) (string, time.Time, error) {
 	}
 	now = a.now()
 	if subtle.ConstantTimeCompare(hash, a.state.Hash) == 1 && strings.TrimSpace(username) == a.state.Username {
+		if sharingOnly {
+			key := "sharing:" + rand.Text()
+			until := now.Add(5 * time.Minute)
+			a.sessions[key] = loginSession{expires: until, idleUntil: until, verifiedUntil: until}
+			return key, until, nil
+		}
 		return a.startSession(now), time.Time{}, nil
 	}
 	return a.rejectAttempt(now, errCredentials)
@@ -222,6 +234,9 @@ func (a *auth) sessionView(token string, active bool) sessionView {
 	defer a.mu.Unlock()
 	now := a.now()
 	session := a.sessions[token]
+	if strings.HasPrefix(token, "sharing:") {
+		return sessionView{}
+	}
 	view := sessionView{SignedIn: now.Before(session.deadline()), NeedsActivation: a.state.MustChange}
 	if view.SignedIn {
 		if active {

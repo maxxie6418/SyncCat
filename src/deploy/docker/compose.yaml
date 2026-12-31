@@ -8,6 +8,8 @@ services:
     environment:
       SYNCCAT_VOLUME_NAME: "${COMPOSE_PROJECT_NAME}_space-data"
       SYNCCAT_VOLUME_HOST_ROOT: "${SYNCCAT_VOLUME_HOST_ROOT:-}"
+      SYNCCAT_CLOUDFLARE_CLIENT_ID: "${SYNCCAT_CLOUDFLARE_CLIENT_ID:-}"
+      SYNCCAT_SHARING_LAN: "${SYNCCAT_SHARING_LAN:-0}"
       SYNCCAT_WEB_ORIGIN: "${SYNCCAT_WEB_ORIGIN:-}"
       SYNCCAT_ACTIVATION_CODE: "${SYNCCAT_ACTIVATION_CODE:-}"
     init: true
@@ -19,6 +21,9 @@ services:
     tmpfs:
       - /tmp:mode=1777
     ports:
+      # Optional private device channel. Enable SYNCCAT_SHARING_LAN and publish
+      # 17682/tcp only on the NAS LAN address. Never publish 17681 or 17683.
+      # - "192.168.1.20:17682:17682/tcp"
       - "${SYNCCAT_BIND_ADDRESS:-0.0.0.0}:${SYNCCAT_SYNC_PORT:-22001}:${SYNCCAT_SYNC_PORT:-22001}/tcp"
       - "${SYNCCAT_BIND_ADDRESS:-0.0.0.0}:${SYNCCAT_SYNC_PORT:-22001}:${SYNCCAT_SYNC_PORT:-22001}/udp"
       - "127.0.0.1:${SYNCCAT_WEB_PORT:-17680}:17680/tcp"

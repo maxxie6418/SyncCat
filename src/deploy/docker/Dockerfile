@@ -69,6 +69,20 @@ RUN set -eu; \
     printf '%s  /out/rclone-license.txt\n' "$(jq -er '.licenseSha256' rclone.lock.json)" | sha256sum -c -; \
     rm /tmp/rclone.zip
 
+# Optional, managed connector. The only runtime ingress is the independent
+# sharing listener on loopback. No cloudflared configuration in the host.
+COPY scripts/cloudflared.lock.json ./cloudflared.lock.json
+RUN set -eu; \
+    version="$(jq -er '.version' cloudflared.lock.json)"; \
+    program="$(jq -er '."linux-amd64".file' cloudflared.lock.json)"; \
+    test "$program" = cloudflared-linux-amd64; \
+    curl --fail --location --silent --show-error --retry 3 --connect-timeout 20 \
+      --output /out/cloudflared "https://github.com/cloudflare/cloudflared/releases/download/$version/$program"; \
+    printf '%s  /out/cloudflared\n' "$(jq -er '."linux-amd64".sha256' cloudflared.lock.json)" | sha256sum -c -; \
+    chmod 0755 /out/cloudflared; \
+    cp "licenses/cloudflared-$version.txt" /out/cloudflared-license.txt; \
+    printf '%s  /out/cloudflared-license.txt\n' "$(jq -er '.licenseSha256' cloudflared.lock.json)" | sha256sum -c -
+
 COPY VERSION ./VERSION
 COPY agent/go.mod agent/go.sum ./agent/
 COPY agent/cmd/synccat-server ./agent/cmd/synccat-server
@@ -77,6 +91,8 @@ COPY agent/internal/observe ./agent/internal/observe
 COPY agent/internal/connectivity ./agent/internal/connectivity
 COPY agent/internal/tailnet ./agent/internal/tailnet
 COPY agent/internal/shareinvite ./agent/internal/shareinvite
+COPY agent/internal/sharing ./agent/internal/sharing
+COPY agent/internal/tunnel ./agent/internal/tunnel
 COPY agent/internal/syncthing ./agent/internal/syncthing
 COPY agent/internal/webadmin ./agent/internal/webadmin
 COPY agent/internal/updatefeed ./agent/internal/updatefeed
@@ -103,7 +119,8 @@ FROM debian:bookworm-slim
 
 RUN install -d -m 0700 -o 10001 -g 10001 /var/lib/synccat /spaces /backups /run/synccat-backup-secrets
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
-COPY --from=build /out/syncthing /out/synccat-server /out/restic /out/rclone /usr/local/bin/
+COPY --from=build /out/syncthing /out/synccat-server /out/restic /out/rclone /out/cloudflared /usr/local/bin/
+COPY --from=build /out/cloudflared-license.txt /usr/share/licenses/cloudflared/LICENSE
 COPY --from=build /out/notices/ /usr/share/licenses/syncthing/
 COPY --from=build /out/rclone-license.txt /usr/share/licenses/rclone/LICENSE
 COPY --from=build /out/restic-license.txt /usr/share/licenses/restic/LICENSE

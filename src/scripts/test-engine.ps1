@@ -24,7 +24,7 @@ $required = @(
     'TestInviteBridgeTCP', 'TestInviteBridgeInheritsOnlyAuthorizedNetwork', 'TestInviteBridgeNetworkChange',
     'TestLinkInvitationRules', 'TestServiceLinkInvitation', 'TestInspectProgressOverLoopback', 'TestPeerSessionRoundTrip',
     'TestProbePairedEngines', 'TestDesktopRecoveryPeers', 'TestFocusLifecycle', 'TestScopedScan',
-    'TestFocusedScanAndFileEvidence', 'TestSourceWaitAfterRestart'
+    'TestFocusedScanAndFileEvidence', 'TestSourceWaitAfterRestart', 'TestSharingEnginePeers'
 )
 if ($IsWindows) { $required += 'TestExplicitProxyExit' }
 else { $required += 'TestDirectoryResolverRefusesInternalPathsAndLinks' }

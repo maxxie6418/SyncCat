@@ -43,6 +43,7 @@ func inviteError(err error) string {
 }
 
 type request struct {
+	Sharing  webadmin.SharingRequest       `json:"sharing"`
 	Recovery webadmin.LocalRecoveryRequest `json:"recovery"`
 	Cloud    cloud.Request                 `json:"cloud"`
 	Note     webadmin.NoteRequest          `json:"note"`
@@ -188,7 +189,9 @@ func run(ctx context.Context, manager *syncthing.Manager, network *tailnet.Manag
 		connectivity.MaintainIdentities(ctx, manager, network, gate)
 	}()
 	defer func() { cancel(); <-identityDone }()
-	content := &webadmin.Console{Manager: manager, State: state, Gate: gate}
+	content := &webadmin.Console{Manager: manager, Tailnet: network, State: state, Gate: gate}
+	sharingDesk := content.StartSharingDesk(ctx)
+	defer sharingDesk.Close()
 	if activity, err := webadmin.OpenDesktopActivity(state); err == nil {
 		content.Activity = activity
 		stopped := make(chan struct{})
@@ -277,7 +280,11 @@ func run(ctx context.Context, manager *syncthing.Manager, network *tailnet.Manag
 			} else {
 				var data any
 				var err error
-				if req.Action == "link_invite" && req.Invite != nil {
+				if req.Action == "sharing" {
+					shareCtx, stop := context.WithTimeout(ctx, 24*time.Second)
+					data, err = sharingDesk.Control(shareCtx, req.Sharing)
+					stop()
+				} else if req.Action == "link_invite" && req.Invite != nil {
 					inviteCtx, stop := context.WithTimeout(ctx, 12*time.Second)
 					req.Invite.Path = req.Path
 					data, err = invites.Command(inviteCtx, *req.Invite)

@@ -1,0 +1,9 @@
+{
+  "version": "2026.12.2",
+  "linux-amd64": {
+    "file": "cloudflared-linux-amd64",
+    "sha256": "758796d8fdea3c095a6899865e50a7a80b99d12d63a6e0e881ac14dcb1da51c2"
+  },
+  "license": "Apache-2.0",
+  "licenseSha256": "58d1e17ffe5109a7ae296caafcadfdbe6a7d176f0bc4ab01e12a689b0499d8bd"
+}

@@ -20,6 +20,7 @@ import (
 
 // Console connects the authenticated browser to the service node's business operations.
 type Console struct {
+	Sharing      *SharingHost
 	notes        noteStore
 	Invites      *shareinvite.Service
 	UpdateSocket string
@@ -86,6 +87,7 @@ func (a *webAdmin) consoleHandler(c *Console) http.Handler {
 	mux.HandleFunc("POST /api/console/devices/network", a.requireVerification(c.deviceNetworkChange))
 	mux.HandleFunc("POST /api/console/settings/password", a.requireVerification(a.changePassword))
 	a.registerNodeUpdate(mux, c)
+	a.registerSharing(mux, c)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !a.auth.session(cookie(r)).SignedIn {
 			consoleError(w, http.StatusUnauthorized, errSession)

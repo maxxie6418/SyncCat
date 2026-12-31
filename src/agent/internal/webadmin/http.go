@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"synccat/agent/internal/tunnel"
 )
 
 const cookieName = "synccat_session"
@@ -76,6 +78,10 @@ func New(stateFile, assets, origin, activationCode string, status func(context.C
 	mux.HandleFunc("GET /api/status", admin.getStatus)
 	if console != nil {
 		admin.activity = console.Activity
+		if h := console.Sharing; h != nil {
+			h.credentials = credentials
+			mux.HandleFunc("GET "+tunnel.CallbackPath, h.tunnel.Callback)
+		}
 		mux.Handle("/api/console/", admin.consoleHandler(console))
 		if console.Invites != nil && proxyHost != "" {
 			mux.Handle("/api/invite/v1/", console.Invites)

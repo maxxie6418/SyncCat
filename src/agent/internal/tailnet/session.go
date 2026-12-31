@@ -90,6 +90,21 @@ func (v *IdentityNetwork) sessionAddress(node string) (netip.Addr, bool) {
 }
 
 func (v *IdentityNetwork) DialSession(ctx context.Context, node string) (net.Conn, error) {
+	return v.dialPort(ctx, node, sessionPort, 22002)
+}
+
+// The sharing service has its own port and protocol. Reuse the same node
+// snapshot and address validation without extending the invite protocol.
+func (v *IdentityNetwork) ListenSharing() (net.Listener, error) {
+	if v == nil || v.server == nil || v.client == nil || v.Self == "" || v.Tailnet == "" || len(v.sessionSelf.addresses) == 0 {
+		return nil, errSession
+	}
+	return v.server.Listen("tcp", ":22003")
+}
+func (v *IdentityNetwork) DialSharing(ctx context.Context, node string) (net.Conn, error) {
+	return v.dialPort(ctx, node, "22003", 22003)
+}
+func (v *IdentityNetwork) dialPort(ctx context.Context, node, port string, expected uint16) (net.Conn, error) {
 	ip, ok := v.sessionAddress(node)
 	if !ok {
 		return nil, errSession
@@ -99,13 +114,13 @@ func (v *IdentityNetwork) DialSession(ctx context.Context, node string) (net.Con
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	conn, err := v.server.Dial(ctx, "tcp", net.JoinHostPort(ip.String(), sessionPort))
+	conn, err := v.server.Dial(ctx, "tcp", net.JoinHostPort(ip.String(), port))
 	if err != nil {
 		return nil, errSession
 	}
 	remote, e1 := netip.ParseAddrPort(conn.RemoteAddr().String())
 	local, e2 := netip.ParseAddrPort(conn.LocalAddr().String())
-	if e1 != nil || e2 != nil || remote.Addr().Unmap() != ip || remote.Port() != 22002 || !slices.Contains(v.sessionSelf.addresses, local.Addr().Unmap()) {
+	if e1 != nil || e2 != nil || remote.Addr().Unmap() != ip || remote.Port() != expected || !slices.Contains(v.sessionSelf.addresses, local.Addr().Unmap()) {
 		conn.Close()
 		return nil, errSession
 	}
