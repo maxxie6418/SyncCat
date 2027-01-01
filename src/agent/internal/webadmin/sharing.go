@@ -214,6 +214,10 @@ func (a *webAdmin) registerSharing(mux *http.ServeMux, c *Console) {
 			}
 			origin = scheme + "://" + r.Host
 		}
+		if q.Op == "bridge-callback" && (r.Header.Get("Origin") != strings.TrimSuffix(origin, "/") || !strings.HasPrefix(origin, "https://")) {
+			consoleError(w, http.StatusForbidden, sharing.ErrDenied)
+			return
+		}
 		v, e := h.nodeTunnel(q, owner, tunnel.WebCallback(origin))
 		sharingResponse(w, v, e)
 	})
@@ -318,7 +322,7 @@ func (h *SharingHost) nodeTunnel(q tunnel.Request, owner, redirect string) (Shar
 		return v, nil
 	}
 	switch q.Op {
-	case "status", "authorize", "create-node", "manual-node", "cancel", "start", "stop", "discard", "check":
+	case "status", "authorize", "save-oauth", "bridge-callback", "create-node", "manual-node", "cancel", "start", "stop", "discard", "check":
 	default:
 		return v, sharing.ErrDenied
 	}

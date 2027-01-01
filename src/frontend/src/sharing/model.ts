@@ -16,6 +16,7 @@ export interface TunnelStatus {
   host?: string;
   ingress: string;
   clientId?: string;
+  authDomain?: string;
   redirect?: string;
   url?: string;
   phase?: 'authorizing' | 'exchanging' | 'choose' | 'checking' | 'creating' | 'failed';
@@ -83,7 +84,7 @@ export interface Job {
   limitMB?: number;
   id?: string;
   version?: string;
-  tunnel?: { op: string; clientId?: string; zone?: string; host?: string; token?: string };
+  tunnel?: { op: string; authDomain?: string; clientId?: string; zone?: string; host?: string; token?: string };
   username?: string;
   adminPassword?: string;
 }

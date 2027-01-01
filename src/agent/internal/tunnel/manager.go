@@ -17,11 +17,19 @@ import (
 	"time"
 )
 
-// DefaultClientID is set at link time for desktop builds with a registered OAuth client.
-var DefaultClientID string
+func oauthRedirect(domain, direct string) string {
+	if domain != "" && strings.HasPrefix(direct, "https://") {
+		return "https://" + domain + "/cloudflare/callback"
+	}
+	return direct
+}
+
+func (m *Manager) validateBridge(domain string) bool {
+	return domain == "" || m.hostAllowed(domain) && !strings.HasSuffix(domain, ".cloudflare.com") && domain != "cloudflare.com"
+}
 
 func (m *Manager) clientID() string {
-	return cmp.Or(m.settings.ClientID, m.cfg.ClientID, DefaultClientID)
+	return cmp.Or(m.settings.ClientID, strings.TrimSpace(m.cfg.ClientID))
 }
 
 type Config struct {
@@ -50,32 +58,35 @@ type Manager struct {
 
 type settings struct {
 	Host, Secret, ClientID string
+	AuthDomain             string
 	Managed                *journal
 	Domains                map[string]string
 	Enabled                bool
 	Partial                *journal
 }
 type setup struct {
-	owner, clientID, state, verifier, redirect, phase, problem string
-	deadline                                                   time.Time
-	zones                                                      []Zone
-	preview                                                    *journal
-	api                                                        cloud
-	cancel                                                     context.CancelFunc
+	owner, clientID, state, verifier, redirect, direct, phase, problem string
+	deadline                                                           time.Time
+	zones                                                              []Zone
+	preview                                                            *journal
+	api                                                                cloud
+	cancel                                                             context.CancelFunc
 }
 
 type Request struct {
-	Space    string `json:"-"`
-	Op       string `json:"op"`
-	ClientID string `json:"clientId,omitempty"`
-	Host     string `json:"host,omitempty"`
-	Token    string `json:"token,omitempty"`
-	Zone     string `json:"zone,omitempty"`
-	State    string `json:"state,omitempty"`
-	Code     string `json:"code,omitempty"`
+	AuthDomain string `json:"authDomain,omitempty"`
+	Space      string `json:"-"`
+	Op         string `json:"op"`
+	ClientID   string `json:"clientId,omitempty"`
+	Host       string `json:"host,omitempty"`
+	Token      string `json:"token,omitempty"`
+	Zone       string `json:"zone,omitempty"`
+	State      string `json:"state,omitempty"`
+	Code       string `json:"code,omitempty"`
 }
 
 type Status struct {
+	AuthDomain  string `json:"authDomain,omitempty"`
 	checks      map[string]health
 	Managed     bool              `json:"managed,omitempty"`
 	Domains     map[string]string `json:"domains,omitempty"`
@@ -121,6 +132,9 @@ func Open(ctx context.Context, c Config) (*Manager, error) {
 	}
 	if err != nil || json.Unmarshal(b, &m.settings) != nil {
 		return nil, errStore
+	}
+	if !m.validateBridge(m.settings.AuthDomain) {
+		m.settings.AuthDomain = ""
 	}
 	if m.settings.Enabled || m.settings.Host != "" {
 		if m.settings.Host != "" && !m.hostAllowed(m.settings.Host) || !validRuntime(m.settings.Secret, "") {
@@ -188,7 +202,8 @@ func (m *Manager) statusLocked(owner, redirect string) Status {
 	}
 	out.Domains = cfg.Domains
 	out.ClientID = m.clientID()
-	out.Redirect = redirect
+	out.AuthDomain = cfg.AuthDomain
+	out.Redirect = oauthRedirect(cfg.AuthDomain, redirect)
 	if j := cfg.Partial; j != nil {
 		out.Pending = j.Host
 		if j.Host == "" {
@@ -239,6 +254,23 @@ func (m *Manager) Command(owner, redirect string, q Request) (Status, error) {
 	}
 	switch q.Op {
 	case "status":
+	case "save-oauth":
+		if a != nil && a.phase != "failed" {
+			return Status{}, ErrAccess
+		}
+		domain := strings.TrimSpace(strings.ToLower(q.AuthDomain))
+		domain = strings.TrimSuffix(strings.TrimPrefix(domain, "https://"), "/")
+		if !m.validateBridge(domain) || domain == "" && strings.TrimSpace(q.AuthDomain) != "" {
+			return Status{}, errors.New("请填写独立的授权站域名，不含端口、路径或参数。")
+		}
+		id := strings.TrimSpace(q.ClientID)
+		if id != "" && !clientRE.MatchString(id) {
+			return Status{}, errors.New("OAuth 客户端 ID 格式不正确。")
+		}
+		next.AuthDomain, next.ClientID = domain, id
+		if err := m.saveLocked(next); err != nil {
+			return Status{}, err
+		}
 	case "create-node":
 		if a == nil || a.phase != "choose" || next.Secret != "" {
 			return Status{}, ErrAccess
@@ -275,10 +307,18 @@ func (m *Manager) Command(owner, redirect string, q Request) (Status, error) {
 		if a != nil && a.cancel != nil {
 			a.cancel()
 		}
-		m.oauth = &setup{owner: owner, clientID: q.ClientID, redirect: redirect, state: token(), verifier: token(), phase: "authorizing", deadline: time.Now().Add(10 * time.Minute)}
+		m.oauth = &setup{owner: owner, clientID: q.ClientID, direct: redirect, redirect: oauthRedirect(next.AuthDomain, redirect), state: token(), verifier: token(), phase: "authorizing", deadline: time.Now().Add(10 * time.Minute)}
 		out := m.statusLocked(owner, redirect)
-		out.URL = loginURL(q.ClientID, redirect, m.oauth.state, m.oauth.verifier)
+		out.Redirect = m.oauth.redirect
+		out.URL = loginURL(q.ClientID, m.oauth.redirect, m.oauth.state, m.oauth.verifier)
 		return out, nil
+	case "bridge-callback":
+		if a == nil || a.owner != owner || a.redirect == a.direct || a.direct != redirect || !strings.HasPrefix(redirect, "https://") {
+			return Status{}, ErrAccess
+		}
+		if e := m.finishLocked(q.Code, q.State); e != nil {
+			return Status{}, e
+		}
 	case "callback":
 		if redirect != DesktopCallback || a == nil || a.owner != owner || a.redirect != DesktopCallback {
 			return Status{}, ErrAccess
@@ -472,7 +512,7 @@ func (m *Manager) createLocked(a *setup, j journal) {
 			return
 		}
 		if e == nil {
-			next := settings{Host: j.Host, ClientID: a.clientID, Secret: secret, Enabled: true}
+			next := settings{Host: j.Host, AuthDomain: m.settings.AuthDomain, ClientID: a.clientID, Secret: secret, Enabled: true}
 			if j.Host == "" {
 				next.Managed = m.settings.Partial
 			}
@@ -507,7 +547,7 @@ func (m *Manager) Callback(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	// This endpoint has no other privilege. Strict cookies need not survive
 	// the redirect. Only the initiating authenticated session can confirm.
-	if m.closing || m.oauth == nil || m.oauth.redirect == DesktopCallback || m.finishLocked(r.URL.Query().Get("code"), r.URL.Query().Get("state")) != nil {
+	if m.closing || m.oauth == nil || m.oauth.redirect == DesktopCallback || m.oauth.redirect != m.oauth.direct || m.finishLocked(r.URL.Query().Get("code"), r.URL.Query().Get("state")) != nil {
 		http.Error(w, "此授权请求已取消或失效，请返回 SyncCat。", http.StatusBadRequest)
 		return
 	}

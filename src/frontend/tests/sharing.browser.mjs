@@ -1,6 +1,7 @@
 // Run after both builds with node tests/sharing.browser.mjs [dist-web] [dist].
 // The page never connects to a real device or provider. Even asset loads
 // are intercepted and served from the specified build directories.
+import worker, { trusted } from '../../deploy/oauth/worker.mjs';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { chromium } from 'playwright-core';
@@ -84,9 +85,30 @@ async function exercise(web) {
     view.revision++;
     return view;
   }
-  await page.route('**/*', route => {
+  const callback = 'https://auth.example.org/cloudflare/callback';
+  const challenge = 'b'.repeat(43);
+  let returned = false;
+  let savedClient = '';
+  assert(trusted(origin, origin));
+  assert(!trusted(origin + '.bad.invalid', origin));
+  assert(!trusted('https://two.labels.nodes.example.org', 'https://*.nodes.example.org'));
+  await page.context().route('**/*', async route => {
     const { origin: site, pathname } = new URL(route.request().url());
+    const req = route.request();
+    if (site === 'https://auth.example.org') {
+      const res = await worker.fetch(new Request(req.url(), {method: req.method(), headers: await req.allHeaders(), body: req.postData()}), {TRUSTED_ORIGINS: origin, BRIDGE_ORIGIN: site, CLIENT_ID: 'fixture-app'});
+      return route.fulfill({status: res.status, headers: Object.fromEntries(res.headers), body: await res.text()});
+    }
+    if (site === 'https://dash.cloudflare.com' && pathname === '/oauth2/auth') {
+      const params = new URL(req.url()).searchParams;
+      assert.equal(params.get('redirect_uri'), callback);
+      assert.equal(params.get('code_challenge'), challenge);
+      assert.equal(params.get('state'), link);
+      assert(!params.has('code_verifier'));
+      return route.fulfill({contentType: 'text/html', body: '<script>location.replace("' + callback + '?state=' + link + '&code=fixture-code")</script>'});
+    }
     if (site !== origin) return route.abort();
+    if (pathname === '/') return route.fulfill({path: join(webDir, 'web.html'), contentType: 'text/html'});
     if (/^\/(web\.html|index\.html|assets\/[\w.-]+)$/.test(pathname)) {
       return route.fulfill({ path: join(web ? webDir : desktopDir, pathname) });
     }
@@ -100,7 +122,21 @@ async function exercise(web) {
       view.admin = true;
       return send({ verifiedUntil: Date.now() + 300000 });
     }
-    if (pathname.endsWith('/node-tunnel')) return send({ admin: true, tunnel: { configured: false, clientId: 'fixture-app', redirect: 'http://127.0.0.1:17680/api/sharing/cloudflare/callback', ingress: 'http://127.0.0.1:17681' } });
+    if (pathname.endsWith('/node-tunnel')) {
+      const job = req.postDataJSON();
+      if (job.op === 'save-oauth') {
+        assert.equal(job.authDomain, 'auth.example.org');
+        assert.equal(job.clientId, 'fixture-app');
+        savedClient = job.clientId;
+      }
+      if (job.op === 'bridge-callback') {
+        assert.deepEqual(job, {op: 'bridge-callback', state: link, code: 'fixture-code'});
+        returned = true;
+      }
+      const url = job.op === 'authorize' ? 'https://dash.cloudflare.com/oauth2/auth?' +
+        new URLSearchParams({client_id: 'fixture-app', redirect_uri: callback, state: link, code_challenge: challenge}) : undefined;
+      return send({admin: true, tunnel: {configured: false, clientId: savedClient, authDomain: savedClient ? 'auth.example.org' : '', redirect: savedClient ? callback : origin + '/api/sharing/cloudflare/callback', url}});
+    }
     if (pathname.endsWith('/node-role')) return send(nodeRole(route.request().postDataJSON()));
     if (pathname.endsWith('/sharing')) return send(share(route.request().postDataJSON()));
     if (pathname.endsWith('/files/access')) return send({ mode: 'read' });
@@ -162,9 +198,25 @@ async function exercise(web) {
   await page.locator('.nav-item').filter({ hasText: '设备管理' }).click();
   await page.getByText('Tailnet 授权', { exact: true }).waitFor();
   await button('登录 Cloudflare', page).waitFor();
+  if (web) {
+    assert(await button('登录 Cloudflare', page).isDisabled());
+    await page.getByLabel('OAuth 客户端 ID').fill('fixture-app');
+    await page.getByLabel('授权域名（可选）').fill('auth.example.org');
+    await button('保存授权设置', page).click();
+    await page.getByText('授权设置已保存到本机。').waitFor();
+  }
   assert(await button('登录 Cloudflare', page).isEnabled());
   assert(await page.getByLabel('OAuth 客户端 ID').isHidden());
-  await page.locator('summary').filter({ hasText: '高级设置' }).click();
+  if (web) {
+    const popup = page.waitForEvent('popup');
+    await button('登录 Cloudflare', page).click();
+    const tab = await popup;
+    await tab.getByText(/已将授权结果交给本机/).waitFor({timeout: 12500});
+    assert.equal(tab.url(), origin + '/');
+    assert(returned);
+    await tab.close();
+  }
+  await page.locator('summary').filter({ hasText: '授权设置' }).click();
   await button('手动接入', page).click();
   await page.getByLabel('隧道运行令牌').waitFor();
   assert.equal(await page.getByLabel('固定域名').count(), 0);

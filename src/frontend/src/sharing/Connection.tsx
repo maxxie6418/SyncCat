@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Badge, Card } from '../ui';
 import { errorMessage } from '../web/consoleState';
+import { openCloudflare } from '../web/cloudflare';
 import { CopyLine } from './Fields';
 import { dateText, tunnelBadge } from './model';
 import type { Job, Panel, TunnelStatus } from './model';
@@ -30,10 +31,18 @@ export function NodeTunnel({ web, copy }: { web: boolean; copy: Panel['copy'] })
   const locked = useRef(false);
   const [mode, setMode] = useState<'auto' | 'manual'>('auto');
   const [clientId, setClientId] = useState<string>();
+  const [authDomain, setAuthDomain] = useState<string>();
+  const [saved, setSaved] = useState(false);
   const [token, setToken] = useState('');
   const [zone, setZone] = useState('');
   const [problem, setProblem] = useState('');
   const [loginLink, setLoginLink] = useState('');
+  async function launch(popup: Window | null, href: string) {
+    if (!popup) { setProblem('浏览器已阻止弹窗，请点击重新打开。'); return; }
+    setProblem('');
+    try { await openCloudflare(popup, new URL(href), view?.tunnel.authDomain); }
+    catch (e) { popup.close(); setProblem(errorMessage(e)); }
+  }
   const [manualConfirm, setManualConfirm] = useState(false);
   async function run(job: Job) {
     const request = job.tunnel ?? { op: 'status' };
@@ -82,6 +91,8 @@ export function NodeTunnel({ web, copy }: { web: boolean; copy: Panel['copy'] })
   if (!view || !t) return <Card title="Cloudflare Tunnel">{error || '正在读取隧道设置…'}{authDialog}</Card>;
   const selected = t.zones?.find(z => z.id === zone) ?? t.zones?.find(z => t.pending?.endsWith('.' + z.name)) ?? t.zones?.[0];
   const client = (clientId ?? t.clientId ?? '').trim();
+  const dirty = (clientId !== undefined && client !== (t.clientId ?? '')) ||
+    (authDomain !== undefined && authDomain.trim() !== (t.authDomain ?? ''));
   const waiting = t.phase === 'checking' || t.phase === 'authorizing' || t.phase === 'exchanging' || t.phase === 'creating';
 
   async function apply(request: NonNullable<Job['tunnel']>) {
@@ -90,16 +101,14 @@ export function NodeTunnel({ web, copy }: { web: boolean; copy: Panel['copy'] })
     // the server. The actual provider URL is checked before navigation.
     const popup = web && request.op === 'authorize' ? window.open('about:blank', '_blank') : null;
     try {
-      if (popup) popup.opener = null;
+      if (request.op === 'authorize') setLoginLink('');
       const result = await run({ op: 'tunnel', tunnel: request });
       if (web && request.op === 'authorize') {
-        const url = new URL(result.tunnel.url || '');
-        if (url.origin !== 'https://dash.cloudflare.com' || url.pathname !== '/oauth2/auth' || url.username || url.password) {
-          throw new Error('官方授权地址无效，请重新发起。');
-        }
-        setLoginLink(url.href);
-        if (popup) popup.location.replace(url.href);
+        const href = result.tunnel.url || '';
+        setLoginLink(href);
+        await launch(popup, href);
       }
+      if (request.op === 'save-oauth') { setAuthDomain(undefined); setClientId(undefined); setSaved(true); }
       if (request.op === 'manual-node') { setToken(''); setManualConfirm(false); }
       if (request.op === 'cancel') setLoginLink('');
     } catch (reason) { popup?.close(); setProblem(errorMessage(reason)); }
@@ -139,24 +148,34 @@ export function NodeTunnel({ web, copy }: { web: boolean; copy: Panel['copy'] })
             }><span>{index + 1}</span>{text}</li>)}
           </ol>
           {!t.phase || t.phase === 'failed' ? <>
-            {!t.clientId && <p className="muted">本机未预设 OAuth 应用，请在高级设置中填写客户端 ID 或手动接入。</p>}
+            {saved && <p role="status">授权设置已保存到本机。</p>}
             <div className="access-actions">
               {t.phase === 'failed' && <button className="btn" disabled={disabled} onClick={() => void apply({ op: 'cancel' })}>取消</button>}
-              <button className="btn primary" disabled={disabled || !client || !t.redirect}
+              <button className="btn primary" disabled={disabled || dirty || !client || !t.redirect}
                 onClick={() => void apply({ op: 'authorize', clientId: clientId?.trim() || undefined })}>登录 Cloudflare</button>
             </div>
-            <details className="access-help"><summary>高级设置</summary>
+            <details className="access-help" key={t.clientId || 'empty'} open={!t.clientId}>
+              <summary>{t.clientId ? '授权设置' : '首次配置 Cloudflare'}</summary>
               <label className="app-modal-field">OAuth 客户端 ID
-                <input value={clientId ?? t.clientId ?? ''} autoComplete="off" placeholder="Cloudflare Client ID" onChange={e => setClientId(e.target.value)} />
+                <input value={clientId ?? t.clientId ?? ''} autoComplete="off" placeholder="Cloudflare Client ID" onChange={e => { setClientId(e.target.value); setSaved(false); }} />
               </label>
-              {t.redirect && <CopyLine label="应用回调地址" value={t.redirect} copy={copy} />}
-              <p>自建应用请使用授权码和 PKCE，登记上方回调地址，仅授予区域读取、DNS 和 Tunnel 读写权限。</p>
+              {web && <>
+                <label className="app-modal-field">授权域名（可选）
+                  <input autoComplete="off" spellCheck={false} placeholder="auth.example.org" value={authDomain ?? t.authDomain ?? ''}
+                    onChange={e => { setAuthDomain(e.target.value); setSaved(false); }} />
+                </label>
+                <p>只填写你控制的授权站域名。远程 HTTPS 管理页会通过该站传递授权码。留空使用当前管理地址，本机 HTTP 登录始终直连。</p>
+              </>}
+              <button className="btn" disabled={disabled || !dirty} onClick={() => void apply({ op: 'save-oauth',
+                clientId: client, authDomain: authDomain ?? t.authDomain ?? '' })}>保存授权设置</button>
+              {t.redirect && <CopyLine label={dirty ? "当前已生效的回调地址" : "应用回调地址"} value={t.redirect} copy={copy} />}
+              <p>使用授权码和 PKCE，保存后在 Cloudflare 登记回调地址。仅填写 Client ID，请勿粘贴密钥或令牌。</p>
               <button className="btn" disabled={disabled || !!t.phase} onClick={() => setMode('manual')}>手动接入</button>
             </details>
           </> : waiting ? <>
             <div className="access-row"><strong className="access-grow" role="status">{t.phase === 'creating' ? '正在配置隧道…' :
               t.phase === 'checking' ? '正在检查 DNS 记录…' : t.phase === 'exchanging' ? '正在读取可用域名…' : '请在系统浏览器完成授权'}</strong>
-              {t.phase === 'authorizing' && web && loginLink && <a href={loginLink} target="_blank" rel="noreferrer" className="text-btn">重新打开</a>}
+              {t.phase === 'authorizing' && web && loginLink && <button className="text-btn" onClick={() => void launch(window.open('about:blank', '_blank'), loginLink)}>重新打开</button>}
               <button className="btn" disabled={disabled} onClick={() => void apply({ op: 'cancel' })}>取消配置</button>
             </div>
           </> : <>

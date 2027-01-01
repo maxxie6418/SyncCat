@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
+import { finishCloudflare, returningFromCloudflare } from './cloudflare';
 import logo from '../assets/synccat-logo.svg';
 import { App as Console } from '../App';
 import { confirmLeavingSession } from '../FileDrafts';
@@ -299,4 +300,9 @@ function App() {
   );
 }
 
-createRoot(document.getElementById('root')!).render(<App />);
+const root = createRoot(document.getElementById('root')!);
+if (returningFromCloudflare()) {
+  void finishCloudflare().then(message => root.render(<main className="web-gate"><h2>SyncCat</h2><p role="status">{message}</p></main>));
+} else {
+  root.render(<App />);
+}

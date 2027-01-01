@@ -70,6 +70,12 @@ SyncCat 支持 TCP 和 QUIC 直连，也可通过内嵌的 Tailscale 接入虚�
 
 <a id="让-ai-部署或更新服务节点"></a>
 
+### Cloudflare Tunnel 授权
+
+在「系统设置」切换为服务节点，再到「设备管理 → 本机 → Cloudflare Tunnel」。验证管理员后，首次填写自己的 OAuth 客户端 ID 并保存。Windows 和本机 Docker 直接回调，远程 Docker 可另填已部署的授权站域名。保存后点击「登录 Cloudflare」，在节点上连接隧道，再在各同步空间分配域名。
+
+授权设置保存在当前节点，源码和发行包不预置个人应用标识或域名。不要把密码、令牌、私钥、部署环境文件或真实可信来源提交到仓库。参见 [Docker 配置](src/deploy/docker/README.md) 和 [统一回调站配置](src/deploy/oauth/README.md)。
+
 ## AI 辅助部署与更新
 
 以下指令适用于已获得仓库读取权限和目标服务器操作权限的 AI 助手。激活码仅保存在部署端私有配置中，管理员账号和密码由用户在 Web 管理端设置。

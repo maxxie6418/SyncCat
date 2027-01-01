@@ -158,8 +158,94 @@ func call(t *testing.T, m *Manager, q Request) Status {
 	}
 	return s
 }
+func TestNodeTunnelManualOAuthClient(t *testing.T) {
+	for _, redirect := range []string{DesktopCallback, WebCallback("http://127.0.0.1:17680"), WebCallback("https://nas.example.org")} {
+		m, _ := setupManager(t)
+		m.cfg.ClientID = "  "
+		if _, err := m.Command("owner", redirect, Request{Op: "authorize"}); err == nil {
+			t.Fatal("unexpected built-in client")
+		}
+		view, err := m.Command("owner", redirect, Request{Op: "save-oauth", ClientID: "manual-client"})
+		if err != nil || view.ClientID != "manual-client" || !clientRE.MatchString(view.ClientID) || view.Redirect != redirect {
+			t.Fatal("missing saved OAuth app or callback")
+		}
+		if m.PublicStatus().ClientID != "" {
+			t.Fatal("unexpected public client ID")
+		}
+		result, err := m.Command("owner", redirect, Request{Op: "authorize"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		u, err := url.Parse(result.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		q := u.Query()
+		if q.Get("client_id") != "manual-client" || q.Get("redirect_uri") != view.Redirect || q.Get("code_challenge_method") != "S256" || q.Get("code_challenge") == "" || q.Get("state") == "" || q.Has("client_secret") {
+			t.Fatal("incorrect saved OAuth parameters")
+		}
+	}
+}
+
+func TestNodeTunnelBridgeBinding(t *testing.T) {
+	m, provider := setupManager(t)
+	direct := WebCallback("https://nas.example.org")
+	const bridgeCallback = "https://auth.example.org/cloudflare/callback"
+	for _, domain := range []string{"http://evil.example.org", "evil.example.org/path", "127.0.0.1", "admin.example.org", "auth.example.org:123", "user@auth.example.org", "*.example.org"} {
+		if _, err := m.Command("owner", direct, Request{Op: "save-oauth", AuthDomain: domain}); err == nil {
+			t.Fatal("accepted invalid domain", domain)
+		}
+	}
+	saved, err := m.Command("owner", direct, Request{Op: "save-oauth", AuthDomain: "https://Auth.example.org/", ClientID: "fixture-app"})
+	if err != nil || saved.AuthDomain != "auth.example.org" || saved.Redirect != bridgeCallback || m.PublicStatus().AuthDomain != "" {
+		t.Fatal("domain not saved or unexpectedly exposed")
+	}
+	if oauthRedirect(saved.AuthDomain, DesktopCallback) != DesktopCallback {
+		t.Fatal("desktop must stay local")
+	}
+	reopened, err := Open(t.Context(), m.cfg)
+	if err != nil || reopened.settings.AuthDomain != saved.AuthDomain {
+		t.Fatal("domain not persisted")
+	}
+	reset, err := reopened.Command("owner", direct, Request{Op: "save-oauth"})
+	if err != nil || reset.Redirect != direct || reset.AuthDomain != "" {
+		t.Fatal("reset failed")
+	}
+	result, err := m.Command("owner", direct, Request{Op: "authorize"})
+	if err != nil || result.Redirect != bridgeCallback {
+		t.Fatal("missing fixed redirect")
+	}
+	u, err := url.Parse(result.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider.challenge = u.Query().Get("code_challenge")
+	provider.redirect = bridgeCallback
+	q := Request{Op: "bridge-callback", Code: "one-use", State: u.Query().Get("state")}
+	w := httptest.NewRecorder()
+	m.Callback(w, httptest.NewRequest("GET", direct+"?state="+q.State+"&code=one-use", nil))
+	if w.Code != 400 {
+		t.Fatal("direct callback accepted bridge state")
+	}
+	for _, test := range []struct{ owner, redirect string }{{"other", direct}, {"owner", DesktopCallback}, {"owner", WebCallback("https://other.example.org")}} {
+		if _, err = m.Command(test.owner, test.redirect, q); err == nil {
+			t.Fatal("wrong session or origin accepted")
+		}
+	}
+	if _, err = m.Command("owner", direct, q); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = m.Command("owner", direct, q); err == nil {
+		t.Fatal("replay accepted")
+	}
+	m.jobs.Wait()
+	if provider.exchanges != 1 || m.oauth.phase != "choose" {
+		t.Fatal("exchange failed")
+	}
+}
+
 func TestNodeTunnelDefaultOAuthClient(t *testing.T) {
-	for _, redirect := range []string{DesktopCallback, "http://127.0.0.1:17680" + CallbackPath} {
+	for _, redirect := range []string{DesktopCallback, "http://127.0.0.1:17680" + CallbackPath, WebCallback("https://admin.example.org")} {
 		for _, override := range []string{"", "custom-client"} {
 			m, _ := setupManager(t)
 			m.cfg.ClientID = "node-client"

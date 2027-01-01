@@ -50,10 +50,6 @@ foreach ($name in 'LICENSE.txt','AUTHORS.txt','README.txt') {
 $agentBinary = Join-Path $binaries "synccat-agent-$target$extension"
 $updaterBinary = Join-Path $binaries "synccat-updater-$target$extension"
 $agentFlags = "-s -w -X main.appVersion=$version -X main.engineVersion=$($lock.version)"
-if ($env:SYNCCAT_CLOUDFLARE_CLIENT_ID) {
-    if ($env:SYNCCAT_CLOUDFLARE_CLIENT_ID -cnotmatch '\A[a-zA-Z0-9_.-]{5,160}\z') { throw "Invalid Cloudflare OAuth client ID" }
-    $agentFlags += " -X synccat/agent/internal/tunnel.DefaultClientID=$env:SYNCCAT_CLOUDFLARE_CLIENT_ID"
-}
 $cloudFiles = @()
 if ($target -eq 'x86_64-pc-windows-msvc') {
     $digest = & (Join-Path $PSScriptRoot 'get-rclone.ps1') -Target $target -Destination $binaries
