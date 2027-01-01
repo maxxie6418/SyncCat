@@ -124,4 +124,3 @@ export function publicURL(view: View, path: string) {
   if (path !== '/mcp' && path !== '/bind' && !/^\/s\/[A-Za-z0-9_-]{43}$/.test(path)) return '';
   return 'https://' + host + path;
 }
-

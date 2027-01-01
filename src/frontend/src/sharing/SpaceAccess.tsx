@@ -244,4 +244,3 @@ function History({ view, verify }: Panel) {
       </ul>}
   </Card>;
 }
-

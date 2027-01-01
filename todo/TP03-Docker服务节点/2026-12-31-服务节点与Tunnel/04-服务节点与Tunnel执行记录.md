@@ -87,23 +87,27 @@
 - 普通区动态只读授权、AI 区读写与 AI 外部访问分开控制。客户端可以分别撤销，多个客户端使用相同空间权限。默认每空间 100 MB，超额禁写，回收站保留 30 天且不计额度。
 - 已完成源码审阅和格式整理。本轮调整了既有回归步骤以包含新增用例，未触发远端流水线。没有推送、合并、改版本、发版或部署。近期不做 SyncCat 移动端和原目录按需下载。
 
+### GitHub 交接前复核
+
+- 共享监听协程退出时立即取消对应上下文。Go 1.27.4 的 `go vet ./...` 已通过 macOS arm64、Windows amd64、Linux amd64 静态检查。后两项在 Mac 上指定目标平台执行。
+- 前端 `tsc --noEmit`、新增两个共享用例脚本的语法检查和 `git diff --check` 通过。缓存的 cloudflared Linux amd64 文件与仓库许可证的 SHA-256 均匹配锁定清单。
+- 本轮未运行自动化测试、构建或打包。V1–V20 仍待验。功能分支推送不触发仅面向 dev 和 main 的双端工作流。
+
 ### Windows 接手
 
-#### 1. 取回本地开发分支
+#### 1. 从 GitHub 取回开发分支
 
-采用 Mac 仓库内忽略目录 `.cache/tp03/SyncCat-tp03.bundle` 交接，保存本分支相对 `dev` 基线 `88482cd` 的 Git 提交。只需转移这个文件。它不包含 Mac 工具缓存、部署私有配置、产品安装包或未跟踪的总稿。若已在包含最新分支提交的同一工作区，跳过导入。
-
-在 Windows 上使用已有该基线的仓库，先检查工作区。若缺少基线，先从原仓库获取 `dev`。以下示例使用新的独立工作树，便于隔离版本相同的本地构建产物。用实际的交接文件路径替换示例。
+在 Windows 已有的 SyncCat 仓库根目录执行。用独立工作树隔离同版本构建产物，保留原工作区。旧的 Mac 交接包缺少最后一轮修订，以远端分支为准。
 
 ```powershell
 git status --short --branch
-git fetch C:\Transfer\SyncCat-tp03.bundle refs/heads/codex/service-node-tunnel:refs/heads/codex/service-node-tunnel
-git worktree add ..\SyncCat-TP03 codex/service-node-tunnel
+git fetch origin codex/service-node-tunnel
+git worktree add --detach ..\SyncCat-TP03 FETCH_HEAD
 Set-Location ..\SyncCat-TP03
-git log -5 --oneline
+git log -1 --oneline
 ```
 
-若使用单独的干净克隆，也可以在导入后用 `git switch codex/service-node-tunnel` 直接切换。已有同名分支并出现分叉时，先检查 Windows 本地提交，保留工作现场，不强制覆盖。先读[任务包入口](../README.md)、定稿、规划和本记录。
+如果目标目录已存在，请改用新的空目录。该工作树适合部署测试，若要继续开发，先从当前提交创建工作分支。先读[任务包入口](../README.md)、定稿、规划和本记录。
 
 #### 2. 下一轮执行回归与打包
 

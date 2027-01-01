@@ -250,12 +250,16 @@ func (h *SharingHost) servePeers(ctx context.Context) {
 		}
 		if view != nil && active == nil {
 			if l, e := view.ListenSharing(); e == nil {
-				var running context.Context
-				running, cancel = context.WithCancel(ctx)
+				running, stop := context.WithCancel(ctx)
+				cancel = stop
 				active = view
 				done := make(chan struct{})
 				stopped = done
-				group.Go(func() { defer close(done); h.servePrivate(running, l, view) })
+				group.Go(func() {
+					defer close(done)
+					defer stop()
+					h.servePrivate(running, l, view)
+				})
 			}
 		}
 		select {
