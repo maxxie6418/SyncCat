@@ -1,6 +1,12 @@
-# SyncCat Docker 服务节点
+# SyncCat Docker 节点
 
 SyncCat Docker 版可作为常驻服务节点部署到 Linux x86_64 服务器、HomeLab 或支持 Docker 的 NAS。每个节点可独立与桌面端或其他 Docker 节点配对，保存共享空间的完整文件。使用 Docker Engine 与 Compose v2，通过宿主机 SSH 管理。
+
+## 节点身份
+
+本分支首次启动默认为普通节点。激活和登录 Web 管理端不会改变身份。进入「系统设置 → 通用 → 节点身份」，阅读注意事项、勾选确认并等待 3 秒，点击目标按钮。重新启动沿用最后一次成功选择。
+
+服务节点无需先建空间，即可在「设备管理 → 本机 → Cloudflare Tunnel」验证管理员并登录配置。随后到「同步空间 → 空间详情 → 共享设置 → 域名」为相应空间分配域名。切换本身不会开放公网。切回普通会停止本机托管并作废旧链接及 AI 授权，保留同步、文件、备份和管理员账号。节点身份由私有状态卷保存，重建容器请沿用原项目和数据卷。
 
 ## 从 GitHub 仓库部署
 
@@ -170,16 +176,16 @@ Docker 可用[三种邀请方式](../../desktop/README.md#邀请链接)，也保
 ### 自动配置 Cloudflare Tunnel
 
 1. 准备 Cloudflare 已托管的有效域名和一个空闲子域。使用专用的共享域名，与 `SYNCCAT_WEB_ORIGIN` 分开。节点需可出站访问 Cloudflare API 和隧道网络。
-2. 打开「共享设置 → Tunnel → 自动配置」。首次需要可用的 Cloudflare OAuth 客户端 ID。可以由部署方通过 `SYNCCAT_CLOUDFLARE_CLIENT_ID` 预填，也可以在页面填写。应用登记采用授权码和 PKCE，按页面复制回调地址，使用 `zone.read`、`dns.read`、`dns.write`、`argotunnel.read`、`argotunnel.write`。不要把私有密钥或账户 API Token 填进 Client ID。[登记应用](https://developers.cloudflare.com/fundamentals/oauth/create-an-oauth-client/) · [授权流程](https://developers.cloudflare.com/fundamentals/oauth/integrate-with-cloudflare/)
+2. 打开「设备管理 → 本机 → Cloudflare Tunnel」，点击「验证管理员并配置」，点击「登录 Cloudflare」并在浏览器中授权。部署方可在 Compose 私有环境文件或 Windows 构建环境中设置 `SYNCCAT_CLOUDFLARE_CLIENT_ID`。未预设时可展开「高级设置」填写自建应用 ID 或选择手动接入。私有应用仅供所属账户成员授权。应用登记采用授权码和 PKCE，按页面复制回调地址，使用 `zone.read`、`dns.read`、`dns.write`、`argotunnel.read`、`argotunnel.write`。不要把私有密钥或账户 API Token 填进 Client ID。[登记应用](https://developers.cloudflare.com/fundamentals/oauth/create-an-oauth-client/) · [授权流程](https://developers.cloudflare.com/fundamentals/oauth/integrate-with-cloudflare/)
 3. Windows 端的回调为 `http://127.0.0.1:53684/api/sharing/cloudflare/callback`。Web 使用实际受信的管理源加 `/api/sharing/cloudflare/callback`。本地 SSH 转发时可使用 `http://127.0.0.1:17680/api/sharing/cloudflare/callback`。回调必须和登记值一致。通过反向代理使用 Web 时，请排除回调查询串、Cookie 和 Authorization 请求头的访问日志。
-4. 在官方页面授权，回到发起配置的会话，选择域名，填写一个子域名并点「检查域名」。检查阶段只读。确认预览的专用隧道名称、固定域名和指向 `http://127.0.0.1:17681` 的路由后，再点「创建并连接」。此时才创建受管隧道、限定主机的路由、兜底 404 和代理 CNAME。已有的其他 DNS 记录会阻止创建。
-5. 配置中断后按页面列出的进度继续原域名。清除进度只移除本机记录，Cloudflare 上已创建的资源需要管理员自行核对。短时管理授权只留在内存，最长 10 分钟。正常运行只需要该隧道的运行令牌。
+4. 登录 Cloudflare，通过已授权区域选择账户，确认「创建并连接」。此时只创建专用隧道。已有空间或新建空间均可随后在「共享设置 → 域名」选择本机托管、验证管理员并分配子域名。确认分配时检查 DNS，补充专用路由、404 兜底及代理 CNAME。每个空间一个主机名，同一节点不允许重复分配。解除分配立即关闭对应入口，云端路由和 DNS 由管理员自行清理。
+5. 配置中断后按页面列出的进度继续原账户的隧道配置。清除进度只移除本机记录，Cloudflare 上已创建的资源需要管理员自行核对。短时管理授权只留在内存，最长 10 分钟。正常运行只需要该隧道的运行令牌。
 
 ### 手动接入与检查
 
-已有专用受管隧道时选「手动接入」。先在 Cloudflare 核对该隧道只有固定域名指向 `http://127.0.0.1:17681` 及未匹配请求返回 404 的规则，DNS 已指向该隧道。保留原始 Host，客户端通过 HTTPS 访问。输入不带协议或路径的域名及对应的 Tunnel token。手动模式不会写 Cloudflare 配置。运行令牌不能枚举账户中的其他路由，请勿复用承载 NAS、管理后台或其他服务的隧道。[运行令牌](https://developers.cloudflare.com/tunnel/reference/tunnel-tokens/) · [连接程序选项](https://developers.cloudflare.com/tunnel/reference/run-parameters/)
+已有专用受管隧道时，在「设备管理 → 本机」的 Cloudflare 接入卡片中选择「手动接入」，填写 Tunnel 运行令牌并确认。无需指定固定域名。随后在 Cloudflare 为各空间配置独立主机名，指向 http://127.0.0.1:17681 并保留兜底 404。再在各空间的「共享设置 → 域名」填写对应主机名。手动分配不修改云端资源。
 
-- 「隧道连接」查看连接程序的就绪状态。「HTTPS 可达」用本次运行的随机标识核对域名是否到达这台飞牛。「入口隔离」检查未认证 `/mcp` 返回 401，管理探测路径返回 404。检查失败时分别核对运行令牌、DNS、路由和代理头。该检查只覆盖所选域名的探测路径，其他域名及 Cloudflare 侧配置仍需在控制台核对。
+- 「隧道连接」查看连接程序的就绪状态。空间公网入口检查用本次运行的随机标识核对域名是否到达这台飞牛。隔离探测检查未认证 `/mcp` 返回 401，管理探测路径返回 404。检查失败时分别核对运行令牌、DNS、路由和代理头。该检查只覆盖所选域名的探测路径，其他域名及 Cloudflare 侧配置仍需在控制台核对。
 - 「停用隧道」影响此节点的全部外链和 AI 接口。只想撤销一个目录或应用时，请在对应空间操作。重新启用隧道后，仍在有效期内且未撤销的授权可继续使用。
 - 镜像按 `src/scripts/cloudflared.lock.json` 获取官方 Linux amd64 连接程序并核对 SHA-256。许可证在镜像内 `/usr/share/licenses/cloudflared/LICENSE`。运行凭据以私有文件传入，避免出现在命令行和诊断输出。
 

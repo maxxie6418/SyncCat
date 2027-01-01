@@ -30,6 +30,7 @@ type SharingHost struct {
 }
 type SharingRequest struct {
 	sharing.Command
+	Role          *RoleRequest    `json:"role,omitempty"`
 	Device        string          `json:"device,omitempty"`
 	Username      string          `json:"username,omitempty"`
 	AdminPassword string          `json:"adminPassword,omitempty"`
@@ -63,12 +64,23 @@ func (c *Console) sharingGate(ctx context.Context, fn func(context.Context) erro
 }
 
 func (c *Console) OpenSharing(ctx context.Context, origin string) error {
+	return c.openHost(ctx, origin, &c.Sharing)
+}
+func (c *Console) openHost(ctx context.Context, origin string, dst **SharingHost) error {
 	dir := filepath.Join(c.State, "sharing")
 	src := sharing.Source{
 		Root: func(ctx context.Context, id string) (root *os.Root, err error) {
 			err = c.sharingGate(ctx, func(check context.Context) error {
 				var e error
-				root, e = c.spaceRoot(check, id)
+				if c.Roles != nil && c.Roles.desktop {
+					name, err := c.localSpacePath(check, id)
+					if err != nil {
+						return sharing.ErrPath
+					}
+					root, e = os.OpenRoot(name)
+				} else {
+					root, e = c.spaceRoot(check, id)
+				}
 				return e
 			})
 			return
@@ -85,23 +97,22 @@ func (c *Console) OpenSharing(ctx context.Context, origin string) error {
 	if e != nil {
 		return e
 	}
-	connector, e := tunnel.Open(ctx, tunnel.Config{Dir: filepath.Join(dir, "tunnel"), ClientID: os.Getenv("SYNCCAT_CLOUDFLARE_CLIENT_ID"), AdminOrigin: origin, Public: vault.Public()})
+	connector, e := tunnel.Open(ctx, tunnel.Config{Dir: filepath.Join(dir, "tunnel"), ClientID: os.Getenv("SYNCCAT_CLOUDFLARE_CLIENT_ID"), AdminOrigin: origin, Public: vault.Public(), Scope: sharing.Scope})
 	if e != nil {
 		vault.Close()
 		return e
 	}
-	c.Sharing = &SharingHost{console: c, store: vault, tunnel: connector, origin: origin, remote: make(map[string]string)}
+	*dst = &SharingHost{console: c, store: vault, tunnel: connector, origin: origin, remote: make(map[string]string)}
 	return nil
 }
 func (h *SharingHost) Close() { _ = h.store.Close() }
 func (h *SharingHost) Run(ctx context.Context) {
-	if h.credentials == nil {
-		return
-	}
 	var tasks sync.WaitGroup
 	tasks.Go(func() { h.store.Run(ctx) })
 	tasks.Go(func() { h.tunnel.Run(ctx) })
-	tasks.Go(func() { h.servePeers(ctx) })
+	if h.credentials != nil {
+		tasks.Go(func() { h.servePeers(ctx) })
+	}
 	tasks.Wait()
 }
 func ownerKey(value string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(value))) }
@@ -130,6 +141,12 @@ func (h *SharingHost) handle(ctx context.Context, q SharingRequest, owner, redir
 		if _, e := h.store.Do(ctx, sharing.Command{Space: q.Space, Op: "status"}, true); e != nil {
 			return out, e
 		}
+		switch q.Tunnel.Op {
+		case "assign", "unassign", "publish", "status":
+		default:
+			return out, sharing.ErrDenied
+		}
+		q.Tunnel.Space = q.Space
 		t, e := h.tunnel.Command(owner, redirect, *q.Tunnel)
 		if q.Tunnel.Op != "status" {
 			h.store.AuditControl(q.Space, q.Tunnel.Op, e == nil)
@@ -151,6 +168,7 @@ func (h *SharingHost) handle(ctx context.Context, q SharingRequest, owner, redir
 		}
 		return SharingResult{}, e
 	}
+	out.Tunnel = out.Tunnel.ForSpace(q.Space)
 	out.View = view
 	return out, nil
 }
@@ -173,17 +191,48 @@ func sharingResponse(w http.ResponseWriter, result SharingResult, e error) {
 	consoleError(w, code, e)
 }
 func (a *webAdmin) registerSharing(mux *http.ServeMux, c *Console) {
-	mux.HandleFunc("POST /api/console/sharing", func(w http.ResponseWriter, r *http.Request) {
-		h := c.Sharing
-		if h == nil {
-			consoleError(w, 503, errors.New("服务节点的共享功能暂不可用，请检查私有存储。"))
+	mux.HandleFunc("POST /api/console/node-tunnel", func(w http.ResponseWriter, r *http.Request) {
+		var q tunnel.Request
+		if !readTunnel(w, r, &q) {
 			return
 		}
+		h, done := c.host()
+		defer done()
+		if h == nil {
+			consoleError(w, 403, sharing.ErrDenied)
+			return
+		}
+		owner := ""
+		if a.auth.verified(cookie(r)) {
+			owner = "web:" + ownerKey(cookie(r))
+		}
+		origin := h.origin
+		if isLocalHost(r) {
+			scheme := "http"
+			if secureRequest(r) {
+				scheme = "https"
+			}
+			origin = scheme + "://" + r.Host
+		}
+		v, e := h.nodeTunnel(q, owner, tunnel.WebCallback(origin))
+		sharingResponse(w, v, e)
+	})
+	mux.HandleFunc("POST /api/console/sharing", func(w http.ResponseWriter, r *http.Request) {
 		q, ok := readSharing(w, r)
 		if !ok {
 			return
 		}
 		session := cookie(r)
+		if q.Device != "" && c.Roles != nil {
+			c.Roles.remote(w, r, q, session, a.auth.verified(session))
+			return
+		}
+		h, release := c.host()
+		defer release()
+		if h == nil {
+			consoleError(w, 403, errors.New("请先在设置中切换为服务节点。"))
+			return
+		}
 		owner := ""
 		if a.auth.verified(session) {
 			owner = "web:" + ownerKey(session)
@@ -222,7 +271,8 @@ func (a *webAdmin) registerSharing(mux *http.ServeMux, c *Console) {
 		sharingResponse(w, result, e)
 	})
 	mux.HandleFunc("GET /api/console/sharing/file", func(w http.ResponseWriter, r *http.Request) {
-		h := c.Sharing
+		h, release := c.host()
+		defer release()
 		if h == nil {
 			consoleError(w, 503, sharing.ErrStore)
 			return
@@ -246,4 +296,34 @@ func (a *webAdmin) registerSharing(mux *http.ServeMux, c *Console) {
 		w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": filepath.Base(entry.Path)}))
 		http.ServeContent(w, r, filepath.Base(entry.Path), time.UnixMilli(entry.Modified), file)
 	})
+}
+
+func readTunnel(w http.ResponseWriter, r *http.Request, q *tunnel.Request) bool {
+	kind, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10))
+	d.DisallowUnknownFields()
+	if kind != "application/json" || d.Decode(q) != nil || d.Decode(new(any)) != io.EOF {
+		consoleError(w, 400, sharing.ErrInput)
+		return false
+	}
+	return true
+}
+func (h *SharingHost) nodeTunnel(q tunnel.Request, owner, redirect string) (SharingResult, error) {
+	var v SharingResult
+	if owner == "" {
+		if q.Op != "status" {
+			return v, sharing.ErrVerify
+		}
+		v.Tunnel = h.tunnel.PublicStatus()
+		return v, nil
+	}
+	switch q.Op {
+	case "status", "authorize", "create-node", "manual-node", "cancel", "start", "stop", "discard", "check":
+	default:
+		return v, sharing.ErrDenied
+	}
+	var e error
+	v.Admin = true
+	v.Tunnel, e = h.tunnel.Command(owner, redirect, q)
+	return v, e
 }

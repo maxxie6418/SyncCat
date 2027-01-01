@@ -78,7 +78,18 @@ func New(stateFile, assets, origin, activationCode string, status func(context.C
 	mux.HandleFunc("GET /api/status", admin.getStatus)
 	if console != nil {
 		admin.activity = console.Activity
-		if h := console.Sharing; h != nil {
+		if console.Roles != nil {
+			console.Roles.credentials = credentials
+			mux.HandleFunc("GET "+tunnel.CallbackPath, func(w http.ResponseWriter, r *http.Request) {
+				h, done := console.host()
+				defer done()
+				if h == nil {
+					http.NotFound(w, r)
+					return
+				}
+				h.tunnel.Callback(w, r)
+			})
+		} else if h := console.Sharing; h != nil {
 			h.credentials = credentials
 			mux.HandleFunc("GET "+tunnel.CallbackPath, h.tunnel.Callback)
 		}

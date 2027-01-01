@@ -95,7 +95,7 @@ function Authenticate({ activation, onSession, initialLock }: {
             <input id="confirm-password" name="confirm" type="password" minLength={8} required autoComplete="new-password" />
           </>
         ) : null}
-        <p className="feedback" role="alert">{feedback}</p>
+        {feedback && <p className="feedback" role="alert">{feedback}</p>}
         <button className="primary" type="submit" disabled={pending || !!lockedUntil}>
           {activation ? (pending ? '正在保存…' : '保存并进入') : (pending ? '正在登录…' : '登录')}
         </button>

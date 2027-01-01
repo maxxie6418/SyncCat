@@ -12,6 +12,16 @@ import (
 	"time"
 )
 
+type domainScope struct{}
+
+func Scope(ctx context.Context, space string) context.Context {
+	return context.WithValue(ctx, domainScope{}, space)
+}
+func inScope(ctx context.Context, space string) bool {
+	bound, exists := ctx.Value(domainScope{}).(string)
+	return !exists || bound != "" && bound == space
+}
+
 // Public returns the entire external surface. In particular this mux has no
 // fallback to the console, the device transport or a directory file server.
 func (s *Service) Public() http.Handler {

@@ -101,8 +101,10 @@ func (m *Manager) ingress(gen uint64, host, proof string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		m.mu.Lock()
 		current := m.generation == gen && m.settings.Enabled
+		space := m.settings.Domains[strings.ToLower(r.Host)]
+		bound := space != "" || host != "" && strings.EqualFold(r.Host, host) && m.cfg.Scope == nil
 		m.mu.Unlock()
-		if !current || !strings.EqualFold(r.Host, host) || r.Header.Get("X-Forwarded-Proto") != "https" {
+		if !current || !bound || r.Header.Get("X-Forwarded-Proto") != "https" {
 			http.NotFound(w, r)
 			return
 		}
@@ -111,6 +113,9 @@ func (m *Manager) ingress(gen uint64, host, proof string) http.Handler {
 			w.Header().Set("X-SyncCat-Instance", proof)
 			w.WriteHeader(http.StatusNoContent)
 			return
+		}
+		if m.cfg.Scope != nil {
+			r = r.WithContext(m.cfg.Scope(r.Context(), space))
 		}
 		m.cfg.Public.ServeHTTP(w, r)
 	})
@@ -142,6 +147,7 @@ func (m *Manager) once(ctx context.Context, gen uint64, cfg settings) string {
 		return "无法准备隧道运行凭据。"
 	}
 	cmd := exec.CommandContext(work, m.cfg.Binary, "tunnel", "--no-autoupdate", "--metrics", metricsAddr, "run", "--token-file", f.Name())
+	configureCommand(cmd)
 	cmd.Dir = m.cfg.Dir
 	cmd.Env = []string{"HOME=" + m.cfg.Dir, "PATH=/usr/local/bin:/usr/bin:/bin"}
 	cmd.Stdout, cmd.Stderr = io.Discard, io.Discard
@@ -173,6 +179,28 @@ func (m *Manager) once(ctx context.Context, gen uint64, cfg settings) string {
 		if !hstate.connected {
 			hstate = health{running: true, notice: "隧道未连接，请核对凭据、出站网络和 17683 端口。"}
 		} else if force || !was || time.Since(time.UnixMilli(hstate.checked)) > time.Minute {
+			if cfg.Host == "" {
+				m.mu.Lock()
+				domains := m.settings.Domains
+				m.mu.Unlock()
+				checks := map[string]health{}
+				for domain := range domains {
+					if work.Err() != nil {
+						return ""
+					}
+					reachable, isolated := inspect(work, domain, proof)
+					checks[domain] = health{reachable: reachable, isolated: isolated, checked: time.Now().UnixMilli()}
+				}
+				m.mu.Lock()
+				if m.generation == gen {
+					m.checks = checks
+				}
+				m.mu.Unlock()
+				hstate.checked = time.Now().UnixMilli()
+				hstate.notice = "隧道已连接，可在空间中分配域名。"
+				m.update(gen, hstate)
+				continue
+			}
 			hstate.reachable, hstate.isolated = inspect(work, cfg.Host, proof)
 			hstate.checked = time.Now().UnixMilli()
 			switch {

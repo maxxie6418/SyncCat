@@ -439,3 +439,28 @@ func TestSharingAuditRetentionAndSpaceScope(t *testing.T) {
 		t.Fatal("expired audit records retained")
 	}
 }
+
+func TestSpaceDomainIsolation(t *testing.T) {
+	f := newFixture(t)
+	link := f.do(Command{Op: "share", Path: "public", Password: "secret"})
+	for space, want := range map[string]int{"A": 200, "B": 404} {
+		r := httptest.NewRequest("GET", "https://host.example.org/s/"+link.LinkID, nil)
+		w := httptest.NewRecorder()
+		f.service.Public().ServeHTTP(w, r.WithContext(Scope(r.Context(), space)))
+		if w.Code != want {
+			t.Fatalf("domain %s: %d", space, w.Code)
+		}
+	}
+	f.enable(100)
+	invite := f.do(Command{Op: "invite", Name: "Test"})
+	if _, e := f.service.bind(Scope(t.Context(), "B"), invite.Invitation); e == nil {
+		t.Fatal("cross-space bind")
+	}
+	raw, e := f.service.bind(Scope(t.Context(), "A"), invite.Invitation)
+	must(t, e)
+	a, e := parseCredential(raw)
+	must(t, e)
+	if _, e = f.service.actorPolicy(Scope(t.Context(), "B"), a, false); e == nil {
+		t.Fatal("cross-space token")
+	}
+}

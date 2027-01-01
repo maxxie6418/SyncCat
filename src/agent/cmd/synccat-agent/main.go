@@ -190,6 +190,9 @@ func run(ctx context.Context, manager *syncthing.Manager, network *tailnet.Manag
 	}()
 	defer func() { cancel(); <-identityDone }()
 	content := &webadmin.Console{Manager: manager, Tailnet: network, State: state, Gate: gate}
+	content.InitRoles(ctx, "", true)
+	content.Roles.Restore()
+	defer content.Roles.Close()
 	sharingDesk := content.StartSharingDesk(ctx)
 	defer sharingDesk.Close()
 	if activity, err := webadmin.OpenDesktopActivity(state); err == nil {
@@ -282,7 +285,7 @@ func run(ctx context.Context, manager *syncthing.Manager, network *tailnet.Manag
 				var err error
 				if req.Action == "sharing" {
 					shareCtx, stop := context.WithTimeout(ctx, 24*time.Second)
-					data, err = sharingDesk.Control(shareCtx, req.Sharing)
+					data, err = content.DesktopSharing(shareCtx, sharingDesk, req.Sharing)
 					stop()
 				} else if req.Action == "link_invite" && req.Invite != nil {
 					inviteCtx, stop := context.WithTimeout(ctx, 12*time.Second)

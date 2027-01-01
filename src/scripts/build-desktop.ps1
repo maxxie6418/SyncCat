@@ -50,11 +50,27 @@ foreach ($name in 'LICENSE.txt','AUTHORS.txt','README.txt') {
 $agentBinary = Join-Path $binaries "synccat-agent-$target$extension"
 $updaterBinary = Join-Path $binaries "synccat-updater-$target$extension"
 $agentFlags = "-s -w -X main.appVersion=$version -X main.engineVersion=$($lock.version)"
+if ($env:SYNCCAT_CLOUDFLARE_CLIENT_ID) {
+    if ($env:SYNCCAT_CLOUDFLARE_CLIENT_ID -cnotmatch '\A[a-zA-Z0-9_.-]{5,160}\z') { throw "Invalid Cloudflare OAuth client ID" }
+    $agentFlags += " -X synccat/agent/internal/tunnel.DefaultClientID=$env:SYNCCAT_CLOUDFLARE_CLIENT_ID"
+}
 $cloudFiles = @()
 if ($target -eq 'x86_64-pc-windows-msvc') {
     $digest = & (Join-Path $PSScriptRoot 'get-rclone.ps1') -Target $target -Destination $binaries
     $agentFlags += " -X synccat/agent/internal/cloud.ToolSHA256=$digest"
-    $cloudFiles = @('rclone.exe', 'rclone-LICENSE.txt')
+    $cf = Get-Content -Raw (Join-Path $PSScriptRoot 'cloudflared.lock.json') | ConvertFrom-Json
+    $windows = $cf.'windows-amd64'
+    $program = Join-Path $cache "$($cf.version)-$($windows.file)"
+    if (!(Test-Path $program) -or (Get-FileHash $program).Hash -ne $windows.sha256) {
+        Invoke-WebRequest "https://github.com/cloudflare/cloudflared/releases/download/$($cf.version)/$($windows.file)" -OutFile $program
+    }
+    $license = Join-Path $PSScriptRoot "licenses/cloudflared-$($cf.version).txt"
+    if ((Get-FileHash $program).Hash -ne $windows.sha256 -or (Get-FileHash $license).Hash -ne $cf.licenseSha256) {
+        throw 'Cloudflared checksum mismatch.'
+    }
+    Copy-Item $program (Join-Path $binaries 'cloudflared.exe') -Force
+    Copy-Item $license (Join-Path $binaries 'cloudflared-LICENSE.txt') -Force
+    $cloudFiles = @('rclone.exe', 'rclone-LICENSE.txt','cloudflared.exe','cloudflared-LICENSE.txt')
 }
 $updatePublicKey = (Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'desktop-update-public-key.txt')).Trim()
 if ($updatePublicKey -notmatch '^[A-Za-z0-9+/]{43}=$') { throw 'Invalid desktop update public key.' }

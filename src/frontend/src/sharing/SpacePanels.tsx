@@ -40,7 +40,7 @@ export function Ordinary(panel: Panel) {
         </>}
       </div>
     </Card>
-    <Card title="公网入口" action={<button className="text-btn" onClick={() => tab('tunnel')}>管理 Tunnel</button>}>
+    <Card title="公网入口" action={<button className="text-btn" onClick={() => tab('tunnel')}>管理域名</button>}>
       <div className="access-row">
         <div className="access-grow"><strong>{view.tunnel.host ?? '尚未配置固定域名'}</strong>
           <small>{view.offline ? '等待托管节点确认' : !view.tunnel.configured ? '配置后即可取得完整的对外链接。' :
@@ -220,7 +220,7 @@ export function WorkFiles(panel: Panel) {
     <Card title="AI 区" tip="本空间的设备共享同一个 AI 区，普通区的同步方向不会影响这里。将成果放回普通区需要人工操作。">
       <div className="access-group">
         <Quota view={view} />
-        {!web && <>
+        {!web && device && <>
           <div className="access-row">
             <span className="folder-tag access-ai"><Icon name="aiFolder" /></span>
             <div className="access-grow"><strong>{local ? localState[local.state] ?? '等待确认' : '等待首轮分发'}</strong>
@@ -248,7 +248,7 @@ export function WorkFiles(panel: Panel) {
               {trash ? <>
                 <button className="btn" disabled={busy} onClick={() => confirm('恢复文件', file.path, { op: 'restore', version: file.version })}>恢复</button>
                 <button className="btn danger" disabled={busy} onClick={() => confirm('彻底删除', '永久删除「' + file.path + '」，此操作无法撤销。', { op: 'purge', version: file.version })}>删除</button>
-              </> : web && <a className="btn" download href={consoleURL('sharing/file', { space, path: file.path, version: file.version })}>
+              </> : web && !device && <a className="btn" download href={consoleURL('sharing/file', { space, path: file.path, version: file.version })}>
                 <Icon name="download" />下载</a>}
             </li>)}</ul>}
       </>}

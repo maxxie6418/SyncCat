@@ -158,6 +158,31 @@ func call(t *testing.T, m *Manager, q Request) Status {
 	}
 	return s
 }
+func TestNodeTunnelDefaultOAuthClient(t *testing.T) {
+	for _, redirect := range []string{DesktopCallback, "http://127.0.0.1:17680" + CallbackPath} {
+		for _, override := range []string{"", "custom-client"} {
+			m, _ := setupManager(t)
+			m.cfg.ClientID = "node-client"
+			want := override
+			if want == "" {
+				want = "node-client"
+			}
+			result, err := m.Command("owner", redirect, Request{Op: "authorize", ClientID: override})
+			if err != nil {
+				t.Fatal(err)
+			}
+			u, err := url.Parse(result.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			q := u.Query()
+			if q.Get("client_id") != want || q.Get("redirect_uri") != redirect || q.Get("code_challenge_method") != "S256" || q.Has("client_secret") || q.Get("scope") != "zone.read dns.read dns.write argotunnel.read argotunnel.write" {
+				t.Fatal("incorrect OAuth parameters")
+			}
+		}
+	}
+}
+
 func authorize(t *testing.T, m *Manager, p *provider, redirect string) string {
 	t.Helper()
 	status, e := m.Command("owner", redirect, Request{Op: "authorize", ClientID: "test-app"})
@@ -344,5 +369,44 @@ func TestTunnelManualIsolationAndStop(t *testing.T) {
 	}
 	if s := call(t, m, Request{Op: "start"}); !s.Enabled || s.Reachable || get(exampleHost, "https", "/mcp") != 404 {
 		t.Fatal("old generation reactivated")
+	}
+}
+
+func TestNodeTunnelBeforeSpaces(t *testing.T) {
+	m, p := setupManager(t)
+	choose(t, m, p)
+	st := call(t, m, Request{Op: "create-node", Zone: exampleZone})
+	if !st.Configured || !st.Managed || !st.Enabled || st.Host != "" || p.creates != 1 || p.adds != 0 || p.puts != 0 {
+		t.Fatal("node creation unexpectedly required DNS", st.Problem)
+	}
+	st = call(t, m, Request{Op: "publish", Space: "A", Host: exampleHost, Zone: exampleZone})
+	if st.ForSpace("A").Host != exampleHost || st.ForSpace("B").Host != "" || p.puts != 1 || p.adds != 1 {
+		t.Fatal("domain not scoped", st.Problem)
+	}
+	if _, e := m.Command("owner", DesktopCallback, Request{Op: "assign", Space: "B", Host: exampleHost}); e == nil {
+		t.Fatal("duplicate host")
+	}
+	st = call(t, m, Request{Op: "assign", Space: "B", Host: "other.example.org"})
+	reloaded, e := Open(t.Context(), m.cfg)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if got := call(t, reloaded, Request{Op: "status"}); got.ForSpace("B").Host != "other.example.org" {
+		t.Fatal("binding lost")
+	}
+	handler := m.ingress(m.generation, "", "marker")
+	probe := func(host string) int {
+		r := httptest.NewRequest("GET", "https://"+host+"/mcp", nil)
+		r.Header.Set("X-Forwarded-Proto", "https")
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		return w.Code
+	}
+	if probe(exampleHost) != 401 || probe("unknown.example.org") != 404 {
+		t.Fatal("unexpected route")
+	}
+	st = call(t, m, Request{Op: "unassign", Space: "A", Host: exampleHost})
+	if !st.Enabled || probe(exampleHost) != 404 || probe("other.example.org") != 401 {
+		t.Fatal("unbinding interrupted another space")
 	}
 }

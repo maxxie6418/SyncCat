@@ -35,7 +35,7 @@ function usePageComponents(web: boolean) {
     // retaining the workspace and open drafts even if a file is unavailable.
     const failed = () => ({ default: () => <section className="card" role="alert">
       <h2>无法加载此页面</h2>
-      <p>{web ? '请检查与服务节点的连接。若节点刚更新，请先保存其他页面的草稿，再刷新网页。'
+      <p>{web ? '请检查与节点的连接。若节点刚更新，请先保存其他页面的草稿，再刷新网页。'
         : '请检查本机安装文件是否完整。若仍无法打开，请先保存其他页面的草稿，再重启 SyncCat。'}</p>
       <button type="button" className="btn" onClick={retry}>重试加载</button>
     </section> });
@@ -53,6 +53,19 @@ export function App({ web = false, toolbar, sessionAction, initialInvite }: { we
   const { DevicesView, SpacesView, BrowserView, RecoveryPage, CloudView } = usePageComponents(web);
   const [page, switchPage] = useState<Page>(initialInvite ? 'spaces' : 'overview');
   function setPage(next: Page) { leaveNote(() => switchPage(next)); }
+  useEffect(() => {
+    const settings = () => setPage('settings');
+    const spaces = () => setPage('spaces');
+    const devices = () => showDevices({});
+    window.addEventListener('synccat:node-devices', devices);
+    window.addEventListener('synccat:role-settings', settings);
+    window.addEventListener('synccat:role-spaces', spaces);
+    return () => {
+      window.removeEventListener('synccat:role-settings', settings);
+      window.removeEventListener('synccat:role-spaces', spaces);
+      window.removeEventListener('synccat:node-devices', devices);
+    };
+  });
   const [invite, setInvite] = useState<string | null>(initialInvite ?? null);
   const [inviteRevision, setInviteRevision] = useState(0);
   const [peerView, setPeerView] = useState<PeerView>();

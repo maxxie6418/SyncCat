@@ -1,3 +1,4 @@
+import { useNodeRole } from './NodeRole';
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { RateChart, SpeedReadings, trafficRates } from './EngineActivity';
@@ -127,6 +128,7 @@ export function NetworkView({ ws, samples, openExit, exitRecords, initialTopolog
   ws: Workspace; samples: ReturnType<typeof useTrafficHistory>; openExit: (id: string) => void;
   exitRecords: Record<string, ExitCheck | undefined>; initialTopology?: boolean;
 }) {
+  const { label: roleLabel } = useNodeRole(ws.web, ws.web || ws.desktopConnected);
   const [selected, setSelected] = useState('');
   const graph = useRef<HTMLDivElement>(null);
   const [record, setRecord] = useState('transfers');
@@ -183,7 +185,7 @@ export function NetworkView({ ws, samples, openExit, exitRecords, initialTopolog
     id: local.id,
     cells: [<button className="text-btn" type="button" onClick={() => setSelected(local.id)}>{local.label} · 本机</button>,
       <Badge status={engineStatus(snapshot, ws.readError, ws.connected)} />, '—', '—', '—', '—', '—', '—', '—',
-      ws.web ? 'Docker 服务节点' : '桌面节点', tailnetAddress.value ?? '未知', engineUptime(snapshot)],
+      roleLabel, tailnetAddress.value ?? '未知', engineUptime(snapshot)],
   });
 
   return <div className="network-view">
@@ -202,7 +204,7 @@ export function NetworkView({ ws, samples, openExit, exitRecords, initialTopolog
           expanded={expanded} onToggle={() => setExpanded(!expanded)}>
           {current && <div className="network-node-facts">
             <strong>{peer ? peerName(peer) : local?.label}</strong>
-            <span>{peer ? '对端设备' : ws.web ? 'Docker 服务节点' : '桌面节点'}</span>
+            <span>{peer ? '对端设备' : roleLabel}</span>
             <span>Tailnet IP <b className="mono">{tailnetAddress.value || '未知'}</b></span>
             {peer ? peer.lastConnectedAt && <span>最近连接 {displayTime(peer.lastConnectedAt)}</span>
               : <span>引擎运行时长 {engineUptime(snapshot)}</span>}

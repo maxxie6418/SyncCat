@@ -46,7 +46,7 @@ func (s *Service) bind(ctx context.Context, code string) (key string, err error)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	p, e := s.rule(a.space)
-	if e != nil || !p.AI {
+	if e != nil || !p.AI || !inScope(ctx, a.space) {
 		return "", ErrDenied
 	}
 	defer func() { s.audit(a.space, "bind", err == nil) }()
@@ -79,7 +79,7 @@ func (s *Service) bind(ctx context.Context, code string) (key string, err error)
 
 func (s *Service) actorPolicy(ctx context.Context, a actor, area bool) (policy, error) {
 	p, e := s.rule(a.space)
-	if e != nil || p.Root == "" {
+	if e != nil || p.Root == "" || !inScope(ctx, a.space) {
 		return policy{}, ErrDenied
 	}
 	if a.device != nil {

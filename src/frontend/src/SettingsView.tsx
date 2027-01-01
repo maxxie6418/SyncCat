@@ -1,3 +1,4 @@
+import { NodeRole } from './NodeRole';
 import { desktop as client } from './runtime';
 import { preference, setPreference } from './nativePreferences';
 import { NetworkSummary } from './NativeTools';
@@ -122,14 +123,15 @@ export function SettingsView({ ws, theme, setTheme, openDiagnostics, showGuide, 
     { label: 'Syncthing', value: snapshot?.engineVersion },
     { label: '锁定引擎版本', value: snapshot?.expectedEngineVersion },
     { label: 'Tailscale（tsnet）', value: snapshot?.tailnetVersion },
-    { label: '运行环境', value: ws.web ? 'Docker 服务节点' : desktop ? '桌面客户端' : '网页预览' },
+    { label: '运行环境', value: ws.web ? 'Docker' : desktop ? 'Windows' : '网页预览' },
     ...(desktop ? [{ label: '引擎配置目录', value: snapshot?.configDirectory }, { label: '应用数据目录', value: snapshot?.dataDirectory }] : []),
   ];
 
   return <div className="settings-view">
     <header className="page-header"><div className="page-title-wrap"><h1>系统设置</h1><Tip text="管理本机应用外观、同步偏好和引擎。" /></div>{ws.web && sessionAction}</header>
     <Tabs className="settings-tabs" label="系统设置分类" items={[
-      { id: 'general', label: desktop ? '常规与资源' : '外观', content: <>
+      { id: 'general', label: '通用', content: <>
+        {(ws.web || desktop) && <NodeRole web={ws.web} />}
         <Card title="外观">
           <Setting name="主题"><select className="setting-select" aria-label="主题" value={theme} onChange={event => setTheme(event.currentTarget.value as Theme)}>
             <option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option>
@@ -178,7 +180,7 @@ export function SettingsView({ ws, theme, setTheme, openDiagnostics, showGuide, 
               }} />
           </Setting>}
         </Card>
-        <Card title="服务节点">
+        <Card title="加密存储">
           <Setting name="加密副本" description="在可信桌面端邀请设备时启用。接收端只保存密文，无法浏览。恢复文件含明文密钥，请离线保管，遗失后可能无法恢复。">
             <span className="muted">{desktop ? '同步空间 → 邀请设备' : '仅接收密文'}</span>
           </Setting>

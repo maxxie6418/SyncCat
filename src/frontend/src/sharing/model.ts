@@ -9,6 +9,8 @@ export interface Entry {
   deleted?: number;
 }
 export interface TunnelStatus {
+  managed?: boolean;
+  domains?: Record<string, string>;
   enabled: boolean;
   configured: boolean;
   host?: string;

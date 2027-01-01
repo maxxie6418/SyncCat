@@ -1,3 +1,4 @@
+import { useNodeRole } from './NodeRole';
 import { useEffect, useState } from 'react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { StatusLogo } from './StatusLogo';
@@ -73,6 +74,7 @@ function WindowControls({ reportError }: Pick<ChromeProps, 'reportError'>) {
 }
 
 export function WindowChrome({ health, desktop, web, toolbar, appVersion, engineVersion, reportError }: ChromeProps) {
+  const { label: roleLabel } = useNodeRole(!!web, !!web || desktop);
   // Tauri matches the exact element under the pointer when handling native title-bar gestures.
   const dragRegion = { 'data-tauri-drag-region': desktop ? '' : undefined };
   return <header className="window-chrome" {...dragRegion}>
@@ -82,7 +84,7 @@ export function WindowChrome({ health, desktop, web, toolbar, appVersion, engine
         <strong className="app-name" {...dragRegion}>SyncCat</strong>
         {appVersion ? <span className="chrome-version mono" title={`SyncCat ${appVersion}`} {...dragRegion}>{/^\d/.test(appVersion) ? `v${appVersion}` : appVersion}</span> : null}
         {engineVersion ? <span className="chrome-version chrome-engine mono" title={`锁定的 Syncthing 版本 ${engineVersion}`} {...dragRegion}>ST {engineVersion}</span> : null}
-        {!desktop && <span className="chrome-mode">{web ? 'HomeLab 服务节点' : '网页预览'}</span>}
+        <span className="chrome-mode">{desktop || web ? roleLabel : '网页预览'}</span>
       </div>
     </div>
     {desktop ? <WindowControls reportError={reportError} /> : toolbar && <div className="chrome-toolbar">{toolbar}</div>}

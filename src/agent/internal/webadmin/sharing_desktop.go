@@ -341,10 +341,22 @@ func (d *SharingDesk) startCallback(q SharingRequest, address string) error {
 			check, stop := context.WithTimeout(work, 15*time.Second)
 			defer stop()
 			request := SharingRequest{Device: q.Device, Command: sharing.Command{Op: "tunnel", Space: q.Space}, Tunnel: &tunnel.Request{Op: "callback", State: r.URL.Query().Get("state"), Code: r.URL.Query().Get("code")}}
-			client, e := d.connect(check, q.Space, q.Device)
-			if e == nil {
-				defer client.close()
-				_, e = client.control(check, request)
+			var e error
+			if q.Device == "" {
+				h, release := d.console.host()
+				defer release()
+				if h == nil {
+					e = sharing.ErrDenied
+				} else {
+					_, e = h.tunnel.Command("desktop", tunnel.DesktopCallback, *request.Tunnel)
+				}
+			} else {
+				client, err := d.connect(check, q.Space, q.Device)
+				e = err
+				if e == nil {
+					defer client.close()
+					_, e = client.control(check, request)
+				}
 			}
 			if e != nil {
 				http.Error(w, "授权未完成，请返回 SyncCat 重新授权。", 400)

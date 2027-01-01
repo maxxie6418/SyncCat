@@ -1,3 +1,5 @@
+import { NodeTunnel } from './sharing/Connection';
+import { useNodeRole } from './NodeRole';
 import { PeerStats } from './NativeTools';
 import { NetworkInterfaces } from './NetworkInterfaces';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
@@ -65,7 +67,7 @@ function ResourceTrends({ ws }: { ws: Workspace }) {
   </Card>;
 }
 
-function DeviceSummary({ ws, samples, rename }: { ws: Workspace; samples: ReturnType<typeof useTrafficHistory>; rename: ReactNode }) {
+function DeviceSummary({ ws, samples, rename, roleLabel }: { roleLabel: string; ws: Workspace; samples: ReturnType<typeof useTrafficHistory>; rename: ReactNode }) {
   const { snapshot } = ws;
   const name = snapshot?.deviceName;
   const memory = snapshot?.engineState === 'ready' ? snapshot.engineMemoryBytes : undefined;
@@ -81,7 +83,7 @@ function DeviceSummary({ ws, samples, rename }: { ws: Workspace; samples: Return
           {rename}
         </div>
         <div className="device-summary-caption">
-          <small>{ws.web ? 'HomeLab 服务节点' : ws.desktopConnected ? '桌面节点' : '网页预览'} · 同步引擎</small>
+          <small>{roleLabel} · 同步引擎</small>
           <Badge status={engineStatus(snapshot, ws.readError, ws.connected)} />
         </div>
       </div>
@@ -391,6 +393,7 @@ export function DevicesView({ ws, showPairing, exitDevice, initialDevice, sample
   openSpace: (id: string) => void;
   exitRecords: Record<string, ExitCheck | undefined>; saveExitRecord: (deviceId: string, record?: ExitCheck) => void;
 }) {
+  const { state: nodeRole, label: roleLabel } = useNodeRole(ws.web, ws.web || ws.desktopConnected);
   const [panel, setPanel] = useState<'local' | 'remote'>(showPairing || initialDevice && initialDevice !== ws.snapshot?.deviceId ? 'remote' : 'local');
   const [adding, setAdding] = useState<PendingDevice | 'manual' | null>(null);
   const [localTab, setLocalTab] = useState<'identity' | 'exit'>(exitDevice ? 'exit' : 'identity');
@@ -459,7 +462,7 @@ export function DevicesView({ ws, showPairing, exitDevice, initialDevice, sample
       </div>
     </div>
     {panel === 'local' ? <>
-      <DeviceSummary ws={ws} samples={samples} rename={snapshot?.deviceId &&
+      <DeviceSummary roleLabel={roleLabel} ws={ws} samples={samples} rename={snapshot?.deviceId &&
         <button type="button" className="text-btn" disabled={disabled} aria-haspopup="dialog"
           onClick={() => setRenaming({ id: snapshot.deviceId, name: snapshot.deviceName ?? '', local: true })}>修改本机名称</button>} />
       {ws.desktopConnected && <div className="device-local-tabs" role="group" aria-label="本机设备分类">
@@ -471,7 +474,7 @@ export function DevicesView({ ws, showPairing, exitDevice, initialDevice, sample
           <Card title="本机资料" tip="点击设备 ID 可复制。">
             <dl className="device-facts device-local-facts">
               <div><dt>设备 ID</dt><dd>{snapshot?.deviceId ? <LocalDeviceId id={snapshot.deviceId} copy={ws.copyDeviceId} /> : '—'}</dd></div>
-              <div><dt>运行环境</dt><dd>{ws.web ? 'Docker 服务节点' : ws.desktopConnected ? '桌面客户端' : '网页预览'}</dd></div>
+              <div><dt>运行环境</dt><dd>{ws.web ? 'Docker' : ws.desktopConnected ? 'Windows' : '网页预览'}</dd></div>
               <div><dt>SyncCat 版本</dt><dd className="mono">{snapshot?.appVersion || '—'}</dd></div>
               <div><dt>同步引擎</dt><dd className="mono">{snapshot?.engineVersion || '—'}</dd></div>
               <div><dt>引擎运行时长</dt><dd className="mono">{engineUptime(snapshot)}</dd></div>
@@ -481,6 +484,7 @@ export function DevicesView({ ws, showPairing, exitDevice, initialDevice, sample
           </Card>
           <NetworkInterfaces interfaces={interfaces} web={ws.web} copy={ws.copyValue} />
           {(ws.web || ws.desktopConnected) && <TailnetCard connected={ws.connected} web={ws.web} />}
+          {nodeRole?.role === 'service' && <NodeTunnel web={ws.web} copy={ws.copyValue} />}
           <ResourceTrends ws={ws} />
         </>}
       </div>

@@ -140,7 +140,7 @@ func preview(name string) string {
 func (s *Service) visit(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	p, e := s.lookup(id)
-	if e != nil {
+	if e != nil || !inScope(r.Context(), p.Space) {
 		render(w, http.StatusNotFound, page{Title: "链接不可用", Message: "请联系分享人确认链接和有效期。"})
 		return
 	}

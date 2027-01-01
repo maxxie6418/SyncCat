@@ -47,7 +47,7 @@ export function DirectoryPicker({ panel, close, choose, local }: {
     }}
     actions={<><button type="button" className="btn" onClick={close}>取消</button>
       <button className="btn primary" disabled={!directory || !items || !selected}>选择当前目录</button></>}>
-    {!web && local && <div className="access-cluster">
+    {!web && device && local && <div className="access-cluster">
       <div className="segmented">
         {(['host', 'local'] as const).map(key => <button key={key} type="button" aria-pressed={source === key}
           onClick={() => { setDirectory(''); setSource(key); }}>{key === 'host' ? '托管节点' : '本机目录'}</button>)}

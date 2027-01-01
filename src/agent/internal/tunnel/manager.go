@@ -1,10 +1,12 @@
 package tunnel
 
 import (
+	"cmp"
 	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -15,12 +17,20 @@ import (
 	"time"
 )
 
+// DefaultClientID is set at link time for desktop builds with a registered OAuth client.
+var DefaultClientID string
+
+func (m *Manager) clientID() string {
+	return cmp.Or(m.settings.ClientID, m.cfg.ClientID, DefaultClientID)
+}
+
 type Config struct {
 	Dir         string
 	Binary      string
 	ClientID    string
 	AdminOrigin string
 	Public      http.Handler
+	Scope       func(context.Context, string) context.Context
 }
 type Manager struct {
 	mu         sync.Mutex
@@ -30,6 +40,7 @@ type Manager struct {
 	oauth      *setup
 	client     *http.Client
 	runtime    health
+	checks     map[string]health
 	generation uint64
 	wake       chan struct{}
 	probe      chan struct{}
@@ -39,6 +50,8 @@ type Manager struct {
 
 type settings struct {
 	Host, Secret, ClientID string
+	Managed                *journal
+	Domains                map[string]string
 	Enabled                bool
 	Partial                *journal
 }
@@ -52,6 +65,7 @@ type setup struct {
 }
 
 type Request struct {
+	Space    string `json:"-"`
 	Op       string `json:"op"`
 	ClientID string `json:"clientId,omitempty"`
 	Host     string `json:"host,omitempty"`
@@ -62,26 +76,29 @@ type Request struct {
 }
 
 type Status struct {
-	Enabled     bool     `json:"enabled"`
-	Configured  bool     `json:"configured"`
-	Host        string   `json:"host,omitempty"`
-	ClientID    string   `json:"clientId,omitempty"`
-	Redirect    string   `json:"redirect,omitempty"`
-	Ingress     string   `json:"ingress"`
-	URL         string   `json:"url,omitempty"`
-	Phase       string   `json:"phase,omitempty"`
-	Problem     string   `json:"problem,omitempty"`
-	Zones       []Zone   `json:"zones,omitempty"`
-	PreviewHost string   `json:"previewHost,omitempty"`
-	PreviewName string   `json:"previewName,omitempty"`
-	Pending     string   `json:"pending,omitempty"`
-	Steps       []string `json:"steps,omitempty"`
-	Running     bool     `json:"running"`
-	Connected   bool     `json:"connected"`
-	Reachable   bool     `json:"reachable"`
-	Isolated    bool     `json:"isolated"`
-	Checked     int64    `json:"checked,omitempty"`
-	Notice      string   `json:"notice,omitempty"`
+	checks      map[string]health
+	Managed     bool              `json:"managed,omitempty"`
+	Domains     map[string]string `json:"domains,omitempty"`
+	Enabled     bool              `json:"enabled"`
+	Configured  bool              `json:"configured"`
+	Host        string            `json:"host,omitempty"`
+	ClientID    string            `json:"clientId,omitempty"`
+	Redirect    string            `json:"redirect,omitempty"`
+	Ingress     string            `json:"ingress"`
+	URL         string            `json:"url,omitempty"`
+	Phase       string            `json:"phase,omitempty"`
+	Problem     string            `json:"problem,omitempty"`
+	Zones       []Zone            `json:"zones,omitempty"`
+	PreviewHost string            `json:"previewHost,omitempty"`
+	PreviewName string            `json:"previewName,omitempty"`
+	Pending     string            `json:"pending,omitempty"`
+	Steps       []string          `json:"steps,omitempty"`
+	Running     bool              `json:"running"`
+	Connected   bool              `json:"connected"`
+	Reachable   bool              `json:"reachable"`
+	Isolated    bool              `json:"isolated"`
+	Checked     int64             `json:"checked,omitempty"`
+	Notice      string            `json:"notice,omitempty"`
 }
 type health struct {
 	running, connected, reachable, isolated bool
@@ -106,7 +123,7 @@ func Open(ctx context.Context, c Config) (*Manager, error) {
 		return nil, errStore
 	}
 	if m.settings.Enabled || m.settings.Host != "" {
-		if !m.hostAllowed(m.settings.Host) || !validRuntime(m.settings.Secret, "") {
+		if m.settings.Host != "" && !m.hostAllowed(m.settings.Host) || !validRuntime(m.settings.Secret, "") {
 			return nil, errStore
 		}
 	}
@@ -133,9 +150,17 @@ func (m *Manager) saveLocked(next settings) error {
 		return errStore
 	}
 	restart := m.settings.Host != next.Host || m.settings.Secret != next.Secret || m.settings.Enabled != next.Enabled
+	if !maps.Equal(m.settings.Domains, next.Domains) {
+		m.checks = nil
+		select {
+		case m.probe <- struct{}{}:
+		default:
+		}
+	}
 	m.settings = next
 	if restart {
 		m.runtime = health{}
+		m.checks = nil
 		m.generation++
 		select {
 		case m.wake <- struct{}{}:
@@ -155,19 +180,20 @@ func (m *Manager) expireLocked() {
 func (m *Manager) statusLocked(owner, redirect string) Status {
 	cfg, r := m.settings, m.runtime
 	out := Status{
-		Host: cfg.Host, Configured: cfg.Host != "", Enabled: cfg.Enabled, Ingress: Origin,
+		checks: m.checks, Host: cfg.Host, Configured: cfg.Secret != "", Managed: cfg.Managed != nil, Enabled: cfg.Enabled, Ingress: Origin,
 		Connected: r.connected, Running: r.running, Reachable: r.reachable, Isolated: r.isolated, Checked: r.checked, Notice: r.notice,
 	}
 	if owner == "" {
 		return out
 	}
-	out.ClientID = cfg.ClientID
-	if out.ClientID == "" {
-		out.ClientID = m.cfg.ClientID
-	}
+	out.Domains = cfg.Domains
+	out.ClientID = m.clientID()
 	out.Redirect = redirect
 	if j := cfg.Partial; j != nil {
 		out.Pending = j.Host
+		if j.Host == "" {
+			out.Pending = j.Name
+		}
 		if j.ID != "" {
 			out.Steps = append(out.Steps, "隧道")
 		}
@@ -206,14 +232,43 @@ func (m *Manager) Command(owner, redirect string, q Request) (Status, error) {
 	next := m.settings
 	q.Host = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(q.Host)), ".")
 	if a != nil && a.owner != owner && q.Op != "status" && q.Op != "stop" && q.Op != "check" {
+		if q.Op == "callback" {
+			return Status{}, ErrAccess
+		}
 		return Status{}, errors.New("另一管理员会话正在配置，请稍后重试。")
 	}
 	switch q.Op {
 	case "status":
+	case "create-node":
+		if a == nil || a.phase != "choose" || next.Secret != "" {
+			return Status{}, ErrAccess
+		}
+		i := slices.IndexFunc(a.zones, func(z Zone) bool { return z.ID == q.Zone })
+		if i < 0 {
+			return Status{}, ErrInvalid
+		}
+		j := newJournal(a.zones[i], "")
+		if next.Partial != nil {
+			if next.Partial.Host != "" || next.Partial.Account != j.Account {
+				return Status{}, errRoute
+			}
+			j = *next.Partial
+		}
+		next.Partial = &j
+		next.ClientID = a.clientID
+		if e := m.saveLocked(next); e != nil {
+			return Status{}, e
+		}
+		m.createLocked(a, j)
+	case "assign", "unassign", "publish":
+		if e := m.domainLocked(a, q); e != nil {
+			return Status{}, e
+		}
 	case "authorize":
 		if a != nil && a.phase == "creating" {
 			return Status{}, ErrAccess
 		}
+		q.ClientID = cmp.Or(strings.TrimSpace(q.ClientID), m.clientID())
 		if !clientRE.MatchString(q.ClientID) || redirect == "" {
 			return Status{}, errors.New("请填写已登记回调地址的 Cloudflare OAuth 客户端 ID。")
 		}
@@ -289,22 +344,27 @@ func (m *Manager) Command(owner, redirect string, q Request) (Status, error) {
 		if e := m.saveLocked(next); e != nil {
 			return Status{}, e
 		}
-	case "manual":
+	case "manual", "manual-node":
 		if a != nil {
 			return Status{}, errors.New("请先取消当前自动配置。")
 		}
-		if !m.hostAllowed(q.Host) {
+		if (q.Op == "manual" || q.Host != "") && !m.hostAllowed(q.Host) {
 			return Status{}, errors.New("请填写专用公网域名，不含协议、路径或端口，且与管理域名分开。")
 		}
 		if !validRuntime(q.Token, "") {
 			return Status{}, errors.New("隧道运行令牌格式无效，请在对应的受管隧道中重新复制 Tunnel token。")
 		}
+		if next.Secret != q.Token && len(next.Domains) > 0 {
+			return Status{}, errors.New("请先解除空间域名，再替换隧道。")
+		}
+		next.Managed = nil
+		next.Partial = nil
 		next.Host, next.Secret, next.Enabled = q.Host, q.Token, true
 		if e := m.saveLocked(next); e != nil {
 			return Status{}, e
 		}
 	case "start":
-		if next.Host == "" || next.Secret == "" {
+		if next.Secret == "" {
 			return Status{}, ErrInvalid
 		}
 		next.Enabled = true
@@ -413,10 +473,18 @@ func (m *Manager) createLocked(a *setup, j journal) {
 		}
 		if e == nil {
 			next := settings{Host: j.Host, ClientID: a.clientID, Secret: secret, Enabled: true}
+			if j.Host == "" {
+				next.Managed = m.settings.Partial
+			}
 			e = m.saveLocked(next)
 		}
 		if e == nil {
-			m.oauth = nil
+			if j.Host == "" {
+				a.phase = "choose"
+				a.preview = nil
+			} else {
+				m.oauth = nil
+			}
 			return
 		}
 		a.phase = "choose"
@@ -444,4 +512,15 @@ func (m *Manager) Callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, _ = w.Write([]byte("已收到 Cloudflare 授权，请关闭此页并返回 SyncCat 选择域名。"))
+}
+
+func (m *Manager) Disable() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.settings.Enabled {
+		return nil
+	}
+	next := m.settings
+	next.Enabled = false
+	return m.saveLocked(next)
 }

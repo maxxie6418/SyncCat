@@ -212,6 +212,8 @@ async fn sharing(
     if !matches!(
         op,
         "status"
+            | "node-role"
+            | "node-tunnel"
             | "login"
             | "logout"
             | "open"
@@ -233,7 +235,7 @@ async fn sharing(
     ) {
         return Err("不支持的共享操作。".into());
     }
-    let authorize = op == "tunnel" && request["tunnel"]["op"] == "authorize";
+    let authorize = op == "node-tunnel" && request["tunnel"]["op"] == "authorize";
     let mut result = backend
         .request(json!({"action":"sharing", "sharing":request}))
         .await?;

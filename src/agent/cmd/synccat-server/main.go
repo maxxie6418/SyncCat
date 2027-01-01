@@ -144,11 +144,8 @@ func serve(args []string) error {
 			console.Backups = backups
 			defer func() { cancel(); backups.Close() }()
 		}
-		if e := console.OpenSharing(ctx, os.Getenv("SYNCCAT_WEB_ORIGIN")); e != nil {
-			log.Print("共享入口暂不可用，请核对服务节点存储和连接配置。")
-		} else {
-			defer console.Sharing.Close()
-		}
+		console.InitRoles(ctx, os.Getenv("SYNCCAT_WEB_ORIGIN"), false)
+		defer console.Roles.Close()
 		webServer, err = components.startWeb(ctx, *webListen, *webAssets, console)
 		if errors.Is(err, webadmin.ErrActivationCode) {
 			return fmt.Errorf("Web 管理端启动失败：%w", err)
@@ -173,8 +170,8 @@ func serve(args []string) error {
 	background.Go(func() { connectivity.MaintainRoutes(ctx, manager, network, gate) })
 	background.Go(func() { connectivity.MaintainIdentities(ctx, manager, network, gate) })
 	components.start(ctx, console, &background)
-	if console != nil && console.Sharing != nil && webServer != nil {
-		background.Go(func() { console.Sharing.Run(ctx) })
+	if console != nil && console.Roles != nil && webServer != nil {
+		console.Roles.Restore()
 	}
 
 	server := &http.Server{
